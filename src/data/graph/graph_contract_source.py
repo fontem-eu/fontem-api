@@ -551,8 +551,10 @@ class GraphContractSource(ContractDataSource):
                 for row in session.run("MATCH (l:Lobbyist) WHERE l.disclosure_id IN $ids "
                                        "RETURN properties(l) AS l",
                                        ids=sorted(set(lobbyist_ids))).data():
+                    goals = goals_in_language(row["l"], lang)
                     out["lobbyists"][row["l"]["disclosure_id"]] = {
-                        "summary": goals_in_language(row["l"], lang)["goals_summary"]}
+                        "summary": goals["goals_summary"],
+                        "summary_lang": goals["goals_summary_lang"]}
         return out
 
     def get_contract_detail(

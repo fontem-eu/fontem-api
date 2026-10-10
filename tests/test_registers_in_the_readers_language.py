@@ -282,3 +282,36 @@ def test_the_country_comes_with_a_code_any_language_can_name():
     page = _lobbyist_page(BREWERS, "fr")
     assert page["country"] == "GERMANY" and page["country_code"] == "DE"
     assert _lobbyist_page({**BREWERS, "detail_country_iso": None}, "fr")["country_code"] is None
+
+
+# ── briefing cards (fontem-community-api asks for them by id) ─────────
+
+def _translations(body, graph):
+    client = make_test_client(neo4j_client=graph, contract_source=GraphContractSource(graph))
+    try:
+        r = client.post("/translations/titles", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+    finally:
+        cleanup_dishka()
+
+
+def test_a_briefing_card_gets_what_a_lobby_works_for_in_the_readers_language():
+    out = _translations({"lang": "fr", "lobbyist_ids": ["71234567890-12", "no-such-id"]},
+                        _Graph(lobbyists=[BREWERS]))
+    assert out["lobbyists"] == {"71234567890-12": {
+        "summary": "Représente la brasserie allemande auprès de l'UE.", "summary_lang": "fr"}}
+
+
+def test_a_briefing_card_in_a_language_without_a_summary_gets_the_goals_own_one():
+    out = _translations({"lang": "pl", "lobbyist_ids": ["71234567890-12"]},
+                        _Graph(lobbyists=[BREWERS]))
+    assert out["lobbyists"]["71234567890-12"] == {
+        "summary": "Vertritt die deutsche Brauwirtschaft bei der EU.", "summary_lang": "de"}
+
+
+def test_a_lobby_whose_goals_were_rewritten_since_has_no_summary_for_its_card():
+    rewritten = {**BREWERS, "detail_goals": "Ganz andere Ziele, seit gestern."}
+    out = _translations({"lang": "fr", "lobbyist_ids": ["71234567890-12"]},
+                        _Graph(lobbyists=[rewritten]))
+    assert out["lobbyists"] == {}

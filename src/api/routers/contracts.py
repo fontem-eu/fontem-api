@@ -107,6 +107,8 @@ class TitleTranslationsRequest(BaseModel):
     authority_ids: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
     #: Contract keys whose buyer name a briefing card shows.
     buyer_contract_keys: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
+    #: Transparency Register ids whose goals summary a briefing card shows.
+    lobbyist_ids: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
 
 
 @router.post("/translations/titles")
@@ -122,16 +124,21 @@ def title_translations(
     (fontem-community-api), which read it when the item is shown. Read-only.
     Each value is ``{"title": translation, "original": stored title}``; a key
     without a translation in ``lang`` is absent, and the caller keeps its text.
+    ``lobbyists`` is what each registrant named works for: ``{"summary",
+    "summary_lang"}``, the tweet-long summary of its goals in ``lang`` or in
+    the goals' own language (src/api/register_texts), absent without one.
     """
     lang = safe_lang(body.lang)
     if lang is None:
         return {"lang": None, "contracts": {}, "notices": {}, "cohesion": {}, "authorities": {},
-                "buyers": {}}
+                "buyers": {}, "lobbyists": {}}
+    lobbyists = source.get_register_cards(lang, lobbyist_ids=body.lobbyist_ids)["lobbyists"] \
+        if body.lobbyist_ids else {}
     return {"lang": lang, **source.get_title_translations(
         lang, contract_keys=body.contract_keys, notice_ids=body.notice_ids,
         cohesion_ids=body.cohesion_ids, authority_ids=body.authority_ids,
         buyer_contract_keys=body.buyer_contract_keys,
-    )}
+    ), "lobbyists": {key: card for key, card in lobbyists.items() if card.get("summary")}}
 
 
 @router.get("/companies/{gmr_id}")

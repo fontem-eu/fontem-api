@@ -78,7 +78,7 @@ class ContractDataSource(ABC):
         """What a search card shows of the petitions and lobbying registrants
         named, in `lang` (src/api/register_texts):
         ``{"petitions": {petition_id: {"title", "title_original", "summary"}},
-        "lobbyists": {disclosure_id: {"summary"}}}``. For the search index,
+        "lobbyists": {disclosure_id: {"summary", "summary_lang"}}}``. For the search index,
         which holds one text per entity, the original."""
 
     @abstractmethod
