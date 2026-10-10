@@ -199,7 +199,7 @@ def test_translations_endpoint():
     assert ok.json()["contracts"]["k1"]["title"] == "Bypass"
     assert source.get_title_translations.call_args.args == ("en",)
     assert unknown.json() == {"lang": None, "contracts": {}, "notices": {}, "cohesion": {},
-                              "authorities": {}, "buyers": {}}
+                              "authorities": {}, "buyers": {}, "lobbyists": {}}
     assert source.get_title_translations.call_count == 1
     assert too_many.status_code == 422
 
