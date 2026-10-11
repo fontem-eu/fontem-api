@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from src.api import graph_schema
 from src.data.graph.graph_contract_source import GraphContractSource
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
@@ -96,7 +97,7 @@ def test_authorities_found_from_the_header_search_keep_their_published_name():
         result = MagicMock()
         result.data.return_value = (
             [{"authority_id": "auth-rsd", "name": GERMAN, "published": PUBLISHED,
-              "country": "CZE"}] if "MATCH (a:Authority)" in query else [])
+              "country": "CZE"}] if graph_schema.AUTHORITY_NAME_FULLTEXT in query else [])
         return result
     session.run.side_effect = run
     client = make_test_client(neo4j_client=neo4j)

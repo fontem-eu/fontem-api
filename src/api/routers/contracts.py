@@ -18,7 +18,9 @@ from pydantic import BaseModel, Field
 from src.analysis.contract_data_source import ContractDataSource
 from src.data.graph._value_quality import canonical_count
 from src.analysis.person_data_source import PersonDataSource
+from src.api import graph_schema
 from src.api.lang import authority_name_expr, safe_lang
+from src.api.listed_companies import ListedCompanies
 from src.data.graph.wikidata_link import linked_qid
 from src.data.graph.neo4j_client import Neo4jClient
 from src.services.ted_lookup import (
@@ -431,14 +433,68 @@ def _fulltext_query(q: str) -> str:
     downstream still decides what matches, so a slightly wide net costs
     nothing but a few rows.
 
+    A token with a final sigma asks for both forms. Python lowercases a
+    word-final Σ to ς, the index's analyzer lowercases every Σ to σ, so
+    "ΔΗΜΟΣ" was "δημοσ" in the index and "δημος*" in the query and never
+    matched; a name stored in lower case keeps its ς, so neither form alone
+    will do.
+
     Returns "" for input with no usable tokens (all punctuation). Callers
     skip the branch rather than run an empty query.
     """
     tokens = [t.lower() for t in _SPLIT_ON.split(q.strip()) if t]
     if not tokens:
         return ""
-    return " ".join("+" + t for t in tokens[:-1]) + (
-        " " if len(tokens) > 1 else "") + "+" + tokens[-1] + "*"
+    terms = [t + ("*" if i == len(tokens) - 1 else "") for i, t in enumerate(tokens)]
+    return " ".join(
+        f"+({t} {t.replace('ς', 'σ')})" if "ς" in t else f"+{t}" for t in terms)
+
+
+#: How many candidates a name index may hand back to one authority or lobbyist
+#: lookup. The index is a candidate generator — CONTAINS still decides what
+#: matches — and must not turn into a scan by another name on a broad prefix.
+#: Each candidate costs a node and a property read, ~50 us apiece on a cold
+#: page cache (shared graph, 2026-10-11).
+_SEARCH_CANDIDATES = 1_000
+
+
+def _authority_query(lang: str | None) -> str:
+    """Authorities by name, from authority_name_ft.
+
+    This was `MATCH (a:Authority) WHERE toLower(a.name) CONTAINS ...`: every
+    one of 67,016 names read on each keystroke. Matching stays on the
+    published `a.name`, so "ministero" still finds the Italian node for a
+    reader whose page is in German; the name returned is the translation
+    where there is one.
+    """
+    return (
+        f"CALL db.index.fulltext.queryNodes('{graph_schema.AUTHORITY_NAME_FULLTEXT}', $ft, "
+        "{limit: $candidates}) YIELD node AS a "
+        "WITH a WHERE toLower(a.name) CONTAINS toLower($q) "
+        "RETURN a.authority_id AS authority_id, "
+        f"  {authority_name_expr('a', lang)} AS name, a.name AS published, "
+        "  a.country AS country "
+        "LIMIT $limit"
+    )
+
+
+#: Lobbyists by registered name or acronym, from lobbyist_name_ft.
+#:
+#: This read `l.name`, `l.acronym` and `l.tr_id` from every one of 17,663
+#: lobbyists on each keystroke — properties present on none of them, so it
+#: never found one. The register's fields are detail_*, and the only
+#: identifier is disclosure_id, the one /lobbyists/{id} takes.
+_LOBBYIST_QUERY = (
+    f"CALL db.index.fulltext.queryNodes('{graph_schema.LOBBYIST_NAME_FULLTEXT}', $ft, "
+    "{limit: $candidates}) YIELD node AS l "
+    "WITH l WHERE toLower(coalesce(l.detail_name, '')) CONTAINS toLower($q) "
+    "   OR toLower(coalesce(l.detail_acronym, '')) CONTAINS toLower($q) "
+    "RETURN l.disclosure_id AS disclosure_id, l.detail_name AS name, "
+    "  l.detail_acronym AS acronym, l.detail_country_iso AS country, "
+    "  l.detail_category AS category, l.detail_ep_passes AS ep_passes, "
+    "  l.detail_cost_max AS cost_max "
+    "LIMIT $limit"
+)
 
 
 @router.get("/search")
@@ -446,22 +502,34 @@ def _fulltext_query(q: str) -> str:
 # contract_source is injected to pin the dependency in the OpenAPI surface
 # and keep the dishka container wired the same as the other contract endpoints,
 # even though this handler reads directly from Neo4j.
-def unified_search(  # pylint: disable=too-many-locals,unused-argument
+def unified_search(  # pylint: disable=too-many-locals,unused-argument,too-many-arguments
     q: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=50),
     lang: str | None = Query(None),
     *,
     contract_source: FromDishka[ContractDataSource],
     neo4j: FromDishka[Neo4jClient],
+    listed_companies: FromDishka[ListedCompanies],
 ):
     """Unified search across companies and authorities.
 
     Prioritizes: listed companies > companies with contracts > all others.
     Matches on both company name AND ticker symbol.
     Deduplicates by gmr_id (a company with multiple listings appears once).
+
+    No branch reads a whole label: listed companies come from an in-memory
+    directory, authorities and lobbyists from their name indexes. Each
+    keystroke used to read ~790k records, which cost ~0.3 s with the page
+    cache warm and ~10 s on the shared graph once it had turned over.
     """
     with neo4j.session() as session:
-        # 1. Listed companies matching by ticker OR name. Without a rank,
+        # 1. Listed companies matching by ticker OR name, answered from the
+        # in-memory directory (src/api/listed_companies.py), which applies
+        # the same rules as the query below. The query runs only until the
+        # directory's first load, seconds after a start: it reads every
+        # listing and its company, 605,081 db accesses for "Apple".
+        #
+        # Without a rank,
         # a CONTAINS-only hit ("Pineapple" contains "apple") can outrank
         # an exact-name match ("Apple Inc.") because Neo4j has no implicit
         # ordering — smoke test SEARCH-04 caught this when PINEAPPL.L
@@ -474,29 +542,31 @@ def unified_search(  # pylint: disable=too-many-locals,unused-argument
         # Within a tier, shorter names win (Apple Inc. → 10 chars beats
         # Apple Hospitality REIT, Inc. → 28 chars); alphabetical tiebreak
         # after that for determinism across reruns.
-        listed = session.run(
-            "MATCH (c:Company)-[:LISTED_AS]->(l:Listing) "
-            "WHERE toLower(l.ticker) STARTS WITH toLower($q) "
-            "   OR toLower(c.name) CONTAINS toLower($q) "
-            "WITH c, l, "
-            "  CASE "
-            "    WHEN toLower(c.name) = toLower($q) THEN 4 "
-            "    WHEN toLower(l.ticker) = toLower($q) THEN 3 "
-            "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
-            "    WHEN toLower(l.ticker) STARTS WITH toLower($q) THEN 1 "
-            "    ELSE 0 END AS rank "
-            "WITH c, max(rank) AS rank, "
-            "  collect(l.ticker)[0] AS ticker, "
-            "  collect(l.exchange)[0] AS exchange, "
-            "  collect(l.currency)[0] AS currency "
-            "RETURN c.gmr_id AS gmr_id, c.name AS name, "
-            "  c.country AS country, "
-            "  ticker, exchange, currency, "
-            "  true AS is_active, rank "
-            "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
-            "LIMIT $limit",
-            q=q, limit=limit,
-        ).data()
+        listed = listed_companies.search(q, limit)
+        if listed is None:
+            listed = session.run(
+                "MATCH (c:Company)-[:LISTED_AS]->(l:Listing) "
+                "WHERE toLower(l.ticker) STARTS WITH toLower($q) "
+                "   OR toLower(c.name) CONTAINS toLower($q) "
+                "WITH c, l, "
+                "  CASE "
+                "    WHEN toLower(c.name) = toLower($q) THEN 4 "
+                "    WHEN toLower(l.ticker) = toLower($q) THEN 3 "
+                "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
+                "    WHEN toLower(l.ticker) STARTS WITH toLower($q) THEN 1 "
+                "    ELSE 0 END AS rank "
+                "WITH c, max(rank) AS rank, "
+                "  collect(l.ticker)[0] AS ticker, "
+                "  collect(l.exchange)[0] AS exchange, "
+                "  collect(l.currency)[0] AS currency "
+                "RETURN c.gmr_id AS gmr_id, c.name AS name, "
+                "  c.country AS country, "
+                "  ticker, exchange, currency, "
+                "  true AS is_active, rank "
+                "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
+                "LIMIT $limit",
+                q=q, limit=limit,
+            ).data()
 
         seen = {r["gmr_id"] for r in listed}
 
@@ -582,19 +652,13 @@ def unified_search(  # pylint: disable=too-many-locals,unused-argument
             r.pop("rank", None)
 
         # 3. Authorities — name coalesces with translation if lang given.
-        # Search still matches on the original `a.name` field so results
-        # surface regardless of which language the user ultimately views
-        # them in (e.g. typing "ministero" still finds the Italian node
-        # even when the viewer's locale is German).
-        auth_name_expr = authority_name_expr("a", safe_lang(lang))
+        # A query with no searchable token has nothing to ask the index:
+        # Lucene rejects an empty query rather than returning nothing.
+        ft = _fulltext_query(q)
         auth_rows = session.run(
-            "MATCH (a:Authority) "
-            "WHERE toLower(a.name) CONTAINS toLower($q) "
-            "RETURN a.authority_id AS authority_id, "
-            f"  {auth_name_expr} AS name, a.name AS published, a.country AS country "
-            "LIMIT $limit",
-            q=q, limit=limit,
-        ).data()
+            _authority_query(safe_lang(lang)),
+            q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES,
+        ).data() if ft else []
         # The published name beside a translated one, as on contract rows.
         for r in auth_rows:
             published = r.pop("published", None)
@@ -617,16 +681,8 @@ def unified_search(  # pylint: disable=too-many-locals,unused-argument
 
         # 5. Lobbyists
         lobbyist_rows = session.run(
-            "MATCH (l:Lobbyist) "
-            "WHERE toLower(l.name) CONTAINS toLower($q) "
-            "   OR toLower(l.acronym) CONTAINS toLower($q) "
-            "RETURN l.tr_id AS tr_id, l.name AS name, "
-            "  l.acronym AS acronym, l.country AS country, "
-            "  l.category AS category, l.ep_passes AS ep_passes, "
-            "  l.cost_max AS cost_max "
-            "LIMIT $limit",
-            q=q, limit=limit,
-        ).data()
+            _LOBBYIST_QUERY, q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES,
+        ).data() if ft else []
 
     return {
         "query": q,

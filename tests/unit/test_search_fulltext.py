@@ -22,12 +22,14 @@ failing against the real index, not one imagined at a desk:
     health check stayed green.
 """
 import pathlib
+from unittest.mock import MagicMock
 
 import pytest
 
 from src.api import graph_schema
 from src.api.routers import contracts
 from src.api.routers.contracts import _fulltext_query
+from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
 
 # ── the shape of the query ─────────────────────────────────────
@@ -109,6 +111,22 @@ def test_lowercasing_does_not_change_which_names_match():
     assert _fulltext_query("Deutsche Bahn") == _fulltext_query("DEUTSCHE BAHN")
 
 
+# ── Greek: the index and Python disagree about a final sigma ───
+@pytest.mark.parametrize("term, expected", [
+    ("ΔΗΜΟΣ", "+(δημος* δημοσ*)"),
+    ("δήμος", "+(δήμος* δήμοσ*)"),
+    ("ΔΗΜΟΣ ΘΕΣΣΑΛΟΝΙΚΗΣ", "+(δημος δημοσ) +(θεσσαλονικης* θεσσαλονικησ*)"),
+    ("ΠΕΡΙΦΕΡΕΙΑ", "+περιφερεια*"),
+])
+def test_a_greek_word_ending_in_sigma_finds_names_stored_in_capitals(term, expected):
+    """Python lowercases a word-final Σ to ς; the index's analyzer lowercases
+    every Σ to σ. "ΔΗΜΟΣ" therefore became the token "δημοσ" in the index and
+    "δημος*" in the query, and never matched — 893 of the 1,463 Greek
+    authority names in the shared graph contain a capital Σ. A name typed in
+    lower case keeps its ς in the index, so the query asks for both."""
+    assert _fulltext_query(term) == expected
+
+
 # ── input that yields nothing to search for ────────────────────
 @pytest.mark.parametrize("term", ["***", "&&&", "()", "   ", "", "+-|!", "\\"])
 def test_punctuation_only_input_yields_no_query(term):
@@ -117,12 +135,39 @@ def test_punctuation_only_input_yields_no_query(term):
     assert _fulltext_query(term) == ""
 
 
-def test_both_branches_skip_when_there_is_nothing_to_search():
+@pytest.mark.parametrize("term", ["***", "&&&", "()"])
+def test_every_branch_skips_when_there_is_nothing_to_search(term):
     """A guard that exists only in one branch is a 500 waiting for the
-    query that reaches the other."""
-    src = pathlib.Path(contracts.__file__).read_text("utf-8")
-    body = src[src.index('@router.get("/search")'):]
-    assert body.count("and _fulltext_query(q):") == 2
+    query that reaches the other. Asserted on what reaches the graph, not
+    on the source: every name index lookup is guarded, however many there
+    are."""
+    asked = []
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def run(self, statement, **params):
+            del params
+            asked.append(statement)
+            result = MagicMock()
+            result.data.return_value = []
+            return result
+
+    class Neo4j:
+        def session(self):
+            return Session()
+
+    client = make_test_client(neo4j_client=Neo4j(), contract_source=MagicMock())
+    try:
+        assert client.get("/search", params={"q": term}).status_code == 200
+    finally:
+        cleanup_dishka()
+    assert asked, "the search still ran"
+    assert not [s for s in asked if "db.index.fulltext.queryNodes" in s]
 
 
 # ── names that must keep working ───────────────────────────────

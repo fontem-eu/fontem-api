@@ -23,6 +23,7 @@ from src.analysis.data_quality_source import DataQualitySource
 from src.analysis.geo_source import GeoSource
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.person_data_source import PersonDataSource
+from src.api.listed_companies import ListedCompanies
 from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
 from src.data.linguistics.client import LinguisticsClient
@@ -79,6 +80,18 @@ class LinguisticsProvider(Provider):
     @provide(scope=Scope.APP)
     def linguistics_client(self) -> LinguisticsClient | None:
         return LinguisticsClient.from_env()
+
+
+class ListedCompaniesProvider(Provider):
+    """The in-memory directory the header search reads listed companies from.
+
+    One per process, filled by the refresh thread the app starts (see
+    src/api/app.py) and empty until its first load, when /search falls back
+    to the graph."""
+
+    @provide(scope=Scope.APP)
+    def listed_companies(self) -> ListedCompanies:
+        return ListedCompanies()
 
 
 class DataSourceProvider(Provider):
@@ -192,5 +205,5 @@ def make_container() -> AsyncContainer:
     """Build the full DI container for the GMR ETL API."""
     return make_async_container(
         Neo4jProvider(), VirtuosoProvider(), WikidataProvider(), LinguisticsProvider(),
-        DataSourceProvider(),
+        ListedCompaniesProvider(), DataSourceProvider(),
     )
