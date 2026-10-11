@@ -5,12 +5,11 @@
   ],
   "packageRules": [
     {
-      "description": "Chainguard publishes only :latest and :latest-dev, so a digest bump can be a new Python minor (3.14.8 -> 3.15.0 on 2026-10-11). The build and runtime images must move together, and deliberately: one PR, never merged automatically.",
+      "description": "Chainguard publishes only :latest and :latest-dev: the build and runtime images must move together, or the runtime's Python differs from the venv's (2026-10-11, 3.15 runtime over a 3.14 venv in fontem-community-api). One PR for both; CI's image job decides whether it merges.",
       "matchPackageNames": [
         "cgr.void42.internal/chainguard/python"
       ],
-      "groupName": "chainguard python",
-      "automerge": false
+      "groupName": "chainguard python"
     }
   ]
 }
