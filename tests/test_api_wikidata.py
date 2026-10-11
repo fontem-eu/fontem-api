@@ -229,3 +229,29 @@ def test_linked_qid_asks_the_entity_and_its_twins():
 def test_linked_qid_refuses_unknown_labels():
     with pytest.raises(KeyError):
         linked_qid(_Session(None), "Contract", "x")
+
+
+def test_labels_fall_back_to_any_language_rather_than_the_bare_id():
+    # A Spanish association labelled in Spanish alone (Q131899035 on
+    # 2026-10-11): neither the reader's language nor English has a label.
+    mirror = _Scripted([
+        ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
+        ("?label ?description", [{}]),
+        ("SELECT DISTINCT ?p ?o ?olabel", [_fact("P31", _uri(wm.WD + "Q43229"))]),
+        ("SAMPLE(?l)", [
+            {"o": _uri(wm.WD + "Q131899035"), "label": _lit("Asociación Mediterránea", "es")},
+            {"o": _uri(wm.WD + "Q43229"), "label": _lit("organización", "es")},
+        ]),
+    ])
+    item = mirror.item("Q131899035", "pt")
+    assert item["label"] == "Asociación Mediterránea"
+    assert item["facts"][0]["values"] == [{"qid": "Q43229", "label": "organización"}]
+
+
+def test_a_value_with_no_label_anywhere_shows_its_id():
+    mirror = _Scripted([
+        ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
+        ("?label ?description", [{"label": _lit("X", "en")}]),
+        ("SELECT DISTINCT ?p ?o ?olabel", [_fact("P31", _uri(wm.WD + "Q999"))]),
+    ])
+    assert mirror.item("Q1", "en")["facts"][0]["values"] == [{"qid": "Q999", "label": "Q999"}]
