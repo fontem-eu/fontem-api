@@ -16,6 +16,7 @@ from src.analysis.geo_source import GeoSource
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.person_data_source import PersonDataSource
 from src.api.app import app
+from src.api.listed_companies import ListedCompanies
 from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
 from src.data.linguistics.client import LinguisticsClient
@@ -78,6 +79,13 @@ class FlexibleMockProvider(Provider):
     @provide(scope=Scope.APP)
     def neo4j_client(self) -> Neo4jClient:
         return self._mocks.get("neo4j_client", _FakeNeo4jClient())  # type: ignore[return-value]
+
+    @provide(scope=Scope.APP)
+    def listed_companies(self) -> ListedCompanies:
+        # Default: a directory that has not loaded, so /search asks the
+        # (fake) graph exactly as before. Pass `listed_companies=` a loaded
+        # one to exercise the in-memory path.
+        return self._mocks.get("listed_companies", ListedCompanies())
 
     @provide(scope=Scope.APP)
     def financial_data_source(self) -> FinancialDataSource:

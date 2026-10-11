@@ -64,6 +64,24 @@ LOBBYIST_DISCLOSURE_ID = "lobbyist_disclosure_id"
 #: them the label scan this index removes.
 AUTHORITY_ID = "authority_authority_id"
 
+#: The name indexes the header search (GET /search) reads for authorities and
+#: lobbyists (2026-10-11).
+#:
+#: It answered "which authorities / lobbyists are called this?" with
+#: `toLower(x.name) CONTAINS $q` over every node of the label — 67,016
+#: authorities and 17,663 lobbyists on each keystroke, beside 120,877
+#: listings for the listed companies (now an in-memory directory, see
+#: src/api/listed_companies.py). That is ~0.3 s on a warm page cache and
+#: ~10 s on the shared graph once its 6G cache has turned over the 41G store
+#: on NFS, which is what SEARCH-04's first attempt kept meeting in the
+#: promote gate. The lobbyist half never matched anything either: it read
+#: `name` and `acronym`, which no lobbyist has.
+#:
+#: Same analyzer as company_name_ft, so the same query string
+#: (contracts._fulltext_query) serves all three.
+AUTHORITY_NAME_FULLTEXT = "authority_name_ft"
+LOBBYIST_NAME_FULLTEXT = "lobbyist_name_ft"
+
 #: Indexes the data-quality assertions seek on (2026-09-29).
 #:
 #: The assertion monitor ran every check as a scan of the whole label:
@@ -99,6 +117,10 @@ _STATEMENTS = (
     f"CREATE INDEX {AUTHORITY_ID} IF NOT EXISTS "
     "FOR (a:Authority) ON (a.authority_id)",
     *(f"CREATE INDEX {name} IF NOT EXISTS FOR {target}" for name, target in DQ_INDEXES),
+    f"CREATE FULLTEXT INDEX {AUTHORITY_NAME_FULLTEXT} IF NOT EXISTS "
+    "FOR (a:Authority) ON EACH [a.name]",
+    f"CREATE FULLTEXT INDEX {LOBBYIST_NAME_FULLTEXT} IF NOT EXISTS "
+    "FOR (l:Lobbyist) ON EACH [l.detail_name, l.detail_acronym]",
 )
 
 
