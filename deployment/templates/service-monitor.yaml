@@ -1,3 +1,11 @@
+{{- /*
+Only where the cluster has the Prometheus operator's API. Without it the
+apply fails ("could not find monitoring.coreos.com/ServiceMonitor") and with
+it the whole ArgoCD sync: on 2026-10-10 the operator's CRDs left the cluster,
+and fontem-api stopped deploying anywhere, prod included. ArgoCD renders with
+the cluster's API versions, so the monitor returns by itself with the CRDs.
+*/}}
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -18,3 +26,4 @@ spec:
     - port: http
       path: /metrics
       interval: 15s
+{{- end }}

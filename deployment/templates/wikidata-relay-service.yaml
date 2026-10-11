@@ -26,8 +26,10 @@ spec:
 {{/*
 ServiceMonitor so the Prometheus Operator scrapes the relay's
 /metrics endpoint. The release label matches the kube-prometheus-stack
-deployment so the operator's serviceMonitorSelector picks it up.
+deployment so the operator's serviceMonitorSelector picks it up. Only where
+the cluster has that API (see service-monitor.yaml).
 */}}
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -47,4 +49,5 @@ spec:
     - port: metrics
       path: /metrics
       interval: 30s
+{{- end }}
 {{- end }}
