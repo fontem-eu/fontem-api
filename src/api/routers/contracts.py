@@ -19,6 +19,7 @@ from src.analysis.contract_data_source import ContractDataSource
 from src.data.graph._value_quality import canonical_count
 from src.analysis.person_data_source import PersonDataSource
 from src.api.lang import authority_name_expr, safe_lang
+from src.data.graph.wikidata_link import linked_qid
 from src.data.graph.neo4j_client import Neo4jClient
 from src.services.ted_lookup import (
     TedLookupError,
@@ -175,6 +176,7 @@ def company_profile(
             "ORDER BY contracts DESC",
             gid=gmr_id,
         ).data()
+        wikidata_qid = linked_qid(session, "Company", gmr_id)
         if group_data and len(group_data) > 1:
             group = {
                 "root_name": group_data[0]["root_name"],
@@ -203,6 +205,8 @@ def company_profile(
         "recent_contracts": contracts.get("contracts", [])[:5],
         "directors": directors,
         "group": group,
+        # The Wikidata item this company is; facts at /wikidata/{qid}.
+        "wikidata_qid": wikidata_qid,
     }
 
 
@@ -237,11 +241,14 @@ def authority_profile(
     lang: str | None = Query(None),
     *,
     source: FromDishka[ContractDataSource],
+    neo4j: FromDishka[Neo4jClient],
 ):
     """Authority profile with spending summary."""
     contracts = source.get_authority_contracts(
         authority_id, years=5, limit=5, lang=safe_lang(lang),
     )
+    with neo4j.session() as session:
+        wikidata_qid = linked_qid(session, "Authority", authority_id)
     return {
         "authority_id": authority_id,
         "authority_name": contracts.get("authority_name"),
@@ -250,6 +257,8 @@ def authority_profile(
         "contract_count": contracts.get("contract_count", 0),
         "total_spend_eur": contracts.get("total_spend_eur", 0),
         "recent_contracts": contracts.get("contracts", [])[:5],
+        # The Wikidata item this authority is; facts at /wikidata/{qid}.
+        "wikidata_qid": wikidata_qid,
     }
 
 

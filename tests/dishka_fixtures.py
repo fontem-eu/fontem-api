@@ -20,6 +20,7 @@ from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
 from src.data.linguistics.client import LinguisticsClient
 from src.data.sparql.virtuoso_client import VirtuosoClient
+from src.data.sparql.wikidata_mirror import WikidataMirror
 from src.services.ip_to_country import IpToCountryService
 
 
@@ -110,6 +111,12 @@ class FlexibleMockProvider(Provider):
         # Default: no client (matches the testing env). Tests that need
         # one can pass `virtuoso=FakeClient` to make_test_client.
         return self._mocks.get("virtuoso", None)
+
+    @provide(scope=Scope.APP)
+    def wikidata_mirror(self) -> WikidataMirror | None:
+        # Default: none, so no test reaches the real mirror. Pass
+        # `wikidata=Fake` to exercise /wikidata/{qid}.
+        return self._mocks.get("wikidata", None)
 
     @provide(scope=Scope.APP)
     def linguistics_client(self) -> LinguisticsClient | None:
