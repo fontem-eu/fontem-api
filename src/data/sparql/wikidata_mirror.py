@@ -129,6 +129,8 @@ class WikidataMirror:
         if graph is None:
             return None
         head = self._head(qid, graph, lang)
+        if not head.get("label"):
+            head["label"] = self._any_labels([qid]).get(qid)
         return {
             "qid": qid,
             "url": f"https://www.wikidata.org/wiki/{qid}",
@@ -167,6 +169,7 @@ class WikidataMirror:
             + "} LIMIT 500"
         )
         by_prop = _group(rows, qid)
+        self._fill_missing_labels(by_prop)
         if HEAD_OF_GOVERNMENT in by_prop:
             self._add_parties(by_prop[HEAD_OF_GOVERNMENT], lang)
         labels = self._property_labels(lang)
@@ -181,6 +184,30 @@ class WikidataMirror:
                 fact["more"] = len(values) - MAX_VALUES
             facts.append(fact)
         return facts
+
+    def _fill_missing_labels(self, by_prop: dict[str, list[dict]]) -> None:
+        """Items with no label in the reader's language or English get one
+        in whatever language they have, rather than their bare id: a
+        Spanish association may be labelled in Spanish alone."""
+        bare = [v for values in by_prop.values() for v in values
+                if "qid" in v and not v.get("label")]
+        found = self._any_labels(sorted({v["qid"] for v in bare})) if bare else {}
+        for value in bare:
+            value["label"] = found.get(value["qid"]) or value["qid"]
+
+    def _any_labels(self, qids: list[str]) -> dict[str, str]:
+        """One label per item, any language. A separate, bounded query:
+        an unfiltered label OPTIONAL in the facts query would multiply its
+        rows by every label of every value (a country has ~300)."""
+        if not qids:
+            return {}
+        values = " ".join(f"<{WD}{q}>" for q in qids)
+        rows = self._select(
+            f"SELECT ?o (SAMPLE(?l) AS ?label) WHERE {{ VALUES ?o {{ {values} }} "
+            f"?o <{LABEL}> ?l }} GROUP BY ?o"
+        )
+        return {r["o"]["value"][len(WD):]: r["label"]["value"]
+                for r in rows if "label" in r}
 
     def _add_parties(self, heads: list[dict], lang: str) -> None:
         qids = [h["qid"] for h in heads if "qid" in h]
@@ -265,8 +292,9 @@ def _value(prop: str, row: dict, qid: str) -> dict | None:
             target = raw[len(WD):]
             if target == qid:
                 return None   # "owned by: itself" — treasury stock, in Wikidata's words
-            label = row.get("olabel", {}).get("value")
-            return {"qid": target, "label": label or target}
+            # No label in the reader's language or English: left empty here
+            # and filled from any language by _fill_missing_labels.
+            return {"qid": target, "label": row.get("olabel", {}).get("value")}
         return {"url": raw} if prop == WEBSITE else None
     if prop == INCEPTION:
         # Truthy dates carry no precision: a year-precise inception reads
