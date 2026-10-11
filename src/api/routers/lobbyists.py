@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.api.lang import safe_lang
 from src.api.register_texts import goals_in_language
 from src.data.graph.neo4j_client import Neo4jClient
+from src.data.graph.wikidata_link import linked_qid
 
 
 router = APIRouter(prefix="/lobbyists", tags=["lobbyists"])
@@ -186,4 +187,8 @@ def lobbyist_detail(
             for e in (record["filed_for"] or [])
             if e and e.get("name")
         ]
-    return _profile(node, filed_for, safe_lang(lang))
+        wikidata_qid = linked_qid(session, "Lobbyist", disclosure_id)
+    profile = _profile(node, filed_for, safe_lang(lang))
+    # The Wikidata item this registrant is; facts at /wikidata/{qid}.
+    profile["wikidata_qid"] = wikidata_qid
+    return profile

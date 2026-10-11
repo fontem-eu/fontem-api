@@ -27,6 +27,7 @@ from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
 from src.data.linguistics.client import LinguisticsClient
 from src.data.sparql.virtuoso_client import VirtuosoClient
+from src.data.sparql.wikidata_mirror import WikidataMirror
 from src.services.ip_to_country import IpToCountryService
 
 
@@ -59,6 +60,16 @@ class VirtuosoProvider(Provider):
     @provide(scope=Scope.APP)
     def virtuoso_client(self) -> VirtuosoClient | None:
         return VirtuosoClient.from_env()
+
+
+class WikidataProvider(Provider):
+    """Read-only reader of the Wikidata mirror. Always built: the mirror
+    lives in prod Virtuoso and every environment reads it there
+    (WIKIDATA_SPARQL_URL overrides). App scope, so its cache is shared."""
+
+    @provide(scope=Scope.APP)
+    def wikidata_mirror(self) -> WikidataMirror | None:
+        return WikidataMirror.from_env()
 
 
 class LinguisticsProvider(Provider):
@@ -180,6 +191,6 @@ def resolve_company_id(identifier: str, neo4j: Neo4jClient) -> dict:
 def make_container() -> AsyncContainer:
     """Build the full DI container for the GMR ETL API."""
     return make_async_container(
-        Neo4jProvider(), VirtuosoProvider(), LinguisticsProvider(),
+        Neo4jProvider(), VirtuosoProvider(), WikidataProvider(), LinguisticsProvider(),
         DataSourceProvider(),
     )

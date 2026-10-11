@@ -250,3 +250,15 @@ def test_an_ngos_declared_finances_are_shown_as_declared():
                                  {"name": "Foundation Example", "amount_eur": 0}]
     assert f["grants"] == [{"source": "EU LIFE", "amount_eur": 82484}]
     assert f["clients"] == [] and f["revenue"] is None
+
+
+def test_carries_the_wikidata_item_slot():
+    """The consolidator's HAS_WIKI link rides on the profile; None until
+    one is drawn (this fake holds no link)."""
+    client = make_test_client(neo4j_client=_Neo4j(JANE_STREET))
+    try:
+        body = client.get("/lobbyists/763743132433-49").json()
+    finally:
+        cleanup_dishka()
+    assert "wikidata_qid" in body
+    assert body["wikidata_qid"] is None
