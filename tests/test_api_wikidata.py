@@ -255,3 +255,85 @@ def test_a_value_with_no_label_anywhere_shows_its_id():
         ("SELECT DISTINCT ?p ?o ?olabel", [_fact("P31", _uri(wm.WD + "Q999"))]),
     ])
     assert mirror.item("Q1", "en")["facts"][0]["values"] == [{"qid": "Q999", "label": "Q999"}]
+
+
+# ── wikidata_qid on the company and authority profiles ───────────────
+
+
+class _GraphResult:
+    def __init__(self, row=None):
+        self._row = row
+
+    def single(self):
+        return self._row
+
+    def data(self):
+        return []
+
+
+class _LinkedGraph:
+    """Answers the HAS_WIKI lookup with ``qid``; every other query empty."""
+
+    def __init__(self, qid):
+        self.qid, self.asked = qid, []
+
+    def session(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def run(self, query, **kwargs):
+        self.asked.append((query, kwargs))
+        if "HAS_WIKI" in query:
+            return _GraphResult({"qid": self.qid} if self.qid else None)
+        return _GraphResult()
+
+
+class _Contracts:
+    @staticmethod
+    def get_company_contracts(gmr_id, **_):
+        return {"company_name": "Siemens AG", "country": "DEU", "contract_count": 8,
+                "total_contract_value_eur": 1.0, "contracts": [], "gmr_id": gmr_id}
+
+    @staticmethod
+    def get_authority_contracts(authority_id, **_):
+        return {"authority_name": "Hammarö kommun", "country": "SWE", "contract_count": 3,
+                "total_spend_eur": 1.0, "contracts": [], "authority_id": authority_id}
+
+
+class _People:
+    @staticmethod
+    def get_company_directors(_gmr_id):
+        return []
+
+
+@pytest.mark.parametrize("path, label, qid", [
+    ("/companies/g1", "Company", "Q81230"),
+    ("/authorities/a1", "Authority", "Q499359"),
+])
+def test_profiles_carry_the_linked_item(path, label, qid):
+    graph = _LinkedGraph(qid)
+    client = make_test_client(contract_source=_Contracts(), person_source=_People(),
+                              neo4j_client=graph)
+    try:
+        body = client.get(path).json()
+    finally:
+        cleanup_dishka()
+    assert body["wikidata_qid"] == qid
+    [(query, kwargs)] = [(q, k) for q, k in graph.asked if "HAS_WIKI" in q]
+    assert f"(e:{label} " in query
+    assert kwargs["id"] == path.rsplit("/", 1)[1]
+
+
+@pytest.mark.parametrize("path", ["/companies/g1", "/authorities/a1"])
+def test_an_unlinked_profile_says_none(path):
+    client = make_test_client(contract_source=_Contracts(), person_source=_People(),
+                              neo4j_client=_LinkedGraph(None))
+    try:
+        assert client.get(path).json()["wikidata_qid"] is None
+    finally:
+        cleanup_dishka()
