@@ -326,6 +326,19 @@ jobs:
     runs-on: python
     steps:
       - uses: actions/checkout@v7
+      - name: Vendor internal Python deps for docker build
+        # As build-deploy does: the Dockerfile copies these in.
+        env:
+          CI_READ_TOKEN: ${{ secrets.CI_READ_TOKEN }}
+        run: |
+          mkdir -p vendor
+          for repo in gmr-event-schemas gmr-events; do
+              rm -rf "vendor/$repo"
+              git clone --depth 1 \
+                  "http://lucid:${CI_READ_TOKEN}@contribute.void42.internal/fontem/${repo}.git" \
+                  "vendor/$repo"
+              rm -rf "vendor/$repo/.git"
+          done
       - name: Build the image (not pushed)
         run: docker build --network host -t "fontem-api:ci-${{ github.sha }}" .
       - name: The API and every ETL module load in the image
