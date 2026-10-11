@@ -315,8 +315,50 @@ jobs:
   # inline here so the same file is both uploaded to DT and used
   # as the attestation predicate (replaces the separate `analyze`
   # job that only produced the SBOM).
+  # The image a merge would ship, built and started on every PR. Until this
+  # job only build-deploy (main only) built the image, so a change to the
+  # image itself was never tried before it merged: on 2026-10-11 Renovate's
+  # base-image bumps to Python 3.15 merged with every check green
+  # (fontem-community-api's image then could not import its own packages).
+  # With no network and in the image's own Python: the API imports, and so
+  # does every ETL module, which the CronJobs run from this same image.
+  image:
+    runs-on: python
+    steps:
+      - uses: actions/checkout@v7
+      - name: Vendor internal Python deps for docker build
+        # As build-deploy does: the Dockerfile copies these in.
+        env:
+          CI_READ_TOKEN: ${{ secrets.CI_READ_TOKEN }}
+        run: |
+          mkdir -p vendor
+          for repo in gmr-event-schemas gmr-events; do
+              rm -rf "vendor/$repo"
+              git clone --depth 1 \
+                  "http://lucid:${CI_READ_TOKEN}@contribute.void42.internal/fontem/${repo}.git" \
+                  "vendor/$repo"
+              rm -rf "vendor/$repo/.git"
+          done
+      - name: Build the image (not pushed)
+        run: docker build --network host -t "fontem-api:ci-${{ github.sha }}" .
+      - name: The API and every ETL module load in the image
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python "fontem-api:ci-${{ github.sha }}" -c "
+          import importlib, pkgutil, sys
+          print('python', sys.version.split()[0])
+          import src.api.app
+          import src.etl
+          for m in pkgutil.iter_modules(src.etl.__path__):
+              importlib.import_module('src.etl.' + m.name)
+          print('API and', len(list(pkgutil.iter_modules(src.etl.__path__))), 'ETL modules import')
+          "
+      - name: Remove the image
+        if: always()
+        run: docker rmi -f "fontem-api:ci-${{ github.sha }}" || true
+
   build-deploy:
-    needs: [test, security]
+    needs: [test, security, image]
     if: github.ref == 'refs/heads/main'
     # ci-python runner: python3 + pip + node + docker CLI. It was chosen for
     # the python language SBOM (sbom-generate needed pip), which is gone:
