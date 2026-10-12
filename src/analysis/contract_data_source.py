@@ -51,7 +51,18 @@ class ContractDataSource(ABC):
     ) -> dict:
         """EU cohesion grants a company attained (FILED_BY disclosures).
         `lang` → each grant's title in that language where a translation
-        exists, else the original (and `title_original` when translated)."""
+        exists, else the original (and `title_original` when translated).
+        Each row carries its `disclosure_id`, the key get_cohesion_grant
+        takes."""
+
+    @abstractmethod
+    def get_cohesion_grant(
+        self, disclosure_id: str, lang: str | None = None,
+    ) -> dict | None:
+        """One EU cohesion grant by its disclosure_id (the Kohesio QID),
+        with its named beneficiaries; None when there is no such grant.
+        `lang` → the title in that language where translated, with
+        `title_original` beside it."""
 
     @abstractmethod
     def get_title_translations(self, lang: str, **asked: list[str] | None) -> dict:

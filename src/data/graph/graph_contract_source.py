@@ -62,6 +62,21 @@ FRAMEWORK_SIBLING_LIMIT = 10
 #: So a UUID-form key gets no link at all rather than a broken one.
 _PUBLICATION_NUMBER = re.compile(r"\d+-\d{4}")
 
+#: Beneficiary names that mean "no name". Kohesio writes a missing name as
+#: the literal "nan"; the loader now mints those per-QID with no name, but
+#: older loads collapsed them into shared :Company nodes - on the shared
+#: graph (2026-10-12) 33 null-named companies hold 51,430 of 261,954 grants,
+#: one of them 25,007. Listing one as a grant's beneficiary would link the
+#: grant to thousands of unrelated ones. Same list as the search branch and
+#: the values.cohesion_no_unnamed_collapse assertion.
+UNNAMED_BENEFICIARY_NAMES = ("nan", "", "n/a", "none", "null", "-")
+
+#: Kohesio's own page for a project. A cohesion disclosure_id IS the
+#: project's Kohesio QID; Kohesio serves every EU language under its
+#: two-letter prefix.
+KOHESIO_PROJECT_URL = "https://kohesio.ec.europa.eu/{lang}/projects/{qid}"
+_KOHESIO_QID = re.compile(r"Q\d+")
+
 
 def framework_ted_url(framework_id: str | None) -> str | None:
     """The TED page for a framework grouping key, or None when the key
@@ -434,7 +449,10 @@ class GraphContractSource(ContractDataSource):
             rows = session.run(
                 "MATCH (:Company {gmr_id: $gid})<-[:FILED_BY]-"
                 "(d:Disclosure {system:'eu-cohesion'}) "
-                f"RETURN {contract_title_expr('d', lang)} AS title, "
+                # The key /cohesion-grants/{disclosure_id} takes, so a row
+                # can link to its grant page.
+                "RETURN d.disclosure_id AS disclosure_id, "
+                f"  {contract_title_expr('d', lang)} AS title, "
                 f"  {title_original_expr('d', lang)} AS title_original, "
                 "  d.detail_eu_contribution AS eu_contribution, "
                 "  d.detail_total_budget AS total_budget, "
@@ -458,6 +476,69 @@ class GraphContractSource(ContractDataSource):
             "country": company["country"], "grants": rows,
             "grant_count": summary["grant_count"],
             "total_eu_contribution": summary["total_eu"],
+        }
+
+    def get_cohesion_grant(
+        self, disclosure_id: str, lang: str | None = None,
+    ) -> dict | None:
+        """One EU cohesion (Kohesio) grant, for the grant page.
+
+        The MATCH names both keys of the composite
+        ``disclosure_system_id`` index (:Disclosure(system, disclosure_id)),
+        so it is an index seek; naming disclosure_id alone is not, since a
+        composite range index is only usable with its leading property.
+
+        Every grant has at most one FILED_BY edge (261,941 of 261,954 on
+        the shared graph; 13 have none), but beneficiaries stay a list:
+        the edge is many-to-one by construction, not by schema. Unnamed
+        beneficiaries are left out (see UNNAMED_BENEFICIARY_NAMES), so a
+        grant may come back with none.
+
+        ``title_lang`` is the language the source stated for the title,
+        and only that. The detected language is not used here: on the
+        shared graph it disagrees with plainly English titles (Q7447902,
+        "Improvement of air quality in the municipality of Asenovgrad",
+        is detected as "bg").
+        """
+        with self._neo4j.session() as session:
+            row = session.run(
+                "MATCH (d:Disclosure {system: 'eu-cohesion', disclosure_id: $did}) "
+                "OPTIONAL MATCH (d)-[:FILED_BY]->(c:Company) "
+                "WHERE NOT toLower(trim(coalesce(c.name, ''))) IN $unnamed "
+                "WITH d, c ORDER BY c.name "
+                "WITH d, collect(c {.gmr_id, .name, .country}) AS beneficiaries "
+                "RETURN d.disclosure_id AS disclosure_id, "
+                f"  {contract_title_expr('d', lang)} AS title, "
+                "  d.title AS title_published, d.title_lang AS title_lang, "
+                "  d.detail_description AS description, "
+                "  d.detail_eu_contribution AS eu_contribution, "
+                "  d.detail_total_budget AS total_budget, "
+                "  d.detail_fund AS fund, d.detail_programme AS programme, "
+                "  d.detail_start_date AS start_date, "
+                "  d.detail_end_date AS end_date, "
+                "  d.detail_nuts_code AS nuts, d.detail_country AS country, "
+                "  d.year AS year, d.detail_beneficiary_qid AS beneficiary_qid, "
+                "  beneficiaries",
+                did=disclosure_id, unnamed=list(UNNAMED_BENEFICIARY_NAMES),
+            ).single()
+        if row is None:
+            return None
+        qid = row["disclosure_id"]
+        fields = ("description", "eu_contribution", "total_budget", "fund",
+                  "programme", "start_date", "end_date", "nuts", "country",
+                  "year", "beneficiary_qid")
+        return {
+            "disclosure_id": qid,
+            "title": row["title"],
+            # What the source published, when `title` is a translation of it.
+            "title_original": _original(row["title"], row["title_published"]),
+            "title_lang": row["title_lang"],
+            **{field: row[field] for field in fields},
+            "kohesio_url": (
+                KOHESIO_PROJECT_URL.format(lang=lang or "en", qid=qid)
+                if qid and _KOHESIO_QID.fullmatch(qid) else None
+            ),
+            "beneficiaries": row["beneficiaries"],
         }
 
     # Translations are looked up by the property's name, bound as a
