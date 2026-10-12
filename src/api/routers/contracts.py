@@ -95,6 +95,25 @@ def company_cohesion_grants(
     return source.get_company_cohesion_grants(gmr_id, limit=limit, lang=safe_lang(lang))
 
 
+@router.get("/cohesion-grants/{disclosure_id}")
+@inject
+def cohesion_grant_detail(
+    disclosure_id: str,
+    lang: Annotated[str | None, Query()] = None,
+    *,
+    source: FromDishka[ContractDataSource],
+):
+    """One EU cohesion (Kohesio) grant, keyed by the `disclosure_id` the
+    company grant rows carry: title in `lang` where translated (with
+    `title_original` beside it), description, EU contribution and total
+    budget, fund, programme, dates, NUTS code, country, Kohesio link, and
+    the named beneficiaries as `[{gmr_id, name, country}]`."""
+    result = source.get_cohesion_grant(disclosure_id, lang=safe_lang(lang))
+    if result is None:
+        raise HTTPException(status_code=404, detail="Cohesion grant not found")
+    return result
+
+
 #: Per list, per request. A briefing page holds a few hundred items at most.
 MAX_TRANSLATION_KEYS = 500
 
