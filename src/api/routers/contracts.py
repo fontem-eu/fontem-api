@@ -95,7 +95,10 @@ def company_cohesion_grants(
     return source.get_company_cohesion_grants(gmr_id, limit=limit, lang=safe_lang(lang))
 
 
-@router.get("/cohesion-grants/{disclosure_id}")
+@router.get(
+    "/cohesion-grants/{disclosure_id}",
+    responses={404: {"description": "no eu-cohesion grant with that disclosure_id"}},
+)
 @inject
 def cohesion_grant_detail(
     disclosure_id: str,
