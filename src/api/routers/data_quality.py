@@ -12,6 +12,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter
 
 from src.analysis.data_quality_source import DataQualitySource
+from src.api.ttl_cache import cached_for
 from src.data_quality import price_index
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ def _safe(label, fn):
 
 @router.get("")
 @inject
+@cached_for()
 def data_quality_overview(
     source: FromDishka[DataQualitySource],
 ):
@@ -51,6 +53,7 @@ def data_quality_overview(
 
 @router.get("/graph")
 @inject
+@cached_for()
 def graph_stats(source: FromDishka[DataQualitySource]):
     """Node and relationship counts."""
     return source.get_graph_stats()
@@ -58,6 +61,7 @@ def graph_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/matching")
 @inject
+@cached_for()
 def matching_stats(source: FromDishka[DataQualitySource]):
     """Entity resolution and matching metrics."""
     return source.get_matching_stats()
@@ -65,6 +69,7 @@ def matching_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/freshness")
 @inject
+@cached_for()
 def freshness_stats(source: FromDishka[DataQualitySource]):
     """Data freshness and loading timestamps."""
     return source.get_data_freshness()
@@ -72,6 +77,7 @@ def freshness_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/coverage")
 @inject
+@cached_for()
 def coverage_stats(source: FromDishka[DataQualitySource]):
     """Data coverage by country, sector, and entity type."""
     return source.get_coverage_stats()
@@ -81,6 +87,7 @@ def coverage_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/timeline")
 @inject
+@cached_for()
 def contracts_timeline(source: FromDishka[DataQualitySource]):
     """Daily contract counts by publication_date."""
     return source.get_contracts_timeline()
@@ -88,6 +95,7 @@ def contracts_timeline(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/by-country")
 @inject
+@cached_for()
 def contracts_by_country(source: FromDishka[DataQualitySource]):
     """Contracts and EUR by country."""
     return source.get_contracts_by_country()
@@ -95,6 +103,7 @@ def contracts_by_country(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/nulls")
 @inject
+@cached_for()
 def contracts_nulls(source: FromDishka[DataQualitySource]):
     """Missing field counts for contracts."""
     return source.get_contracts_nulls()
@@ -102,6 +111,7 @@ def contracts_nulls(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/currency-quality")
 @inject
+@cached_for()
 def contracts_currency_quality(source: FromDishka[DataQualitySource]):
     """Currency-related data quality: undisclosed, inferred, conversion success."""
     return source.get_contracts_currency_quality()
@@ -109,6 +119,7 @@ def contracts_currency_quality(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/value-timeline")
 @inject
+@cached_for()
 def contracts_value_timeline(source: FromDishka[DataQualitySource]):
     """Daily total EUR value of contracts."""
     return source.get_contracts_value_timeline()
@@ -116,6 +127,7 @@ def contracts_value_timeline(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/integrity")
 @inject
+@cached_for()
 def contracts_integrity(source: FromDishka[DataQualitySource]):
     """Tender-integrity metrics: bidder-count / procedure-type coverage,
     single-bidder rate, and the red-flag distribution."""
@@ -124,6 +136,7 @@ def contracts_integrity(source: FromDishka[DataQualitySource]):
 
 @router.get("/contracts/value-quality")
 @inject
+@cached_for()
 def contracts_value_quality(source: FromDishka[DataQualitySource]):
     """Value-confidence overview: how many contracts are excluded from
     value aggregates, the breakdown by quality flag, and the top flagged
@@ -133,6 +146,7 @@ def contracts_value_quality(source: FromDishka[DataQualitySource]):
 
 @router.get("/gleif")
 @inject
+@cached_for()
 def gleif_stats(source: FromDishka[DataQualitySource]):
     """GLEIF company and relationship stats."""
     return source.get_gleif_stats()
@@ -140,6 +154,7 @@ def gleif_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/edgar")
 @inject
+@cached_for()
 def edgar_stats(source: FromDishka[DataQualitySource]):
     """US EDGAR financial data stats."""
     return source.get_edgar_stats()
@@ -147,6 +162,7 @@ def edgar_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/esef")
 @inject
+@cached_for()
 def esef_stats(source: FromDishka[DataQualitySource]):
     """EU ESEF financial data stats."""
     return source.get_esef_stats()
@@ -154,6 +170,7 @@ def esef_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/lobbying")
 @inject
+@cached_for()
 def lobbying_stats(source: FromDishka[DataQualitySource]):
     """EU Transparency Register stats."""
     return source.get_lobbying_stats()
@@ -161,6 +178,7 @@ def lobbying_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/trade-edges")
 @inject
+@cached_for()
 def trade_edges_stats(source: FromDishka[DataQualitySource]):
     """Materialized trade edge stats."""
     return source.get_trade_edges_stats()
@@ -168,6 +186,7 @@ def trade_edges_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/dedup")
 @inject
+@cached_for()
 def dedup_stats(source: FromDishka[DataQualitySource]):
     """Deduplication queue stats."""
     return source.get_dedup_stats()
@@ -175,6 +194,7 @@ def dedup_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/sanctions")
 @inject
+@cached_for()
 def sanctions_stats(source: FromDishka[DataQualitySource]):
     """Sanctions list stats."""
     return source.get_sanctions_stats()
@@ -182,6 +202,7 @@ def sanctions_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/triples")
 @inject
+@cached_for()
 def triples_stats(source: FromDishka[DataQualitySource]):
     """RDF triple-store inventory: total + per-graph counts +
     per-graph class/predicate breakdown. Returns
@@ -193,6 +214,7 @@ def triples_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/firds")
 @inject
+@cached_for()
 def firds_stats(source: FromDishka[DataQualitySource]):
     """FIRDS instrument data stats."""
     return source.get_firds_stats()
@@ -202,6 +224,7 @@ def firds_stats(source: FromDishka[DataQualitySource]):
 # first, which would swallow /data-quality/prices as ticker="data-quality"
 # and 404. /price-layer dodges the pattern.
 @router.get("/price-layer")
+@cached_for()
 def prices_stats():
     """Price-layer freshness: fetcher index vs the graph-exported
     universe. File-based (NFS), no graph round-trip."""
@@ -211,6 +234,7 @@ def prices_stats():
 
 @router.get("/openfigi")
 @inject
+@cached_for()
 def openfigi_stats(source: FromDishka[DataQualitySource]):
     """OpenFIGI enrichment stats."""
     return source.get_openfigi_stats()
@@ -218,6 +242,7 @@ def openfigi_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/cdp")
 @inject
+@cached_for()
 def cdp_stats(source: FromDishka[DataQualitySource]):
     """CDP climate disclosure stats."""
     return source.get_cdp_stats()
@@ -225,6 +250,7 @@ def cdp_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/nuts")
 @inject
+@cached_for()
 def nuts_stats(source: FromDishka[DataQualitySource]):
     """NUTS region stats."""
     return source.get_nuts_stats()
@@ -232,6 +258,7 @@ def nuts_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/eu-knowledge-graph")
 @inject
+@cached_for()
 def eu_knowledge_graph_stats(source: FromDishka[DataQualitySource]):
     """EU Knowledge Graph cohesion project stats."""
     return source.get_eu_knowledge_graph_stats()
@@ -239,6 +266,7 @@ def eu_knowledge_graph_stats(source: FromDishka[DataQualitySource]):
 
 @router.get("/cross-source-overlap")
 @inject
+@cached_for()
 def cross_source_overlap(source: FromDishka[DataQualitySource]):
     """Cross-source entity overlap counts."""
     return source.get_cross_source_overlap()
@@ -246,6 +274,7 @@ def cross_source_overlap(source: FromDishka[DataQualitySource]):
 
 @router.get("/country-codes")
 @inject
+@cached_for()
 def country_code_consistency(source: FromDishka[DataQualitySource]):
     """Country code format consistency metrics."""
     return source.get_country_code_consistency()
@@ -253,6 +282,7 @@ def country_code_consistency(source: FromDishka[DataQualitySource]):
 
 @router.get("/field-completeness")
 @inject
+@cached_for()
 def field_completeness(source: FromDishka[DataQualitySource]):
     """Per-source field completeness percentages."""
     return source.get_field_completeness()
@@ -260,6 +290,7 @@ def field_completeness(source: FromDishka[DataQualitySource]):
 
 @router.get("/connectedness")
 @inject
+@cached_for()
 def graph_connectedness(source: FromDishka[DataQualitySource]):
     """Per-label degree stats + histograms. Cached in the source
     layer (1h TTL) because the underlying Cypher is a full scan
@@ -268,6 +299,7 @@ def graph_connectedness(source: FromDishka[DataQualitySource]):
 
 
 @router.get("/eurostat")
+@cached_for()
 def eurostat_freshness():
     """Per-dataset freshness for the Eurostat / regional-stats layer.
 

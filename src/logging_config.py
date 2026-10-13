@@ -78,4 +78,14 @@ def setup_logging(verbosity: int = 3) -> None:
         lib_logger.handlers = [_InterceptHandler()]
         lib_logger.propagate = False
 
+    # The Neo4j driver logs every notification the server attaches to a
+    # result (an unknown label, a deprecated function...) as a WARNING with
+    # the whole query text. A company's contracts query carries four, each
+    # several KB, so every profile view wrote ~20 KB of log through this
+    # intercept — CPU taken from the one process serving every request
+    # (load test, 2026-10-13). The Data Studio still shows notifications:
+    # it reads them from the result summary, not from the log.
+    logging.getLogger("neo4j.notifications").setLevel(
+        logging.ERROR if verbosity < 4 else logging.NOTSET)
+
     logger.info("Logging configured: level={} (verbosity={})", level, verbosity)
