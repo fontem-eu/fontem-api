@@ -940,25 +940,23 @@ class GraphDataQualitySource(DataQualitySource):
         }
 
     def get_country_code_consistency(self) -> dict:
-        """Check country code format consistency across companies."""
+        """Check country code format consistency across companies.
+
+        One pass over the companies. It used to be four (one per bucket),
+        and the "other" bucket's ``size(c.country) NOT IN [2, 3]`` is not
+        Cypher 5 — the endpoint failed on every call.
+        """
         with self._neo4j.session() as session:
-            alpha2 = session.run(
-                "MATCH (c:Company) WHERE size(c.country) = 2 "
-                "RETURN count(c) AS n"
-            ).single()["n"]
-            alpha3 = session.run(
-                "MATCH (c:Company) WHERE size(c.country) = 3 "
-                "RETURN count(c) AS n"
-            ).single()["n"]
-            other = session.run(
+            counts = session.run(
                 "MATCH (c:Company) "
-                "WHERE c.country IS NOT NULL AND size(c.country) NOT IN [2, 3] "
-                "RETURN count(c) AS n"
-            ).single()["n"]
-            no_country = session.run(
-                "MATCH (c:Company) WHERE c.country IS NULL "
-                "RETURN count(c) AS n"
-            ).single()["n"]
+                "WITH size(c.country) AS n "
+                "RETURN sum(CASE WHEN n = 2 THEN 1 ELSE 0 END) AS alpha2, "
+                "  sum(CASE WHEN n = 3 THEN 1 ELSE 0 END) AS alpha3, "
+                "  sum(CASE WHEN n IS NOT NULL AND NOT n IN [2, 3] THEN 1 ELSE 0 END) AS other, "
+                "  sum(CASE WHEN n IS NULL THEN 1 ELSE 0 END) AS no_country"
+            ).single()
+            alpha2, alpha3 = counts["alpha2"], counts["alpha3"]
+            other, no_country = counts["other"], counts["no_country"]
 
             top_alpha2 = session.run(
                 "MATCH (c:Company) WHERE size(c.country) = 2 "
