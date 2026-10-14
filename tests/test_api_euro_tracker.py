@@ -1,6 +1,8 @@
 """End-to-end tests for the Public Spending router."""
 from unittest.mock import MagicMock
 
+import pytest
+
 from tests.dishka_fixtures import make_test_client, cleanup_dishka
 
 
@@ -95,4 +97,47 @@ def test_me_country_with_mock_service_returns_country():
         # 127.0.0.1).
         fake.lookup.assert_called_once_with("5.6.7.8")
     finally:
+        cleanup_dishka()
+
+
+def test_recommendations_are_ranked_once_per_country_while_cached(monkeypatch):
+    """Each list ranks every contract in the country (seconds on prod); the
+    answer is kept for an hour, per country, size and language."""
+    from src.api.routers import euro_tracker  # pylint: disable=import-outside-toplevel
+    monkeypatch.setenv("RECOMMENDATIONS_CACHE_SECONDS", "3600")
+    euro_tracker._recommendations.clear()  # pylint: disable=protected-access
+    rec = _mock_recs(companies=[{"id": "c1"}], authorities=[{"id": "a1"}])
+    client = make_test_client(recommendations_source=rec)
+    try:
+        for _ in range(3):
+            r = client.get("/euro-tracker/recommendations?country=prt")
+            assert r.status_code == 200
+            assert r.json()["companies"] == [{"id": "c1"}]
+        assert rec.top_companies_in_country.call_count == 1
+        assert rec.top_authorities_in_country.call_count == 1
+        # Another country, another size or another language: its own ranking.
+        client.get("/euro-tracker/recommendations?country=ESP")
+        client.get("/euro-tracker/recommendations?country=PRT&limit=5")
+        client.get("/euro-tracker/recommendations?country=PRT&lang=pt")
+        assert rec.top_companies_in_country.call_count == 4
+    finally:
+        euro_tracker._recommendations.clear()  # pylint: disable=protected-access
+        cleanup_dishka()
+
+
+def test_recommendations_failures_are_not_kept(monkeypatch):
+    from src.api.routers import euro_tracker  # pylint: disable=import-outside-toplevel
+    monkeypatch.setenv("RECOMMENDATIONS_CACHE_SECONDS", "3600")
+    euro_tracker._recommendations.clear()  # pylint: disable=protected-access
+    rec = _mock_recs()
+    rec.top_companies_in_country.side_effect = [RuntimeError("neo4j down"), [{"id": "c1"}]]
+    client = make_test_client(recommendations_source=rec)
+    try:
+        with pytest.raises(RuntimeError):   # the test client re-raises it
+            client.get("/euro-tracker/recommendations?country=DEU")
+        second = client.get("/euro-tracker/recommendations?country=DEU")
+        assert second.status_code == 200
+        assert second.json()["companies"] == [{"id": "c1"}]
+    finally:
+        euro_tracker._recommendations.clear()  # pylint: disable=protected-access
         cleanup_dishka()
