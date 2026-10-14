@@ -311,55 +311,102 @@ class FontemStatsSource:
             cols = [c.name for c in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
 
-    @cached_by_args(_cache_seconds, maxsize=64)
-    def fetch_year_availability(self, dataset: str) -> list[dict[str, Any]]:
+    @cached_by_args(_cache_seconds, maxsize=64,
+                    keep=lambda rows: len(rows) <= SERIES_CACHE_MAX_ROWS)
+    def fetch_year_availability(
+        self, dataset: str, nuts_level: int | None = None,
+        dimensions: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         """Per-(nuts_level, slice, year) coverage rows for one dataset.
 
         Drives the Atlas "hide low-coverage years/datasets" toggles.
+        ``nuts_level`` and ``dimensions`` (one slice, exactly) narrow it
+        through the primary key; the map asks for one slice at one level
+        (a few dozen rows). Unfiltered, a migration cube is over a million
+        rows, so only small answers are cached.
+
         Returns an empty list when the table is missing (e.g.
         mid-migration on a read-only role) — frontend treats absent
         availability as "show everything" and the toggle simply
         no-ops, which is safer than 500-ing the dataset selector.
         """
+        where, params = self._sidecar_filter(dataset, nuts_level, dimensions)
         try:
             with self._read() as conn, conn.cursor() as cur:
                 cur.execute(
-                    """
+                    f"""
                     SELECT nuts_level, dimensions, year,
                            regions_with_value, regions_total,
                            availability_pct
                     FROM fontem_stats.dataset_year_availability
-                    WHERE dataset_code = %s
+                    WHERE {where}
                     ORDER BY nuts_level, slice_key, year
                     """,
-                    (dataset,),
+                    params,
                 )
                 cols = [c.name for c in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
         except psycopg.errors.UndefinedTable:
             return []
 
-    @cached_by_args(_cache_seconds, maxsize=64)
-    def fetch_slice_stats(self, dataset: str) -> list[dict[str, Any]]:
-        """Slice stats for a single dataset.
+    @staticmethod
+    def _sidecar_filter(dataset: str, nuts_level: int | None,
+                        dimensions: dict[str, Any] | None) -> tuple[str, list]:
+        """WHERE clause over the availability primary key
+        (dataset_code, nuts_level, slice_key, year). ``slice_key`` is
+        ``md5(dimensions::text)``, and jsonb normalises key order, so the
+        caller's dict finds its slice whatever order it lists the keys in."""
+        where, params = ["dataset_code = %s"], [dataset]
+        if nuts_level is not None:
+            where.append("nuts_level = %s")
+            params.append(nuts_level)
+        if dimensions is not None:
+            where.append("slice_key = md5(%s::jsonb::text)")
+            params.append(json.dumps(dimensions))
+        return " AND ".join(where), params
 
-        Catalog-time aggregation; nothing is recomputed here, just a
-        SELECT against `dataset_slice_stats`. Returns an empty list
-        when the table is missing (e.g. mid-migration on a read-only
-        role) — frontend falls back to per-data bounds.
+    @cached_by_args(_cache_seconds, maxsize=64,
+                    keep=lambda rows: len(rows) <= SERIES_CACHE_MAX_ROWS)
+    def fetch_slice_stats(
+        self, dataset: str, nuts_level: int | None = None,
+        dimensions: dict[str, Any] | None = None, limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Slice stats for a single dataset, richest slice first.
+
+        Catalog-time aggregation; nothing is recomputed here. Optional
+        narrowing: ``nuts_level`` keeps the slices the dataset has at that
+        level, ``dimensions`` keeps exactly one slice, ``limit`` the first
+        N. The migration cubes carry 20-46k slices; the map asks for the
+        top few hundred at its level (~50 ms on prod). Returns an empty list
+        when the table is missing — frontend falls back to per-data bounds.
         """
+        where, params = ["s.dataset_code = %s"], [dataset]
+        if dimensions is not None:
+            where.append("s.slice_key = md5(%s::jsonb::text)")
+            params.append(json.dumps(dimensions))
+        if nuts_level is not None:
+            where.append(
+                "EXISTS (SELECT 1 FROM fontem_stats.dataset_year_availability a "
+                "WHERE a.dataset_code = s.dataset_code AND a.nuts_level = %s "
+                "AND a.slice_key = s.slice_key)")
+            params.append(nuts_level)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = "LIMIT %s"
+            params.append(limit)
         try:
             with self._read() as conn, conn.cursor() as cur:
                 cur.execute(
-                    """
-                    SELECT dimensions, value_min, value_max,
-                           value_p02, value_p50, value_p98,
-                           observation_count, value_kind, skew_ratio
-                    FROM fontem_stats.dataset_slice_stats
-                    WHERE dataset_code = %s
-                    ORDER BY observation_count DESC, slice_key
+                    f"""
+                    SELECT s.dimensions, s.value_min, s.value_max,
+                           s.value_p02, s.value_p50, s.value_p98,
+                           s.observation_count, s.value_kind, s.skew_ratio
+                    FROM fontem_stats.dataset_slice_stats s
+                    WHERE {' AND '.join(where)}
+                    ORDER BY s.observation_count DESC, s.slice_key
+                    {limit_sql}
                     """,
-                    (dataset,),
+                    params,
                 )
                 cols = [c.name for c in cur.description]
                 return [dict(zip(cols, row)) for row in cur.fetchall()]
