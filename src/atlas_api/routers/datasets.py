@@ -59,8 +59,7 @@ def list_datasets(request: Request) -> list[DatasetSummary]:
     return [DatasetSummary(**row) for row in _stats_source(request).list_datasets()]
 
 
-@router.get("/datasets/{code}/slice-stats", response_model=list[SliceStats],
-            responses=_BAD_DIMENSIONS)
+@router.get("/datasets/{code}/slice-stats", responses=_BAD_DIMENSIONS)
 def list_slice_stats(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     code: str, request: Request,
     nuts_level: Level = None,
@@ -90,7 +89,6 @@ def list_slice_stats(  # pylint: disable=too-many-arguments,too-many-positional-
         when=("you need to know which years and regions a dataset actually covers before "
               "quoting a trend"),
         group="statistics"),
-    response_model=list[YearAvailability],
     responses=_BAD_DIMENSIONS,
 )
 def list_year_availability(
