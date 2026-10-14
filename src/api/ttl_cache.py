@@ -72,7 +72,7 @@ def _frozen(value: Any) -> Any:
     return value
 
 
-class _KeyedStore:
+class KeyedStore:
     """The most recent answers per key, each computed by one caller at a time."""
 
     def __init__(self, maxsize: int) -> None:
@@ -130,7 +130,7 @@ def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
     query, not two. A failure is not remembered.
     """
     def decorate(fn):
-        store = _KeyedStore(maxsize)
+        store = KeyedStore(maxsize)
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
