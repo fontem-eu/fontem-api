@@ -15,6 +15,7 @@ from __future__ import annotations
 # pylint: disable=unsupported-membership-test
 
 import contextlib
+import json
 from unittest.mock import MagicMock, patch
 
 import psycopg
@@ -143,7 +144,7 @@ def test_year_availability_is_scoped_to_the_dataset():
     with patched:
         rows = src.fetch_year_availability("nama_10_gdp")
     assert rows[0]["availability_pct"] == 50.0
-    assert cur.execute.call_args[0][1] == ("nama_10_gdp",)
+    assert list(cur.execute.call_args[0][1]) == ["nama_10_gdp"]
 
 
 def test_year_availability_is_empty_when_the_table_is_missing():
@@ -160,10 +161,49 @@ def test_slice_stats_are_scoped_to_the_dataset():
     with patched:
         rows = src.fetch_slice_stats("nama_10_gdp")
     assert rows[0]["value_max"] == 9.0
-    assert cur.execute.call_args[0][1] == ("nama_10_gdp",)
+    assert list(cur.execute.call_args[0][1]) == ["nama_10_gdp"]
 
 
 def test_slice_stats_are_empty_when_the_table_is_missing():
     src = FontemStatsSource(DSN)
     with patch.object(src, "_read", side_effect=psycopg.errors.UndefinedTable("nope")):
         assert src.fetch_slice_stats("x") == []
+
+
+# ── narrowing the sidecars (the map asks for one level, one slice) ──────
+
+def test_availability_narrows_to_one_level_and_one_slice_through_the_key():
+    cur = _cursor([], cols=("nuts_level", "dimensions", "year",
+                            "regions_with_value", "regions_total", "availability_pct"))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.fetch_year_availability("migr_imm1ctz", nuts_level=0,
+                                    dimensions={"sex": "T", "age": "TOTAL"})
+    sql, params = cur.execute.call_args[0]
+    assert "nuts_level = %s" in sql
+    # slice_key is md5(dimensions::text); jsonb normalises the key order.
+    assert "slice_key = md5(%s::jsonb::text)" in sql
+    assert params[0] == "migr_imm1ctz" and params[1] == 0
+    assert json.loads(params[2]) == {"sex": "T", "age": "TOTAL"}
+
+
+def test_slice_stats_keep_the_slices_present_at_a_level_richest_first():
+    cur = _cursor([], cols=("dimensions",))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.fetch_slice_stats("migr_imm1ctz", nuts_level=0, limit=500)
+    sql, params = cur.execute.call_args[0]
+    assert "EXISTS (SELECT 1 FROM fontem_stats.dataset_year_availability a" in sql
+    assert "ORDER BY s.observation_count DESC" in sql and "LIMIT %s" in sql
+    assert list(params) == ["migr_imm1ctz", 0, 500]
+
+
+def test_slice_stats_for_exactly_one_slice():
+    cur = _cursor([], cols=("dimensions",))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.fetch_slice_stats("crim_off_cat", dimensions={"iccs": "ICCS0401", "unit": "NR"})
+    sql, params = cur.execute.call_args[0]
+    assert "s.slice_key = md5(%s::jsonb::text)" in sql
+    assert "EXISTS" not in sql and "LIMIT" not in sql
+    assert json.loads(params[1]) == {"iccs": "ICCS0401", "unit": "NR"}

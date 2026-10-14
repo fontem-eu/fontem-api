@@ -426,3 +426,30 @@ def test_series_truncated_when_at_limit():
     ):
         r = _client().get("/series?dataset=x&nuts_level=2")
     assert r.json()["truncated"] is True
+
+
+def test_sidecars_pass_their_level_slice_and_limit_through():
+    """The map asks for the slices at one level, then one slice's
+    coverage: a migration cube is otherwise 46k slices / 1.2M rows."""
+    with patch(
+        "src.atlas_api.sources.fontem_stats.FontemStatsSource.fetch_slice_stats",
+        return_value=[],
+    ) as slices, patch(
+        "src.atlas_api.sources.fontem_stats.FontemStatsSource.fetch_year_availability",
+        return_value=[],
+    ) as cover:
+        client = _client()
+        base = "/datasets/migr_imm1ctz"
+        assert client.get(f"{base}/slice-stats?nuts_level=0&limit=500").status_code == 200
+        dims = '{"sex":"T","age":"TOTAL"}'
+        r = client.get(f"{base}/availability?nuts_level=0&dimensions={dims}")
+        assert r.status_code == 200
+    slices.assert_called_once_with("migr_imm1ctz", nuts_level=0, dimensions=None, limit=500)
+    cover.assert_called_once_with("migr_imm1ctz", nuts_level=0,
+                                  dimensions={"sex": "T", "age": "TOTAL"})
+
+
+def test_sidecars_reject_a_slice_that_is_not_a_json_object():
+    client = _client()
+    assert client.get('/datasets/x/availability?dimensions=not-json').status_code == 400
+    assert client.get('/datasets/x/slice-stats?dimensions=[1,2]').status_code == 400

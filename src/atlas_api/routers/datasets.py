@@ -1,12 +1,31 @@
 """GET /datasets — catalog list. GET /datasets/{code}/slice-stats."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+import json
+
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from src.atlas_api.schemas import DatasetSummary, SliceStats, YearAvailability
 from src.api.agent_tools import agent_tool
 
 router = APIRouter(tags=["atlas"])
+
+
+def _dimensions(raw: str | None) -> dict | None:
+    """The `dimensions` query parameter: one slice, as a JSON object."""
+    if raw is None:
+        return None
+    try:
+        dims = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"invalid dimensions JSON: {exc}") from exc
+    if not isinstance(dims, dict):
+        raise HTTPException(status_code=400, detail="dimensions must be a JSON object")
+    return dims
+
+
+_LEVEL = Query(None, ge=0, le=9, description="Only this NUTS level (0..3; 7 = EU aggregates).")
+_DIMENSIONS = Query(None, description='Exactly one slice, e.g. {"sex":"T","unit":"NR"}.')
 
 
 def _stats_source(request: Request):
@@ -37,14 +56,23 @@ def list_datasets(request: Request) -> list[DatasetSummary]:
 
 
 @router.get("/datasets/{code}/slice-stats", response_model=list[SliceStats])
-def list_slice_stats(code: str, request: Request) -> list[SliceStats]:
-    """Per-(dimension-slice) value distribution for one dataset.
+def list_slice_stats(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    code: str, request: Request,
+    nuts_level: int | None = _LEVEL,
+    dimensions: str | None = _DIMENSIONS,
+    limit: int | None = Query(None, ge=1, le=50_000, description="At most this many slices."),
+) -> list[SliceStats]:
+    """Per-(dimension-slice) value distribution for one dataset, richest first.
 
-    Returns an empty list when the slice-stats table is missing or
-    hasn't been backfilled yet — frontend falls back to per-data
-    bounds and still renders the new palette + null layer.
+    `nuts_level` keeps the slices the dataset has at that level,
+    `dimensions` exactly one slice, `limit` the first N: the migration
+    cubes carry tens of thousands of slices. Returns an empty list when
+    the slice-stats table is missing or hasn't been backfilled yet —
+    frontend falls back to per-data bounds and still renders the new
+    palette + null layer.
     """
-    rows = _stats_source(request).fetch_slice_stats(code)
+    rows = _stats_source(request).fetch_slice_stats(
+        code, nuts_level=nuts_level, dimensions=_dimensions(dimensions), limit=limit)
     return [SliceStats(**row) for row in rows]
 
 
@@ -58,12 +86,18 @@ def list_slice_stats(code: str, request: Request) -> list[SliceStats]:
         group="statistics"),
     response_model=list[YearAvailability],
 )
-def list_year_availability(code: str, request: Request) -> list[YearAvailability]:
+def list_year_availability(
+    code: str, request: Request,
+    nuts_level: int | None = _LEVEL,
+    dimensions: str | None = _DIMENSIONS,
+) -> list[YearAvailability]:
     """Per-(nuts_level, slice, year) coverage for one dataset.
 
-    Drives the Atlas "hide low-coverage years/datasets" toggles.
-    Returns [] if the sidecar table is missing — the toggles then
-    no-op rather than failing the dataset picker.
+    Drives the Atlas "hide low-coverage years/datasets" toggles. Narrow it
+    with `nuts_level` and `dimensions`: unfiltered, a migration cube is
+    over a million rows. Returns [] if the sidecar table is missing — the
+    toggles then no-op rather than failing the dataset picker.
     """
-    rows = _stats_source(request).fetch_year_availability(code)
+    rows = _stats_source(request).fetch_year_availability(
+        code, nuts_level=nuts_level, dimensions=_dimensions(dimensions))
     return [YearAvailability(**row) for row in rows]
