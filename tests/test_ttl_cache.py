@@ -211,3 +211,69 @@ def test_keyed_cache_off_computes_every_time():
     lookup("a")
     lookup("a")
     assert calls == ["a", "a"]
+
+
+def test_keyed_answers_the_keep_rule_rejects_are_served_not_held():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    calls = []
+
+    @cached_by_args(lambda: 60.0, keep=lambda rows: len(rows) <= 2)
+    def series(n):
+        calls.append(n)
+        return list(range(n))
+
+    assert series(2) == [0, 1]
+    assert series(2) == [0, 1]          # small: held
+    assert series(5) == [0, 1, 2, 3, 4]
+    assert series(5) == [0, 1, 2, 3, 4]  # big: served, computed again
+    assert calls == [2, 5, 5]
+
+
+def test_whole_dataset_series_are_never_held(monkeypatch):
+    """The Atlas series cache OOM-killed prod fontem-api when it held
+    whole-dataset reads; only slice-sized answers are kept."""
+    import datetime  # pylint: disable=import-outside-toplevel
+    from unittest.mock import patch  # pylint: disable=import-outside-toplevel
+    from src.atlas_api.sources import fontem_stats  # pylint: disable=import-outside-toplevel
+    monkeypatch.setenv("ATLAS_CACHE_SECONDS", "600")
+    src = fontem_stats.FontemStatsSource("postgresql://u:p@h/db")
+    fontem_stats.FontemStatsSource.fetch_series.cache_clear()  # pylint: disable=no-member
+    rows = {"small": 10, "big": fontem_stats.SERIES_CACHE_MAX_ROWS + 1}
+    executed = []
+
+    class _Cur:
+        def __init__(self):
+            self.n = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def execute(self, _sql, params):
+            self.n = rows[params[0]]
+            executed.append(params[0])
+
+        def fetchall(self):
+            return [("PT", 2020, datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC),
+                     {}, 1.0, None)] * self.n
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def cursor(self):
+            return _Cur()
+
+    args = {"geo": None, "nuts_level": 0, "start": None, "end": None,
+            "dim_filter": None, "row_limit": 100_000}
+    with patch.object(src, "_read", return_value=_Conn()):
+        for _ in range(2):
+            src.fetch_series(dataset="small", **args)
+            src.fetch_series(dataset="big", **args)
+    fontem_stats.FontemStatsSource.fetch_series.cache_clear()  # pylint: disable=no-member
+    assert executed == ["small", "big", "big"]

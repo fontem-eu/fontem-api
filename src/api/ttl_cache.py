@@ -96,8 +96,13 @@ class KeyedStore:
             while len(self._entries) > self._maxsize:
                 self._entries.popitem(last=False)
 
-    def get_or_compute(self, key, seconds: float, compute: Callable[[], Any]):
-        """The fresh answer for ``key``, computing it if there is none."""
+    def get_or_compute(self, key, seconds: float, compute: Callable[[], Any],
+                       keep: Callable[[Any], bool] | None = None):
+        """The fresh answer for ``key``, computing it if there is none.
+
+        ``keep`` decides whether a computed answer is worth holding; one it
+        rejects is returned but not stored.
+        """
         found, value = self._hit(key, seconds)
         if found:
             return value
@@ -109,7 +114,8 @@ class KeyedStore:
                 return value
             try:
                 value = compute()
-                self._put(key, value)
+                if keep is None or keep(value):
+                    self._put(key, value)
                 return value
             finally:
                 with self._guard:
@@ -120,14 +126,16 @@ class KeyedStore:
             self._entries.clear()
 
 
-def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
+def cached_by_args(ttl: Callable[[], float], maxsize: int = 64,
+                   keep: Callable[[Any], bool] | None = None):
     """``cached_for`` keyed by the call's arguments.
 
     For lookups that take a parameter — one Atlas dataset's slices, one
     series — and are asked for again and again with the same one. Keeps the
     ``maxsize`` most recently used answers; one computation per key at a
     time, so a page that asks for the same series twice at once runs one
-    query, not two. A failure is not remembered.
+    query, not two. A failure is not remembered, and nor is an answer
+    ``keep`` rejects (too big to hold, say).
     """
     def decorate(fn):
         store = KeyedStore(maxsize)
@@ -138,7 +146,7 @@ def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
             if seconds <= 0:
                 return fn(*args, **kwargs)
             key = (_frozen(args), _frozen(sorted(kwargs.items())))
-            return store.get_or_compute(key, seconds, lambda: fn(*args, **kwargs))
+            return store.get_or_compute(key, seconds, lambda: fn(*args, **kwargs), keep)
 
         wrapper.cache_clear = store.clear  # type: ignore[attr-defined]
         return wrapper
