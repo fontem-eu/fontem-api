@@ -12,6 +12,8 @@ for all four NUTS levels (0–3).
 """
 from __future__ import annotations
 
+import functools
+import gzip
 import json
 import os
 from typing import Annotated
@@ -293,6 +295,7 @@ def _regions_from_boundaries(wanted: set[str] | None) -> list[dict]:
 
 @router.get("/nuts-boundaries")
 def nuts_boundaries(
+    request: Request,
     level: int = Query(0, ge=0, le=3),
     lang: Annotated[str | None, Query(
         max_length=16,
@@ -305,6 +308,11 @@ def nuts_boundaries(
     kept alongside as `name_native` and `name_latn`. The files themselves
     carry only the national-language name — and carry it with Eurostat's
     stray whitespace, so a map label read "Αττική " with a trailing space.
+
+    The files only change with a deploy, so each (level, language) is built,
+    serialised and gzipped once per process and browsers may keep it for a
+    day. It used to be re-read, re-encoded and re-compressed on every call —
+    up to 1.9 MB of coordinates, three or four times per Atlas page view.
     """
     path = os.path.abspath(os.path.join(_BOUNDARIES_DIR, f"nuts{level}.geojson"))
     if not os.path.isfile(path):
@@ -312,12 +320,27 @@ def nuts_boundaries(
             status_code=501,
             detail=f"Boundaries for NUTS {level} are not bundled yet.",
         )
+    packed = _boundaries_gzipped(path, nuts_gazetteer.resolve_language(lang))
+    headers = {"Cache-Control": "public, max-age=86400", "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        headers["Content-Encoding"] = "gzip"
+        return Response(packed, media_type="application/json", headers=headers)
+    return Response(gzip.decompress(packed), media_type="application/json", headers=headers)
+
+
+@functools.lru_cache(maxsize=128)
+def _boundaries_gzipped(path: str, language: str) -> bytes:
+    """One level's boundaries in one language, as gzipped JSON.
+
+    Only the compressed form is kept (a level-3 file is 1.9 MB of JSON and
+    about 0.5 MB gzipped); the rare client that cannot take gzip gets it
+    decompressed on the way out."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     # Enrich each feature with the country's alpha-3 code (derived from the NUTS
     # 2-letter prefix). Alpha-3 is the platform's canonical country key, so this
     # lets alpha-3 datasets join to boundaries — not only NUTS codes.
-    named = nuts_gazetteer.localised(nuts_gazetteer.resolve_language(lang))
+    named = nuts_gazetteer.localised(language)
     for feat in data.get("features", []):
         props = feat.get("properties") or {}
         code = props.get("nuts_code") or ""
@@ -331,4 +354,5 @@ def nuts_boundaries(
             props["name_latn"] = entry["name_latn"]
         elif props.get("name"):
             props["name"] = props["name"].strip()
-    return data
+    plain = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return gzip.compress(plain, compresslevel=6)

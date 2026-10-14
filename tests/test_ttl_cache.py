@@ -112,3 +112,95 @@ def test_driver_notifications_stay_out_of_the_log():
     assert not logging.getLogger("neo4j.notifications").isEnabledFor(logging.WARNING)
     setup_logging(4)
     assert logging.getLogger("neo4j.notifications").isEnabledFor(logging.WARNING)
+
+
+# ── keyed: one answer per argument set (Atlas) ─────────────────────────
+
+def test_keyed_answers_are_kept_per_argument_set():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    calls = []
+
+    @cached_by_args(lambda: 60.0)
+    def series(dataset, geo=None, dims=None):
+        calls.append((dataset, geo, dims))
+        return len(calls)
+
+    assert series("crim", geo=["PT", "ES"], dims={"unit": "NR"}) == 1
+    # Same arguments, lists and dicts included: reused.
+    assert series("crim", geo=["PT", "ES"], dims={"unit": "NR"}) == 1
+    # Any argument different: a new answer.
+    assert series("crim", geo=["PT"], dims={"unit": "NR"}) == 2
+    assert series("gdp", geo=["PT", "ES"], dims={"unit": "NR"}) == 3
+    series.cache_clear()
+    assert series("crim", geo=["PT", "ES"], dims={"unit": "NR"}) == 4
+
+
+def test_keyed_cache_keeps_only_the_most_recent_answers():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    calls = []
+
+    @cached_by_args(lambda: 60.0, maxsize=2)
+    def lookup(key):
+        calls.append(key)
+        return key
+
+    lookup("a")
+    lookup("b")
+    lookup("a")          # a is now the most recent
+    lookup("c")          # evicts b
+    lookup("a")
+    lookup("b")
+    assert calls == ["a", "b", "c", "b"]
+
+
+def test_keyed_concurrent_misses_compute_once_per_key():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    calls = []
+
+    @cached_by_args(lambda: 60.0)
+    def slow(key):
+        calls.append(key)
+        time.sleep(0.2)
+        return key.upper()
+
+    results = []
+    threads = [threading.Thread(target=lambda k=k: results.append(slow(k)))
+               for k in ("x", "x", "x", "y", "y")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(calls) == ["x", "y"]
+    assert sorted(results) == ["X", "X", "X", "Y", "Y"]
+
+
+def test_keyed_failures_are_not_remembered():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    state = {"fail": True}
+
+    @cached_by_args(lambda: 60.0)
+    def flaky(key):
+        if state["fail"]:
+            raise RuntimeError("store down")
+        return key
+
+    try:
+        flaky("k")
+    except RuntimeError:
+        pass
+    state["fail"] = False
+    assert flaky("k") == "k"
+
+
+def test_keyed_cache_off_computes_every_time():
+    from src.api.ttl_cache import cached_by_args  # pylint: disable=import-outside-toplevel
+    calls = []
+
+    @cached_by_args(lambda: 0.0)
+    def lookup(key):
+        calls.append(key)
+        return key
+
+    lookup("a")
+    lookup("a")
+    assert calls == ["a", "a"]
