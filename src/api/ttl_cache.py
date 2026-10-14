@@ -72,6 +72,54 @@ def _frozen(value: Any) -> Any:
     return value
 
 
+class _KeyedStore:
+    """The most recent answers per key, each computed by one caller at a time."""
+
+    def __init__(self, maxsize: int) -> None:
+        self._maxsize = maxsize
+        self._guard = threading.Lock()
+        self._entries: OrderedDict = OrderedDict()   # key -> (at, value)
+        self._inflight: dict = {}                     # key -> lock while computing
+
+    def _hit(self, key, seconds: float):
+        with self._guard:
+            entry = self._entries.get(key)
+            if entry and time.monotonic() - entry[0] < seconds:
+                self._entries.move_to_end(key)
+                return True, entry[1]
+        return False, None
+
+    def _put(self, key, value) -> None:
+        with self._guard:
+            self._entries[key] = (time.monotonic(), value)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+
+    def get_or_compute(self, key, seconds: float, compute: Callable[[], Any]):
+        """The fresh answer for ``key``, computing it if there is none."""
+        found, value = self._hit(key, seconds)
+        if found:
+            return value
+        with self._guard:
+            lock = self._inflight.setdefault(key, threading.Lock())
+        with lock:
+            found, value = self._hit(key, seconds)
+            if found:
+                return value
+            try:
+                value = compute()
+                self._put(key, value)
+                return value
+            finally:
+                with self._guard:
+                    self._inflight.pop(key, None)
+
+    def clear(self) -> None:
+        with self._guard:
+            self._entries.clear()
+
+
 def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
     """``cached_for`` keyed by the call's arguments.
 
@@ -79,20 +127,10 @@ def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
     series — and are asked for again and again with the same one. Keeps the
     ``maxsize`` most recently used answers; one computation per key at a
     time, so a page that asks for the same series twice at once runs one
-    query, not two.
+    query, not two. A failure is not remembered.
     """
     def decorate(fn):
-        guard = threading.Lock()
-        entries: OrderedDict = OrderedDict()   # key -> (at, value)
-        inflight: dict = {}                    # key -> lock held while computing
-
-        def hit(key, seconds: float):
-            with guard:
-                entry = entries.get(key)
-                if entry and time.monotonic() - entry[0] < seconds:
-                    entries.move_to_end(key)
-                    return True, entry[1]
-            return False, None
+        store = _KeyedStore(maxsize)
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
@@ -100,31 +138,8 @@ def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
             if seconds <= 0:
                 return fn(*args, **kwargs)
             key = (_frozen(args), _frozen(sorted(kwargs.items())))
-            found, value = hit(key, seconds)
-            if found:
-                return value
-            with guard:
-                lock = inflight.setdefault(key, threading.Lock())
-            with lock:
-                found, value = hit(key, seconds)
-                if found:
-                    return value
-                try:
-                    value = fn(*args, **kwargs)
-                    with guard:
-                        entries[key] = (time.monotonic(), value)
-                        entries.move_to_end(key)
-                        while len(entries) > maxsize:
-                            entries.popitem(last=False)
-                    return value
-                finally:
-                    with guard:
-                        inflight.pop(key, None)
+            return store.get_or_compute(key, seconds, lambda: fn(*args, **kwargs))
 
-        def clear():
-            with guard:
-                entries.clear()
-
-        wrapper.cache_clear = clear  # type: ignore[attr-defined]
+        wrapper.cache_clear = store.clear  # type: ignore[attr-defined]
         return wrapper
     return decorate
