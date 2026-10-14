@@ -65,6 +65,8 @@ def test_a_failure_is_not_remembered():
 
 
 class _Session:
+    """Answers the per-code count, then the label total."""
+
     def __init__(self):
         self.queries = []
 
@@ -78,11 +80,12 @@ class _Session:
         self.queries.append(query)
         return self
 
-    def single(self):
-        return {"alpha2": 5, "alpha3": 90, "other": 2, "no_country": 3}
-
     def data(self):
-        return [{"code": "PT", "n": 5}]
+        return [{"code": "PT", "n": 5}, {"code": "DEU", "n": 90},
+                {"code": "Portugal", "n": 2}]
+
+    def single(self):
+        return {"n": 100}
 
 
 class _Neo4j:
@@ -93,16 +96,20 @@ class _Neo4j:
         return self.s
 
 
-def test_country_codes_count_in_one_pass_with_valid_cypher():
+def test_country_codes_are_counted_from_the_index():
+    """Scanning the Company nodes ran past prod's 90 s transaction limit
+    (504); an index scan grouped by code plus the count store is ~1.5 s."""
     neo4j = _Neo4j()
     out = GraphDataQualitySource(neo4j).get_country_code_consistency()
     assert out["alpha2_count"] == 5 and out["alpha3_count"] == 90
     assert out["other_count"] == 2 and out["no_country_count"] == 3
-    counting = neo4j.s.queries[0]
-    # `x NOT IN [...]` is a syntax error in Cypher 5; `NOT x IN [...]` is not.
-    assert "NOT n IN [2, 3]" in counting
-    assert " NOT IN " not in counting
+    assert out["top_alpha2_codes"] == [{"code": "PT", "n": 5}]
     assert len(neo4j.s.queries) == 2
+    per_code, total = neo4j.s.queries[0], neo4j.s.queries[1]
+    # Index-friendly: an IS NOT NULL predicate and a plain count, no size()
+    # over the nodes (which forces a property read per company).
+    assert "c.country IS NOT NULL" in per_code and "size(" not in per_code
+    assert total.strip() == "MATCH (c:Company) RETURN count(c) AS n"
 
 
 def test_driver_notifications_stay_out_of_the_log():
