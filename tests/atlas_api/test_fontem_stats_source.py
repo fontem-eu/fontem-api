@@ -161,7 +161,7 @@ def test_slice_stats_are_scoped_to_the_dataset():
     with patched:
         rows = src.fetch_slice_stats("nama_10_gdp")
     assert rows[0]["value_max"] == 9.0
-    assert list(cur.execute.call_args[0][1]) == ["nama_10_gdp"]
+    assert list(cur.execute.call_args[0][1])[0] == "nama_10_gdp"
 
 
 def test_slice_stats_are_empty_when_the_table_is_missing():
@@ -205,5 +205,22 @@ def test_slice_stats_for_exactly_one_slice():
         src.fetch_slice_stats("crim_off_cat", dimensions={"iccs": "ICCS0401", "unit": "NR"})
     sql, params = cur.execute.call_args[0]
     assert "s.slice_key = md5(%s::jsonb::text)" in sql
-    assert "EXISTS" not in sql and "LIMIT" not in sql
+    assert "EXISTS" not in sql
     assert json.loads(params[1]) == {"iccs": "ICCS0401", "unit": "NR"}
+
+
+def test_unnarrowed_sidecars_are_capped():
+    """A migration cube's availability is 1.27M rows; built in Python that is
+    over a gigabyte per request. Unnarrowed answers stop at a ceiling."""
+    from src.atlas_api.sources import fontem_stats  # pylint: disable=import-outside-toplevel
+    cur = _cursor([], cols=("nuts_level",))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.fetch_year_availability("migr_asydcfsta")
+    assert f"LIMIT {fontem_stats.AVAILABILITY_MAX_ROWS}" in cur.execute.call_args[0][0]
+    cur = _cursor([], cols=("dimensions",))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.fetch_slice_stats("migr_imm1ctz")
+    assert list(cur.execute.call_args[0][1]) == [
+        "migr_imm1ctz", fontem_stats.SLICE_STATS_DEFAULT_LIMIT]

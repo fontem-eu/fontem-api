@@ -40,6 +40,15 @@ POOL_MAX = 8
 #: read, served but never held.
 SERIES_CACHE_MAX_ROWS = 20_000
 
+#: Hard ceilings on one sidecar answer. Unnarrowed, availability is up to
+#: 1.27M rows per dataset and slice stats 46k; building that many rows in
+#: Python takes a pod over a gigabyte per request, so a few anonymous calls
+#: could OOM it (2026-10-14). The map asks for one level and slice (a few
+#: dozen rows) and the top 500 slices; these caps only bind on old or
+#: careless clients.
+AVAILABILITY_MAX_ROWS = 20_000
+SLICE_STATS_DEFAULT_LIMIT = 5_000
+
 #: A query still running after this long is cancelled rather than holding a
 #: pooled connection: no Atlas read takes more than a second or two when
 #: healthy.
@@ -341,6 +350,7 @@ class FontemStatsSource:
                     FROM fontem_stats.dataset_year_availability
                     WHERE {where}
                     ORDER BY nuts_level, slice_key, year
+                    LIMIT {AVAILABILITY_MAX_ROWS}
                     """,
                     params,
                 )
@@ -390,10 +400,8 @@ class FontemStatsSource:
                 "WHERE a.dataset_code = s.dataset_code AND a.nuts_level = %s "
                 "AND a.slice_key = s.slice_key)")
             params.append(nuts_level)
-        limit_sql = ""
-        if limit is not None:
-            limit_sql = "LIMIT %s"
-            params.append(limit)
+        limit_sql = "LIMIT %s"
+        params.append(limit if limit is not None else SLICE_STATS_DEFAULT_LIMIT)
         try:
             with self._read() as conn, conn.cursor() as cur:
                 cur.execute(
