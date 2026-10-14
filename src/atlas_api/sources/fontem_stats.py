@@ -35,6 +35,11 @@ DEFAULT_CACHE_SECONDS = 600.0
 #: caches) and close it again; a map view fires five to ten at once.
 POOL_MAX = 8
 
+#: The largest series answer worth keeping. One slice of a regional dataset
+#: (300 regions x 25 years) is ~7.5k rows; anything bigger is a whole-dataset
+#: read, served but never held.
+SERIES_CACHE_MAX_ROWS = 20_000
+
 #: A query still running after this long is cancelled rather than holding a
 #: pooled connection: no Atlas read takes more than a second or two when
 #: healthy.
@@ -363,9 +368,12 @@ class FontemStatsSource:
 
     # ── Series ───────────────────────────────────────────────────────
 
-    # Few entries: an unfiltered series can run to the 100k-row cap. The map
-    # asks for one slice at a time, which is small.
-    @cached_by_args(_cache_seconds, maxsize=16)
+    # Only small answers are kept. The map asks for one slice at a time
+    # (hundreds to a few thousand rows), but anyone can ask for a whole
+    # dataset, up to the 100k-row cap: hundreds of MB of Python objects.
+    # Holding 16 of those OOM-killed prod fontem-api on 2026-10-14.
+    @cached_by_args(_cache_seconds, maxsize=16,
+                    keep=lambda rows: len(rows) <= SERIES_CACHE_MAX_ROWS)
     def fetch_series(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self,
         *,
