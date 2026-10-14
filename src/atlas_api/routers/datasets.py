@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -24,8 +25,11 @@ def _dimensions(raw: str | None) -> dict | None:
     return dims
 
 
-_LEVEL = Query(None, ge=0, le=9, description="Only this NUTS level (0..3; 7 = EU aggregates).")
-_DIMENSIONS = Query(None, description='Exactly one slice, e.g. {"sex":"T","unit":"NR"}.')
+Level = Annotated[int | None, Query(
+    ge=0, le=9, description="Only this NUTS level (0..3; 7 = EU aggregates).")]
+Dimensions = Annotated[str | None, Query(
+    description='Exactly one slice, e.g. {"sex":"T","unit":"NR"}.')]
+_BAD_DIMENSIONS = {400: {"description": "`dimensions` is not a JSON object."}}
 
 
 def _stats_source(request: Request):
@@ -55,12 +59,14 @@ def list_datasets(request: Request) -> list[DatasetSummary]:
     return [DatasetSummary(**row) for row in _stats_source(request).list_datasets()]
 
 
-@router.get("/datasets/{code}/slice-stats", response_model=list[SliceStats])
+@router.get("/datasets/{code}/slice-stats", response_model=list[SliceStats],
+            responses=_BAD_DIMENSIONS)
 def list_slice_stats(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     code: str, request: Request,
-    nuts_level: int | None = _LEVEL,
-    dimensions: str | None = _DIMENSIONS,
-    limit: int | None = Query(None, ge=1, le=50_000, description="At most this many slices."),
+    nuts_level: Level = None,
+    dimensions: Dimensions = None,
+    limit: Annotated[int | None, Query(
+        ge=1, le=50_000, description="At most this many slices.")] = None,
 ) -> list[SliceStats]:
     """Per-(dimension-slice) value distribution for one dataset, richest first.
 
@@ -85,11 +91,12 @@ def list_slice_stats(  # pylint: disable=too-many-arguments,too-many-positional-
               "quoting a trend"),
         group="statistics"),
     response_model=list[YearAvailability],
+    responses=_BAD_DIMENSIONS,
 )
 def list_year_availability(
     code: str, request: Request,
-    nuts_level: int | None = _LEVEL,
-    dimensions: str | None = _DIMENSIONS,
+    nuts_level: Level = None,
+    dimensions: Dimensions = None,
 ) -> list[YearAvailability]:
     """Per-(nuts_level, slice, year) coverage for one dataset.
 
