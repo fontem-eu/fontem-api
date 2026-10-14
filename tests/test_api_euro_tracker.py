@@ -10,6 +10,7 @@ def _mock_recs(companies=None, authorities=None):
     src = MagicMock()
     src.top_companies_in_country   = MagicMock(return_value=companies   or [])
     src.top_authorities_in_country = MagicMock(return_value=authorities or [])
+    src.localise_authorities       = MagicMock(side_effect=lambda rows, lang: rows)
     return src
 
 
@@ -33,7 +34,8 @@ def test_recommendations_returns_company_and_authority_lists():
         assert body["authorities"] == authorities
         # Limit was forwarded.
         rec.top_companies_in_country.assert_called_once_with("PRT", limit=10)
-        rec.top_authorities_in_country.assert_called_once_with("PRT", limit=10, lang=None)
+        rec.top_authorities_in_country.assert_called_once_with("PRT", limit=10)
+        rec.localise_authorities.assert_called_once_with(authorities, None)
     finally:
         cleanup_dishka()
 
@@ -101,8 +103,9 @@ def test_me_country_with_mock_service_returns_country():
 
 
 def test_recommendations_are_ranked_once_per_country_while_cached(monkeypatch):
-    """Each list ranks every contract in the country (seconds on prod); the
-    answer is kept for an hour, per country, size and language."""
+    """Each list ranks every contract in the country (seconds to a minute on
+    prod). The rankings are kept per country and size; the reader's language
+    only changes the names, so it shares the ranking."""
     from src.api.routers import euro_tracker  # pylint: disable=import-outside-toplevel
     monkeypatch.setenv("RECOMMENDATIONS_CACHE_SECONDS", "3600")
     euro_tracker._recommendations.clear()  # pylint: disable=protected-access
@@ -115,11 +118,14 @@ def test_recommendations_are_ranked_once_per_country_while_cached(monkeypatch):
             assert r.json()["companies"] == [{"id": "c1"}]
         assert rec.top_companies_in_country.call_count == 1
         assert rec.top_authorities_in_country.call_count == 1
-        # Another country, another size or another language: its own ranking.
+        # Another country or size: its own ranking. Another language: the same.
         client.get("/euro-tracker/recommendations?country=ESP")
         client.get("/euro-tracker/recommendations?country=PRT&limit=5")
         client.get("/euro-tracker/recommendations?country=PRT&lang=pt")
-        assert rec.top_companies_in_country.call_count == 4
+        assert rec.top_companies_in_country.call_count == 3
+        assert rec.top_authorities_in_country.call_count == 3
+        # ...but every answer is localised for its own reader.
+        assert rec.localise_authorities.call_args.args[1] == "pt"
     finally:
         euro_tracker._recommendations.clear()  # pylint: disable=protected-access
         cleanup_dishka()

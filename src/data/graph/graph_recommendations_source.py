@@ -84,7 +84,15 @@ class GraphRecommendationsSource:
         """Authorities in the country, by total contract EUR awarded; each
         named in ``lang`` (a safe_lang code) where its name is translated,
         the published name beside it."""
-        translated = "a[$name_prop]" if lang else "null"
+        return self.localise_authorities(self.authority_ranking(country_alpha3, limit), lang)
+
+    def authority_ranking(self, country_alpha3: str, limit: int = 10) -> list[dict]:
+        """The ranking alone, under the published names.
+
+        This is the expensive half (every contract in the country) and it is
+        the same in every language, so callers can keep it and localise per
+        reader with `localise_authorities`.
+        """
         with self._neo4j.session() as session:
             rows = session.run(
                 f"""
@@ -95,25 +103,47 @@ class GraphRecommendationsSource:
                 WHERE total_value > 0
                 RETURN a.authority_id    AS id,
                        a.name            AS name,
-                       {translated}      AS translated,
                        total_value,
                        contract_count
                 ORDER BY total_value DESC
                 LIMIT $limit
                 """,
-                {"country": country_alpha3, "limit": limit,
-                 **({"name_prop": f"name_{lang}"} if lang else {})},
+                {"country": country_alpha3, "limit": limit},
             ).data()
         return [
             {
                 "id": r["id"],
-                "name": r.get("translated") or r["name"],
-                # Only a translation that reads differently has an original
-                # worth offering ("ČEPRO, a.s." is that in every language).
-                "name_original": (r["name"] if r.get("translated")
-                                  and r["translated"] != r["name"] else None),
+                "name": r["name"],
+                "name_original": None,
                 "total_value_eur": float(r["total_value"]),
                 "contract_count": int(r["contract_count"]),
             }
             for r in rows
         ]
+
+    def localise_authorities(self, ranking: list[dict], lang: str | None) -> list[dict]:
+        """Name each ranked authority in ``lang`` where it is translated.
+
+        One indexed lookup by id (a dozen rows), not a re-ranking. The input
+        is left untouched: a cached ranking is shared between readers.
+        """
+        if not lang or not ranking:
+            return [dict(r) for r in ranking]
+        with self._neo4j.session() as session:
+            rows = session.run(
+                "MATCH (a:Authority) WHERE a.authority_id IN $ids "
+                "RETURN a.authority_id AS id, a[$name_prop] AS translated",
+                {"ids": [r["id"] for r in ranking], "name_prop": f"name_{lang}"},
+            ).data()
+        translated = {r["id"]: r.get("translated") for r in rows}
+        out = []
+        for r in ranking:
+            name = translated.get(r["id"])
+            out.append({
+                **r,
+                "name": name or r["name"],
+                # Only a translation that reads differently has an original
+                # worth offering ("ČEPRO, a.s." is that in every language).
+                "name_original": r["name"] if name and name != r["name"] else None,
+            })
+        return out

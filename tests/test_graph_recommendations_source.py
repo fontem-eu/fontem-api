@@ -87,3 +87,28 @@ def test_top_authorities_shape():
             "contract_count": 240,
         },
     ]
+
+
+def test_localising_names_leaves_the_shared_ranking_alone():
+    """The ranking is cached and shared by every reader; translating it for
+    one must not rename it for the next."""
+    ranking = [{"id": "auth-rsd", "name": "Ředitelství silnic a dálnic", "name_original": None,
+                "total_value_eur": 9.5e9, "contract_count": 412}]
+    client, session = _fake_neo4j(
+        [{"id": "auth-rsd", "translated": "Straßen- und Autobahndirektion"}])
+    src = GraphRecommendationsSource(neo4j_client=client)
+    out = src.localise_authorities(ranking, "de")
+    assert out[0]["name"] == "Straßen- und Autobahndirektion"
+    assert out[0]["name_original"] == "Ředitelství silnic a dálnic"
+    assert ranking[0]["name"] == "Ředitelství silnic a dálnic"     # untouched
+    # One lookup by id, not a re-ranking.
+    assert session.run.call_args.args[1] == {"ids": ["auth-rsd"], "name_prop": "name_de"}
+
+
+def test_no_language_means_no_lookup():
+    client, session = _fake_neo4j([])
+    src = GraphRecommendationsSource(neo4j_client=client)
+    ranking = [{"id": "a", "name": "A", "name_original": None,
+                "total_value_eur": 1.0, "contract_count": 1}]
+    assert src.localise_authorities(ranking, None) == ranking
+    session.run.assert_not_called()
