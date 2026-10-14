@@ -520,6 +520,41 @@ def test_nuts_boundaries_level_3_returns_feature_collection():
         cleanup_dishka()
 
 
+def test_nuts_boundaries_are_served_gzipped_and_cacheable():
+    """Built and compressed once per (level, language); browsers keep it a day."""
+    client = make_test_client(geo_source=_mock_geo_source([]))
+    try:
+        r = client.get("/geo/nuts-boundaries?level=2&lang=pt",
+                       headers={"Accept-Encoding": "gzip"})
+        assert r.status_code == 200
+        assert r.headers["content-encoding"] == "gzip"
+        assert "max-age=86400" in r.headers["cache-control"]
+        assert r.headers["vary"] == "Accept-Encoding"
+        assert r.json()["type"] == "FeatureCollection"     # httpx decodes it
+        # Without gzip the same document arrives plain.
+        plain = client.get("/geo/nuts-boundaries?level=2&lang=pt",
+                           headers={"Accept-Encoding": "identity"})
+        assert "content-encoding" not in plain.headers
+        assert plain.json() == r.json()
+    finally:
+        cleanup_dishka()
+
+
+def test_nuts_boundaries_are_built_once_per_level_and_language():
+    from src.api.routers import geo  # pylint: disable=import-outside-toplevel
+    geo._boundaries_gzipped.cache_clear()  # pylint: disable=protected-access,no-value-for-parameter
+    client = make_test_client(geo_source=_mock_geo_source([]))
+    try:
+        for _ in range(3):
+            client.get("/geo/nuts-boundaries?level=0&lang=de")
+        client.get("/geo/nuts-boundaries?level=0&lang=fr")
+        info = geo._boundaries_gzipped.cache_info()  # pylint: disable=protected-access,no-value-for-parameter
+        assert info.misses == 2
+        assert info.hits == 2
+    finally:
+        cleanup_dishka()
+
+
 # ── /geo/client-language — first-visit language inference ─────────────
 
 

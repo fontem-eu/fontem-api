@@ -15,10 +15,12 @@ others wait for it instead of starting the same scans beside it.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import threading
 import time
-from typing import Callable
+from collections import OrderedDict
+from typing import Any, Callable
 
 #: How long a data-quality answer is reused, in seconds. 0 turns caching
 #: off (the tests do, so one test's fake source cannot answer for another).
@@ -57,5 +59,72 @@ def cached_for(ttl: Callable[[], float] = _ttl):
                 return value
 
         wrapper.cache_clear = slot.clear  # type: ignore[attr-defined]
+        return wrapper
+    return decorate
+
+
+def _frozen(value: Any) -> Any:
+    """A hashable stand-in for an argument: lists and dicts included."""
+    if isinstance(value, (list, tuple)):
+        return tuple(_frozen(v) for v in value)
+    if isinstance(value, dict):
+        return json.dumps(value, sort_keys=True, default=str)
+    return value
+
+
+def cached_by_args(ttl: Callable[[], float], maxsize: int = 64):
+    """``cached_for`` keyed by the call's arguments.
+
+    For lookups that take a parameter — one Atlas dataset's slices, one
+    series — and are asked for again and again with the same one. Keeps the
+    ``maxsize`` most recently used answers; one computation per key at a
+    time, so a page that asks for the same series twice at once runs one
+    query, not two.
+    """
+    def decorate(fn):
+        guard = threading.Lock()
+        entries: OrderedDict = OrderedDict()   # key -> (at, value)
+        inflight: dict = {}                    # key -> lock held while computing
+
+        def hit(key, seconds: float):
+            with guard:
+                entry = entries.get(key)
+                if entry and time.monotonic() - entry[0] < seconds:
+                    entries.move_to_end(key)
+                    return True, entry[1]
+            return False, None
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            seconds = ttl()
+            if seconds <= 0:
+                return fn(*args, **kwargs)
+            key = (_frozen(args), _frozen(sorted(kwargs.items())))
+            found, value = hit(key, seconds)
+            if found:
+                return value
+            with guard:
+                lock = inflight.setdefault(key, threading.Lock())
+            with lock:
+                found, value = hit(key, seconds)
+                if found:
+                    return value
+                try:
+                    value = fn(*args, **kwargs)
+                    with guard:
+                        entries[key] = (time.monotonic(), value)
+                        entries.move_to_end(key)
+                        while len(entries) > maxsize:
+                            entries.popitem(last=False)
+                    return value
+                finally:
+                    with guard:
+                        inflight.pop(key, None)
+
+        def clear():
+            with guard:
+                entries.clear()
+
+        wrapper.cache_clear = clear  # type: ignore[attr-defined]
         return wrapper
     return decorate

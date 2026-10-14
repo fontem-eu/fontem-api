@@ -14,6 +14,7 @@ from __future__ import annotations
 # pylint: disable=missing-function-docstring,protected-access
 # pylint: disable=unsupported-membership-test
 
+import contextlib
 from unittest.mock import MagicMock, patch
 
 import psycopg
@@ -25,14 +26,18 @@ DSN = "postgresql://u:p@h/db"
 
 
 def _source_with_cursor(cur):
-    """A configured source whose _connect yields a scripted cursor."""
+    """A configured source whose connections (fresh or pooled) yield a
+    scripted cursor."""
     src = FontemStatsSource(DSN)
     conn = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cur
     ctx = MagicMock()
     ctx.__enter__.return_value = conn
     ctx.__exit__.return_value = False
-    return src, patch.object(src, "_connect", return_value=ctx), conn
+    patched = contextlib.ExitStack()
+    patched.enter_context(patch.object(src, "_connect", return_value=ctx))
+    patched.enter_context(patch.object(src, "_read", return_value=ctx))
+    return src, patched, conn
 
 
 def _cursor(rows, cols=("a", "b")):
@@ -145,7 +150,7 @@ def test_year_availability_is_empty_when_the_table_is_missing():
     # Mid-migration, or a role that cannot see it. Absent availability means
     # "show everything" to the frontend, which beats 500-ing the selector.
     src = FontemStatsSource(DSN)
-    with patch.object(src, "_connect", side_effect=psycopg.errors.UndefinedTable("nope")):
+    with patch.object(src, "_read", side_effect=psycopg.errors.UndefinedTable("nope")):
         assert src.fetch_year_availability("x") == []
 
 
@@ -160,5 +165,5 @@ def test_slice_stats_are_scoped_to_the_dataset():
 
 def test_slice_stats_are_empty_when_the_table_is_missing():
     src = FontemStatsSource(DSN)
-    with patch.object(src, "_connect", side_effect=psycopg.errors.UndefinedTable("nope")):
+    with patch.object(src, "_read", side_effect=psycopg.errors.UndefinedTable("nope")):
         assert src.fetch_slice_stats("x") == []

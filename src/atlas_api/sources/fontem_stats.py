@@ -12,13 +12,40 @@ schema-coupling concentrated here for the day we extract the service
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from contextlib import contextmanager
 from typing import Any
 
 import psycopg
+from psycopg_pool import ConnectionPool
 
+from src.api.ttl_cache import cached_by_args
 from src.atlas_api.schemas import Observation, SourceHealth
+
+#: How long an Atlas answer is reused, in seconds. The store changes when the
+#: daily sync lands, and a map view asks for the same catalogue, slices and
+#: series several times over; 0 turns caching off (the tests do).
+CACHE_ENV = "ATLAS_CACHE_SECONDS"
+DEFAULT_CACHE_SECONDS = 600.0
+
+#: Connections each fontem-api process keeps to the stats store. Every Atlas
+#: request used to open its own (TCP, auth, a fresh backend with cold
+#: caches) and close it again; a map view fires five to ten at once.
+POOL_MAX = 8
+
+#: A query still running after this long is cancelled rather than holding a
+#: pooled connection: no Atlas read takes more than a second or two when
+#: healthy.
+STATEMENT_TIMEOUT_MS = 30_000
+
+
+def _cache_seconds() -> float:
+    try:
+        return float(os.environ.get(CACHE_ENV, DEFAULT_CACHE_SECONDS))
+    except ValueError:
+        return DEFAULT_CACHE_SECONDS
 
 
 class FontemStatsSource:
@@ -43,6 +70,8 @@ class FontemStatsSource:
         else:
             self._dsn = normalised
             self._unsubstituted = False
+        self._pool: ConnectionPool | None = None
+        self._pool_lock = threading.Lock()
 
     @property
     def configured(self) -> bool:
@@ -145,7 +174,11 @@ class FontemStatsSource:
 
     @contextmanager
     def _connect(self):
-        """Yield a psycopg connection with a 5s connect timeout."""
+        """Yield a fresh psycopg connection with a 5s connect timeout.
+
+        For boot-time migrations and the health probe, which want a real
+        connect. Reads go through `_read()`.
+        """
         if not self._dsn:
             raise RuntimeError("STATS_DATABASE_URL not set")
         conn = psycopg.connect(self._dsn, connect_timeout=5)
@@ -153,6 +186,30 @@ class FontemStatsSource:
             yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def _read(self):
+        """Yield a pooled connection for a read.
+
+        Autocommit, so no transaction is left open between requests; each
+        connection is checked on the way out of the pool, so a restarted
+        store costs one reconnect rather than a failed request.
+        """
+        if not self._dsn:
+            raise RuntimeError("STATS_DATABASE_URL not set")
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ConnectionPool(
+                    self._dsn, min_size=1, max_size=POOL_MAX, timeout=30,
+                    kwargs={
+                        "connect_timeout": 5, "autocommit": True,
+                        "options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
+                    },
+                    check=ConnectionPool.check_connection,
+                    name="fontem-stats", open=True,
+                )
+        with self._pool.connection() as conn:
+            yield conn
 
     # ── Health ───────────────────────────────────────────────────────
 
@@ -234,6 +291,7 @@ class FontemStatsSource:
         ORDER BY d.theme, d.code
     """
 
+    @cached_by_args(_cache_seconds, maxsize=4)
     def list_datasets(self) -> list[dict[str, Any]]:
         # Slice stats are NOT embedded here — migration datasets
         # carry tens of thousands of dimension combinations (45k for
@@ -243,11 +301,12 @@ class FontemStatsSource:
         # `max_availability_pct` IS embedded — it's a single float per
         # row, cheap to compute, and feeds the dataset-picker filter
         # which has to apply before any dataset is selected.
-        with self._connect() as conn, conn.cursor() as cur:
+        with self._read() as conn, conn.cursor() as cur:
             cur.execute(self._DATASETS_CORE_SQL)
             cols = [c.name for c in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
 
+    @cached_by_args(_cache_seconds, maxsize=64)
     def fetch_year_availability(self, dataset: str) -> list[dict[str, Any]]:
         """Per-(nuts_level, slice, year) coverage rows for one dataset.
 
@@ -258,7 +317,7 @@ class FontemStatsSource:
         no-ops, which is safer than 500-ing the dataset selector.
         """
         try:
-            with self._connect() as conn, conn.cursor() as cur:
+            with self._read() as conn, conn.cursor() as cur:
                 cur.execute(
                     """
                     SELECT nuts_level, dimensions, year,
@@ -275,6 +334,7 @@ class FontemStatsSource:
         except psycopg.errors.UndefinedTable:
             return []
 
+    @cached_by_args(_cache_seconds, maxsize=64)
     def fetch_slice_stats(self, dataset: str) -> list[dict[str, Any]]:
         """Slice stats for a single dataset.
 
@@ -284,7 +344,7 @@ class FontemStatsSource:
         role) — frontend falls back to per-data bounds.
         """
         try:
-            with self._connect() as conn, conn.cursor() as cur:
+            with self._read() as conn, conn.cursor() as cur:
                 cur.execute(
                     """
                     SELECT dimensions, value_min, value_max,
@@ -303,6 +363,9 @@ class FontemStatsSource:
 
     # ── Series ───────────────────────────────────────────────────────
 
+    # Few entries: an unfiltered series can run to the 100k-row cap. The map
+    # asks for one slice at a time, which is small.
+    @cached_by_args(_cache_seconds, maxsize=16)
     def fetch_series(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self,
         *,
@@ -345,7 +408,7 @@ class FontemStatsSource:
             LIMIT %s
         """
         params.append(row_limit)
-        with self._connect() as conn, conn.cursor() as cur:
+        with self._read() as conn, conn.cursor() as cur:
             cur.execute(sql_query, params)
             return [
                 Observation(
