@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 # Same UA as the relay so Wikimedia ops can see both sides of our
 # traffic under one identity, with a deliverable contact.
-USER_AGENT = "Fontem-WikidataConsumer/1.0 (+https://fontem.eu; team@fontem.eu)"
+USER_AGENT = "Fontem-WikidataConsumer/1.0 (+https://dargle.eu; team@dargle.eu)"
 
 # Wikimedia is generous with reads but rate-limits aggressive clients
 # fairly hard — bursting 1000 entities at 10-way parallelism with 20

@@ -4,7 +4,7 @@
 
 Please **do not open a public issue** for security problems.
 
-Report privately to **team@fontem.eu**. Include enough detail to
+Report privately to **team@dargle.eu**. Include enough detail to
 reproduce the issue; we will confirm receipt and keep you updated on the
 fix.
 

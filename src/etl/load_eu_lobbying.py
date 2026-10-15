@@ -22,7 +22,7 @@ the way the previously-deleted in-cypher matcher did.
 GDPR note: the Transparency Register includes named individual
 representatives. Their data is republished here on the same lawful
 basis as the upstream (Art 6(1)(e), public-interest task). Data-subject
-requests reach Fontem at **gdpr@fontem.eu**. When a registrant drops
+requests reach Dargle at **privacy@dargle.eu**. When a registrant drops
 off the upstream daily dump the disclosure IRI is tombstoned; the
 sink does not retain "last seen" entries.
 

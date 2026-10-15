@@ -54,7 +54,7 @@ from src.relay.event_filter import EventAction, classify
 logger = logging.getLogger(__name__)
 
 STREAM_URL = "https://stream.wikimedia.org/v2/stream/recentchange"
-USER_AGENT = "Fontem-WikidataRelay/1.0 (+https://fontem.eu; team@fontem.eu)"
+USER_AGENT = "Fontem-WikidataRelay/1.0 (+https://dargle.eu; team@dargle.eu)"
 TARGET_WIKI = "wikidatawiki"
 
 # Commit + advance the resume cursor every N processed events (where
