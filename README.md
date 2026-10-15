@@ -5,7 +5,7 @@
 > monitored.**
 >
 > If you would like to contribute — code, data sources, review, or
-> anything else — please get in touch at **team@fontem.eu** and we will
+> anything else — please get in touch at **team@dargle.eu** and we will
 > set you up.
 
 

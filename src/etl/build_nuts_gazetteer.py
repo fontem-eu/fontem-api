@@ -75,7 +75,7 @@ OUTPUT_PATH = REPO_ROOT / "src" / "data" / "nuts" / "nuts_names.json"
 
 EUVOC_SPARQL = "https://publications.europa.eu/webapi/rdf/sparql"
 WIKIDATA_SPARQL = "https://qlever.dev/api/wikidata"
-USER_AGENT = "fontem-nuts-gazetteer/1.0 (+https://fontem.eu; team@fontem.eu)"
+USER_AGENT = "fontem-nuts-gazetteer/1.0 (+https://dargle.eu; team@dargle.eu)"
 
 # Latin letters that are visually identical to a Greek or Cyrillic one. They
 # turn up *inside* otherwise-Greek names in Eurostat's own data (EL30

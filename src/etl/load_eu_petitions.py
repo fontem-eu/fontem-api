@@ -22,7 +22,7 @@ from the EU's own public register (Art 6(1)(e)); e-mail addresses are
 NEVER carried — not in events, and not in the snapshot either — members
 flagged ``privacyApplied`` upstream are skipped entirely, and so are
 data-protection officers, who are contacts, not organisers. Data-subject
-requests reach Fontem at gdpr@fontem.eu.
+requests reach Fontem at privacy@dargle.eu.
 
 Usage:
     python -m src.etl.load_eu_petitions            # live fetch + emit

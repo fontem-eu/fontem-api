@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
-CONTACT_EMAIL = "team@fontem.eu"
+CONTACT_EMAIL = "team@dargle.eu"
 
 HTTP_HEADERS: dict[str, str] = {
     "User-Agent": f"Fontem-ETL/1.0 (+https://fontem.eu; {CONTACT_EMAIL})",

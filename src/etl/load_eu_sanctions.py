@@ -24,7 +24,7 @@ are now ingested by owner decision, carried as ``subject_type=person``.
 The processing lawful basis is Art 6(1)(e) — public interest task
 derived from the EU's own publication — but downstream data-subject
 rights still attach: rectification (Art 16) and erasure
-(Art 17) requests reach Fontem at **gdpr@fontem.eu**. The EU's own
+(Art 17) requests reach Dargle at **privacy@dargle.eu**. The EU's own
 delist process is the upstream source of truth — when an entry
 disappears from the FSF feed, the sink tombstones the IRI rather than
 silently leaving stale "still sanctioned" assertions in the graph.
