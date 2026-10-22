@@ -39,6 +39,17 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
         prometheus.io/path: "/metrics"
+        {{- if .Values.searchMigrate.lex }}
+        {{- /*
+          The search-migrate hook and its SQL ConfigMap are Argo hooks, and
+          Argo leaves hooks out of the diff: turning searchMigrate.lex on, or
+          changing sql/search_lex.sql, changed nothing Argo compares, so no
+          sync started and the hook never ran (testing, 2026-10-22). The
+          SQL's hash on the pod template makes either a real change — a sync
+          that runs the hook first, then rolls the pods.
+        */}}
+        checksum/search-lex-sql: {{ .Files.Get "sql/search_lex.sql" | sha256sum | quote }}
+        {{- end }}
     spec:
       imagePullSecrets:
         - name: regcred
