@@ -101,6 +101,13 @@ spec:
                   END IF;
               END $mig$;
               SQL
+              {{- if .Values.searchMigrate.lex }}
+              # The thin lexical table and its trigger (sql/search_lex.sql,
+              # mounted from the ConfigMap beside this hook). Run from a
+              # file rather than inline, for the reason the tag comment
+              # above gives: its functions are dollar-quoted.
+              psql "$DSN" -v ON_ERROR_STOP=1 -f /sql/search_lex.sql
+              {{- end }}
               echo "search-migrate: ok"
           env:
             # The DSN the app itself resolves its search store from, so the
@@ -114,3 +121,13 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 200m, memory: 256Mi }
+          {{- if .Values.searchMigrate.lex }}
+          volumeMounts:
+            - name: search-lex-sql
+              mountPath: /sql
+              readOnly: true
+      volumes:
+        - name: search-lex-sql
+          configMap:
+            name: {{ .Release.Name }}-search-lex-sql
+          {{- end }}

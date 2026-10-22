@@ -156,3 +156,11 @@ tedBackfill:
   cpuLimit: "2"
   memRequest: "2Gi"
   memLimit: "8Gi"
+
+# Search ranks + the thin search table (src/etl/search_rank.py). Off by
+# default; needs fontem-api's searchMigrate.lex on in the same database.
+searchRank:
+  enabled: false
+  schedule: "30 1 * * *"
+  # Runs even where cronjobsSuspended pauses the loaders.
+  suspended: false

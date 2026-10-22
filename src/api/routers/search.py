@@ -35,13 +35,15 @@ from __future__ import annotations
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
 import psycopg
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 import pycountry
 
+from src.api import search_lex
 from src.analysis.contract_data_source import ContractDataSource
 from src.api.lang import safe_lang
 from src.data.linguistics.client import LinguisticsClient
@@ -155,6 +157,14 @@ WHERE (name_lex @@ plainto_tsquery('simple', %(q)s) OR name_lex_i18n @@ plainto_
 ORDER BY rrf_score DESC
 LIMIT %(limit_plus_one)s;
 """
+
+
+def _page_counts(rows: list[dict]) -> dict[str, int]:
+    """Results per type on one page."""
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r["entity_type"]] = counts.get(r["entity_type"], 0) + 1
+    return counts
 
 
 def _search_dsn() -> str | None:
@@ -354,7 +364,15 @@ def search_results(
         "sector": sector,
         # over-fetch by 1 to detect has_more without a second COUNT
         "limit_plus_one": offset + limit + 1,
+        # The thin table's query: candidates per branch, and how much
+        # connectedness lifts a result (see api/search_lex.py).
+        "cand": search_lex.candidates(offset, limit),
+        "imp_scale": search_lex.IMPORTANCE_SCALE,
+        "vec_weight": search_lex.VECTOR_WEIGHT,
     }
+    # The thin, ranked table once the rank job has filled it; the big table
+    # until then (or wherever it was never turned on).
+    ranked = search_lex.ready(dsn)
 
     t0 = time.perf_counter()
     embedded = linguistics.embed(q, backend=backend) if linguistics is not None else None
@@ -364,17 +382,18 @@ def search_results(
         qvec, encoder_id = embedded
         params["qvec"] = _vec_literal(qvec)
         params["enc"] = encoder_id
-        sql = _SQL_HYBRID
+        sql = search_lex.SQL_HYBRID if ranked else _SQL_HYBRID
         mode = "hybrid"
     else:
         logger.warning(
             "linguistics /embed unavailable; falling back to lexical-only for q=%r",
             q[:50],
         )
-        sql = _SQL_LEXICAL_ONLY
+        sql = search_lex.SQL_LEXICAL_ONLY if ranked else _SQL_LEXICAL_ONLY
         mode = "lexical_only"
 
     t_sql_start = time.perf_counter()
+    type_counts: dict[str, int] | None = None
     try:
         with psycopg.connect(dsn, connect_timeout=5) as conn:
             conn.read_only = True
@@ -383,6 +402,9 @@ def search_results(
                 cur.execute(sql, params)
                 cols = [d.name for d in cur.description] if cur.description else []
                 raw_rows = cur.fetchall()
+                if ranked:
+                    cur.execute(search_lex.SQL_COUNTS, params)
+                    type_counts = {t: int(n) for t, n in cur.fetchall()}
     except psycopg.errors.QueryCanceled as exc:
         raise HTTPException(status_code=504, detail="search timeout") from exc
     except psycopg.Error as exc:
@@ -396,11 +418,10 @@ def search_results(
     has_more = len(dict_rows) > offset + limit
     dict_rows = dict_rows[offset:offset + limit]
 
-    # Per-type counts over what we surfaced (drives the facet sidebar).
-    counts: dict[str, int] = {}
-    for r in dict_rows:
-        t = r["entity_type"]
-        counts[t] = counts.get(t, 0) + 1
+    # Per-type counts for the type facets: every name match (one per
+    # cluster) on the thin table; on the big table only what this page
+    # surfaced, as before — counting there is the cost being avoided.
+    counts = type_counts if type_counts is not None else _page_counts(dict_rows)
 
     results = [_shape_row(r) for r in dict_rows]
     _localise_titles(results, safe_lang(lang), contracts)
@@ -412,9 +433,55 @@ def search_results(
         "has_more": has_more,
         "mode": mode,
         "backend": backend if mode == "hybrid" else None,
+        # True when the thin, connectedness-ranked table answered.
+        "ranked": ranked,
         "timing_ms": {
             "embed": round(t_embed_ms, 1),
             "sql": round(t_sql_ms, 1),
             "total": round(t_embed_ms + t_sql_ms, 1),
         },
     }
+
+
+@router.get("/health")
+def search_health(response: Response) -> dict[str, Any]:
+    """What the search rank job last did, for the monitor and the e2e gate.
+
+    ``lex_ready``: the thin table is complete and indexed, so results are
+    ranked. ``ranks_age_hours``: hours since the ranks were last computed —
+    the nightly job keeps it under a day; the Uptime Kuma monitor alerts
+    past 30. Always a 200 with whatever is known; a missing store, table or
+    run shows as nulls, which the monitor reads as stale.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    out: dict[str, Any] = {
+        "lex_ready": False,
+        "backfill": None,
+        "ranks": None,
+        "ranks_computed_at": None,
+        "ranks_age_hours": None,
+    }
+    dsn = _search_dsn()
+    if not dsn:
+        out["error"] = "search store not configured"
+        return out
+    try:
+        with psycopg.connect(dsn, connect_timeout=5) as conn:
+            conn.read_only = True
+            with conn.cursor() as cur:
+                cur.execute("SET statement_timeout = 2000")
+                cur.execute(search_lex.SQL_STATE)
+                state = {key: value for key, value, _ in cur.fetchall()}
+    except psycopg.Error:
+        out["error"] = "search state unavailable"
+        return out
+    backfill, ranks = state.get("backfill"), state.get("ranks")
+    out["backfill"], out["ranks"] = backfill, ranks
+    out["lex_ready"] = bool(backfill and backfill.get("done_at"))
+    computed_at = (ranks or {}).get("computed_at")
+    if computed_at:
+        at = datetime.fromisoformat(computed_at)
+        out["ranks_computed_at"] = computed_at
+        out["ranks_age_hours"] = round(
+            (datetime.now(timezone.utc) - at).total_seconds() / 3600, 2)
+    return out

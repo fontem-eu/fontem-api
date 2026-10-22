@@ -1,0 +1,20 @@
+{{- if .Values.searchMigrate.lex }}
+{{- /*
+sql/search_lex.sql for the search-migrate hook. A PreSync hook itself, one
+wave ahead of the Job, because the hook runs before the sync creates
+ordinary resources: as a plain ConfigMap it would not exist yet the first
+time the Job needs it.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-search-lex-sql
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  search_lex.sql: |
+{{ .Files.Get "sql/search_lex.sql" | indent 4 }}
+{{- end }}

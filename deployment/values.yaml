@@ -57,6 +57,11 @@ eventsStore:
 # so psql and the server are the same build.
 searchMigrate:
   image: contribute.void42.internal/fontem/postgres-fontem:16.15-pgv0.8.1-r1
+  # The thin lexical table + its trigger (sql/search_lex.sql). Off by
+  # default: the chart renders from main in every environment, prod
+  # included, so each environment turns it on in its own values — prod
+  # through fontem-prod-release.
+  lex: false
 
 # Consolidator the admin review proxy forwards to. Empty means
 # namespace-relative (`http://fontem-consolidator:8000`), which is
