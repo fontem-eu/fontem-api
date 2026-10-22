@@ -74,6 +74,18 @@ BEGIN
     );
 END $lex$;
 
+-- pg_prewarm, for the rank job to pull the thin table and its indexes into
+-- memory after each run (search_rank.prewarm). The table is only fast while
+-- cached: a common word's matches are scattered, about a page each, so cold
+-- reads cost what they cost on the big table. Optional — where the
+-- extension is not installed the job skips the step.
+DO $ext$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_prewarm') THEN
+        CREATE EXTENSION IF NOT EXISTS pg_prewarm;
+    END IF;
+END $ext$;
+
 -- A contract's value from the sink's meta. Numbers only: a malformed value
 -- is no value, not a failed write.
 CREATE OR REPLACE FUNCTION search.value_eur_of(meta jsonb)

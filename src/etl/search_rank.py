@@ -291,6 +291,28 @@ def ensure_indexes(dsn: str) -> None:
                 cur.execute(f"CREATE INDEX CONCURRENTLY {name} {definition}")
 
 
+def prewarm(dsn: str) -> int:
+    """Read the thin table and its indexes into the OS page cache.
+
+    Best effort: the lexical branch is fast only while they are cached (a
+    common word's matches are scattered, about a page each), and after a
+    night of loaders reading other tables they may not be. Returns blocks
+    read; 0 when pg_prewarm is not installed.
+    """
+    rels = ["search.entity_lex", *(f"search.{name}" for name in LEX_INDEXES)]
+    blocks = 0
+    try:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            for rel in rels:
+                row = conn.execute("SELECT pg_prewarm(%s::regclass, 'read')", (rel,)).fetchone()
+                blocks += int(row[0] or 0)
+    except psycopg.Error as exc:
+        logger.warning("prewarm skipped: %s", exc)
+        return 0
+    logger.info("prewarm: %d blocks of the thin table and its indexes read", blocks)
+    return blocks
+
+
 # ── Ranks ─────────────────────────────────────────────────────────────
 
 _COUNT_COLS = [f"c{i}" for i in range(len(RANK_TYPES))]
@@ -487,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.ranks_only:
         done = backfill(dsn, args.chunk_blocks, args.max_backfill_minutes)
     if args.backfill_only:
+        if done:
+            prewarm(dsn)
         LAST_SUMMARY = f"backfill {'done' if done else 'in progress'}"
         return 0
     if not done:
@@ -495,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         LAST_SUMMARY = "backfill in progress; ranks wait for it"
         return 0
     state = ranks(dsn, args.page)
+    prewarm(dsn)
     LAST_SUMMARY = (f"ranks: {state['entities_with_links']} linked entities, "
                     f"{state['clusters']} clusters, {state['rows_changed']} rows changed "
                     f"in {state['duration_s']} s")
