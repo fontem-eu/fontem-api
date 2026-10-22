@@ -98,6 +98,7 @@ def test_apply_sql_excludes_contracts_from_the_reset_and_ranks_them_by_value():
 def test_main_waits_for_the_backfill_before_ranking(monkeypatch):
     monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
     monkeypatch.setattr(sr, "backfill", lambda *a: False)
+    monkeypatch.setattr(sr, "prewarm", lambda *a: 0)
     called = []
     monkeypatch.setattr(sr, "ranks", lambda *a: called.append(a) or {})
     assert sr.main([]) == 0
