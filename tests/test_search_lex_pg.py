@@ -141,6 +141,11 @@ def test_backfill_copies_what_predates_the_trigger_then_marks_ready(db):
         ).fetchone()[0]
         assert valid == 2
     search_lex.reset_ready_cache()
+    # Complete, but not ranked yet: still the old query.
+    assert search_lex.ready(db) is False
+    with psycopg.connect(db, autocommit=True) as conn:
+        sr._set_state(conn, "ranks", {"computed_at": sr._now_iso()})
+    search_lex.reset_ready_cache()
     assert search_lex.ready(db) is True
     # A second run is a no-op.
     assert sr.backfill(db, chunk_blocks=2, max_minutes=5) is True

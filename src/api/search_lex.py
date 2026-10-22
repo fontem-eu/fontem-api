@@ -69,12 +69,15 @@ def candidates(offset: int, limit: int) -> int:
 
 
 def ready(dsn: str) -> bool:
-    """Whether the thin table is complete and indexed, cached per process.
+    """Whether the thin table is complete, indexed and ranked, cached per process.
 
     The rank job records ``backfill`` in search.lex_state once every row
-    that predates the trigger has been copied and the GIN indexes exist.
-    Any failure to tell — no table, no row, no database — is "not ready":
-    the old query still works.
+    that predates the trigger has been copied and the GIN indexes exist,
+    and ``ranks`` when a ranking has been applied. Both: switching over
+    between the two served unranked results while the first ranking — the
+    heaviest write the job makes — was rewriting the table under the
+    queries (fontem-shared, 2026-10-22). Any failure to tell — no table, no
+    row, no database — is "not ready": the old query still works.
     """
     now = time.monotonic()
     with _ready_lock:
@@ -88,12 +91,13 @@ def ready(dsn: str) -> bool:
             with conn.cursor() as cur:
                 cur.execute("SET statement_timeout = 2000")
                 cur.execute(
-                    "SELECT (value ->> 'done_at') IS NOT NULL"
-                    " FROM search.lex_state WHERE key = 'backfill'"
+                    "SELECT count(*) = 2 FROM search.lex_state"
+                    " WHERE (key = 'backfill' AND value ? 'done_at')"
+                    "    OR (key = 'ranks' AND value ? 'computed_at')"
                 )
                 rows = cur.fetchall()
-                # Strictly True: anything else — no row, NULL, a stray
-                # answer — leaves the old query in place.
+                # Strictly True: anything else — no rows, a stray answer —
+                # leaves the old query in place.
                 value = bool(rows) and rows[0][0] is True
     except Exception:  # pylint: disable=broad-except
         logger.debug("search: thin table not ready", exc_info=True)
