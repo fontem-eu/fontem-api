@@ -146,6 +146,15 @@ def test_backfill_copies_what_predates_the_trigger_then_marks_ready(db):
     assert sr.backfill(db, chunk_blocks=2, max_minutes=5) is True
 
 
+def test_prewarm_reads_the_table_and_its_indexes(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        for i in range(50):
+            _put(conn, "company", f"c{i:03d}", f"Company {i}")
+        _migrate(conn)
+    sr.backfill(db, chunk_blocks=10, max_minutes=5)
+    assert sr.prewarm(db) > 0
+
+
 def test_backfill_stops_on_its_budget_and_resumes(db):
     with psycopg.connect(db, autocommit=True) as conn:
         for i in range(200):
