@@ -63,7 +63,16 @@ BEGIN
         -- (one :Contract per notice). NULL for everything else.
         dedupe_key        text,
         PRIMARY KEY (entity_type, entity_id)
-    );
+    ) WITH (fillfactor = 70);
+
+    -- Room on every page for the nightly rank update to rewrite a row in
+    -- place. The rank columns are in no index, so with space on the page an
+    -- update is HOT: no new entries in the two GIN indexes. Packed full, the
+    -- first ranking of the shared database (1M rows) spent its time
+    -- rewriting index entries for names that had not changed.
+    -- Pages written from now on; a table filled before this keeps its
+    -- packing until it is rewritten.
+    ALTER TABLE search.entity_lex SET (fillfactor = 70);
 
     -- What the job has done, for the search router (is the table complete?)
     -- and for the monitor (how old are the ranks?).
