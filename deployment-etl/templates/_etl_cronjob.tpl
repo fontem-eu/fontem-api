@@ -93,7 +93,9 @@ spec:
           {{- end }}
           containers:
             - name: etl
-              image: contribute.void42.internal/fontem/fontem-api:{{ .Values.version }}
+              {{- /* A job may run its own image (`version`) while the rest of
+                     the chart stays on .Values.version. */}}
+              image: contribute.void42.internal/fontem/fontem-api:{{ .version | default .Values.version }}
               imagePullPolicy: Always
               env:
                 - name: NEO4J_URI
@@ -128,7 +130,7 @@ spec:
                 - name: CRONJOB_NAME
                   value: {{ .name | quote }}
                 - name: IMAGE_TAG
-                  value: {{ .Values.version | quote }}
+                  value: {{ .version | default .Values.version | quote }}
                 # Mirrors activeDeadlineSeconds above. RunLog stores it
                 # on the row so fontem_events.reaper can close runs
                 # whose pod was killed before __exit__ could: past
