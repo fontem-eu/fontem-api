@@ -93,6 +93,9 @@ def test_migration_is_idempotent_and_waits_for_the_sink(db):
         _migrate(conn)
         n = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'entity_lex_sync'").fetchone()[0]
         assert n == 1
+        # room on every page for in-place (HOT) rank updates
+        opts = conn.execute("SELECT reloptions FROM pg_class WHERE oid = 'search.entity_lex'::regclass").fetchone()[0]
+        assert "fillfactor=70" in opts
 
 
 def test_trigger_follows_every_write_path(db):
