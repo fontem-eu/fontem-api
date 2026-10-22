@@ -448,7 +448,8 @@ def search_health(response: Response) -> dict[str, Any]:
     """What the search rank job last did, for the monitor and the e2e gate.
 
     ``lex_ready``: the thin table is complete and indexed. Results are
-    ranked once it is and a ranking has been applied (``ranks``). ``ranks_age_hours``: hours since the ranks were last computed —
+    ranked once it is and a ranking has been applied (``ranks``).
+    ``ranks_age_hours``: hours since the ranks were last computed —
     the nightly job keeps it under a day; the Uptime Kuma monitor alerts
     past 30. Always a 200 with whatever is known; a missing store, table or
     run shows as nulls, which the monitor reads as stale.
