@@ -13,6 +13,7 @@ reads the graph (prod: ~20 minutes) and updates only the ranks that moved.
       "name"             "etl-search-rank"
       "schedule"         .Values.searchRank.schedule
       "suspend"          (.Values.searchRank.suspended | default false)
+      "version"          .Values.searchRank.version
       "module"           "src.etl.search_rank"
       "args"             (list)
       "deadlineSeconds"  14400

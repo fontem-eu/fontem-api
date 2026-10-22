@@ -164,3 +164,6 @@ searchRank:
   schedule: "30 1 * * *"
   # Runs even where cronjobsSuspended pauses the loaders.
   suspended: false
+  # The image this job runs, when it should not follow `version` — prod
+  # ranks with a newer image than its loaders run. Empty: `version`.
+  version: ""
