@@ -1,0 +1,506 @@
+"""Rank search results by connectedness, and keep the thin search table whole.
+
+Nightly, in two steps (deployment-etl/templates/cronjob-search-rank.yaml):
+
+1. **Backfill**, until it has finished once. ``search.entity_lex``
+   (deployment/sql/search_lex.sql) is kept in step by a trigger from the
+   moment the migration creates it; the rows that predate the trigger are
+   copied here, a block range of the big table at a time, resuming where
+   the last run stopped. Then the GIN indexes are built concurrently and
+   ``lex_state['backfill']`` is written — the search router switches to
+   the thin table when it sees it.
+
+2. **Ranks.** For every searchable node in the graph, count its
+   relationships by type and score
+
+       importance = Σ over types of ln(1 + count)
+
+   so breadth beats volume: being awarded contracts AND listed AND part of
+   a group AND on Wikidata outranks 47,000 listings of one kind (DZ Bank's
+   LISTED_AS). Bookkeeping edges — LOCATED_IN, SAME_AS, SAME_AS_CANDIDATE,
+   NOT_SAME_AS — do not count. Records joined by SAME_AS are one entity:
+   their counts are summed into the cluster's importance, which every
+   member carries, and their own score (member_importance) picks the
+   record a search result shows. Contracts are not ranked by the graph
+   (two edges each) but by value: ln(1 + value_eur / €1M).
+
+   The counts are written to an unlogged staging table, the scores
+   computed in SQL, and search.entity_lex updated in one transaction —
+   only the rows whose rank changed. ``lex_state['ranks']`` records when;
+   /search/health reports its age and Uptime Kuma alerts past 30 hours.
+
+Reads the graph read-only, in pages of nodes ordered by their key, each
+page one short transaction (prod's transaction timeout is 90 s).
+
+Usage:
+    python -m src.etl.search_rank                  # backfill if needed, then ranks
+    python -m src.etl.search_rank --backfill-only
+    python -m src.etl.search_rank --ranks-only
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+import os
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Iterable, Iterator
+
+import psycopg
+from neo4j import GraphDatabase, READ_ACCESS
+
+logger = logging.getLogger(__name__)
+
+#: Relationship types that say something about an entity's place in the
+#: world. Everything else is bookkeeping (LOCATED_IN, the SAME_AS family) or
+#: never touches a searchable node.
+RANK_TYPES: tuple[str, ...] = (
+    "AWARDED_TO", "AWARDED", "BID_ON", "LISTED_AS", "SUBSIDIARY_OF",
+    "REPORTED", "FILED_BY", "SANCTIONED", "HAS_WIKI", "UNDER_PROGRAMME",
+    "REGISTERED_BY", "ANSWERED_BY",
+)
+
+#: Contracts: ln(1 + value_eur / CONTRACT_VALUE_UNIT) — a €1M contract 0.7,
+#: €50M 3.9, €1B 6.9: a large tender lifts above a small one without
+#: outranking the banks and groups a common word is looking for (per €1,000
+#: they took every top place for "energy" in the preview on prod data).
+#: Values past the cap are data errors, not the largest contracts in Europe.
+CONTRACT_VALUE_UNIT = 1_000_000.0
+CONTRACT_VALUE_CAP = 1e10
+
+LAST_SUMMARY: str | None = None
+
+
+@dataclass(frozen=True)
+class NodeSpec:
+    """How one search entity_type is found in the graph."""
+    entity_type: str
+    label: str
+    key: str
+    where: str = ""        # extra filter, e.g. on Disclosure.system
+    same_as: bool = False  # SAME_AS joins records of this type
+
+
+SPECS: tuple[NodeSpec, ...] = (
+    NodeSpec("company", "Company", "gmr_id", same_as=True),
+    NodeSpec("authority", "Authority", "authority_id", same_as=True),
+    NodeSpec("fund", "InvestmentFund", "gmr_id"),
+    NodeSpec("eu_cohesion", "Disclosure", "disclosure_id", "n.system = 'eu-cohesion' AND "),
+    NodeSpec("eu_lobbying", "Disclosure", "disclosure_id", "n.system = 'eu-lobbying' AND "),
+    NodeSpec("sanction", "SanctionedEntity", "entity_id"),
+    NodeSpec("petition", "Petition", "petition_id"),
+)
+
+_SAME_AS_EXPR = {
+    "Company": "'company:' + m.gmr_id",
+    "Authority": "'authority:' + m.authority_id",
+}
+
+
+def importance(counts: Iterable[int]) -> float:
+    """Σ ln(1 + count) — the breadth of an entity's relationships."""
+    return sum(math.log1p(c) for c in counts if c > 0)
+
+
+def page_query(spec: NodeSpec) -> str:
+    """One page of nodes of ``spec``, ordered by key, with per-type counts."""
+    counts = ",\n       ".join(
+        f"COUNT {{ (n)-[:{t}]-() }} AS c{i}" for i, t in enumerate(RANK_TYPES))
+    if spec.same_as:
+        expr = " WHEN ".join(
+            f"m:{label} THEN {e}" for label, e in _SAME_AS_EXPR.items())
+        same_as = (f"[(n)-[:SAME_AS]-(m) WHERE m:{spec.label} | "
+                   f"CASE WHEN {expr} END] AS same_as")
+    else:
+        same_as = "[] AS same_as"
+    return (
+        f"MATCH (n:{spec.label}) WHERE {spec.where}n.{spec.key} > $after\n"
+        f"WITH n ORDER BY n.{spec.key} LIMIT $page\n"
+        f"RETURN n.{spec.key} AS id,\n       {counts},\n       {same_as}"
+    )
+
+
+class UnionFind:
+    """Components of the SAME_AS graph, by entity key ("company:<id>")."""
+
+    def __init__(self) -> None:
+        self._parent: dict[str, str] = {}
+
+    def find(self, x: str) -> str:
+        parent = self._parent
+        root = x
+        while parent.get(root, root) != root:
+            root = parent[root]
+        while parent.get(x, x) != root:  # path compression
+            parent[x], x = root, parent[x]
+        return root
+
+    def union(self, a: str, b: str) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return
+        # The smaller key is the root, so a cluster's id is stable: the
+        # least key among its members, whatever order the edges came in.
+        if rb < ra:
+            ra, rb = rb, ra
+        self._parent[rb] = ra
+        self._parent.setdefault(ra, ra)
+
+    def clusters(self) -> Iterator[tuple[str, str]]:
+        """(member key, cluster id) for every member of a cluster of two or more."""
+        for key in list(self._parent):
+            yield key, self.find(key)
+
+
+# ── Postgres ──────────────────────────────────────────────────────────
+
+
+def _dsn() -> str:
+    dsn = os.environ.get("SEARCH_DATABASE_URL") or os.environ.get("EVENTS_DATABASE_URL")
+    if not dsn:
+        raise SystemExit("SEARCH_DATABASE_URL / EVENTS_DATABASE_URL is not set")
+    return (dsn.replace("postgresql+asyncpg://", "postgresql://")
+               .replace("postgresql+psycopg://", "postgresql://"))
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _get_state(conn: psycopg.Connection, key: str) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT value FROM search.lex_state WHERE key = %s", (key,))
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
+def _set_state(conn: psycopg.Connection, key: str, value: dict) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO search.lex_state (key, value, updated_at)
+               VALUES (%s, %s::jsonb, now())
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+            (key, json.dumps(value)),
+        )
+
+
+def _require_schema(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
+        cur.execute("""SELECT to_regclass('search.entity_lex') IS NOT NULL,
+                              EXISTS (SELECT 1 FROM pg_trigger
+                                       WHERE tgname = 'entity_lex_sync'
+                                         AND tgrelid = to_regclass('search.entity_embeddings'))""")
+        table, trigger = cur.fetchone()
+    if not (table and trigger):
+        raise SystemExit(
+            "search.entity_lex or its trigger is missing — the fontem-api search-migrate "
+            "hook has not run with searchMigrate.lex on in this environment")
+
+
+#: The indexes the lexical branch needs. Built after the backfill: filling
+#: a table through two GIN indexes is several times slower than indexing
+#: it once filled.
+LEX_INDEXES = {
+    "entity_lex_name": "ON search.entity_lex USING gin (name_lex)",
+    "entity_lex_name_i18n": "ON search.entity_lex USING gin (name_lex_i18n)",
+}
+
+_BACKFILL_SQL = """
+INSERT INTO search.entity_lex
+    (entity_type, entity_id, name_lex, name_lex_i18n,
+     country, event_date, nuts, sector, value_eur, dedupe_key)
+SELECT entity_type, entity_id, name_lex, name_lex_i18n,
+       country, event_date, nuts, sector, search.value_eur_of(meta),
+       search.dedupe_key_of(entity_type, name_lex, meta)
+FROM search.entity_embeddings
+WHERE ctid >= %s::tid AND ctid < %s::tid
+ON CONFLICT (entity_type, entity_id) DO NOTHING
+"""
+
+
+def backfill(dsn: str, chunk_blocks: int, max_minutes: float) -> bool:
+    """Copy the rows that predate the trigger. True once finished.
+
+    Block ranges of the big table, each its own transaction, resumable:
+    the next block is recorded after each chunk. A row the sink writes
+    meanwhile goes through the trigger, so a chunk never overwrites
+    anything (ON CONFLICT DO NOTHING) — what the trigger wrote is newer.
+    """
+    started = time.monotonic()
+    with psycopg.connect(dsn) as conn:
+        _require_schema(conn)
+        done = _get_state(conn, "backfill")
+        if done and done.get("done_at"):
+            logger.info("backfill: already done at %s", done["done_at"])
+            return True
+        progress = _get_state(conn, "backfill_progress") or {}
+        with conn.cursor() as cur:
+            cur.execute("""SELECT pg_relation_size('search.entity_embeddings')
+                                  / current_setting('block_size')::bigint""")
+            total = int(cur.fetchone()[0])
+        block = int(progress.get("next_block", 0))
+        rows = int(progress.get("rows", 0))
+        conn.commit()
+        logger.info("backfill: blocks %d..%d of the big table", block, total)
+        while block < total:
+            if (time.monotonic() - started) / 60 > max_minutes:
+                logger.info("backfill: time budget spent at block %d/%d; resuming next run",
+                            block, total)
+                return False
+            end = min(block + chunk_blocks, total)
+            with conn.cursor() as cur:
+                cur.execute(_BACKFILL_SQL, (f"({block},0)", f"({end},0)"))
+                rows += cur.rowcount or 0
+            block = end
+            _set_state(conn, "backfill_progress",
+                       {"next_block": block, "total_blocks": total, "rows": rows})
+            conn.commit()
+            logger.info("backfill: %d/%d blocks, %d rows copied", block, total, rows)
+    ensure_indexes(dsn)
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM search.entity_lex")
+            n = int(cur.fetchone()[0])
+        _set_state(conn, "backfill", {"done_at": _now_iso(), "rows": n, "blocks": total})
+    logger.info("backfill: done, %d rows in search.entity_lex", n)
+    return True
+
+
+def ensure_indexes(dsn: str) -> None:
+    """Build the GIN indexes concurrently; rebuild one a failed build left invalid."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            for name, definition in LEX_INDEXES.items():
+                cur.execute(
+                    """SELECT i.indisvalid FROM pg_index i
+                         JOIN pg_class c ON c.oid = i.indexrelid
+                         JOIN pg_namespace s ON s.oid = c.relnamespace
+                        WHERE s.nspname = 'search' AND c.relname = %s""", (name,))
+                row = cur.fetchone()
+                if row and row[0]:
+                    continue
+                if row:
+                    logger.warning("index search.%s is invalid; rebuilding", name)
+                    cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS search.{name}")
+                logger.info("building index search.%s", name)
+                cur.execute("SET maintenance_work_mem = '512MB'")
+                cur.execute(f"CREATE INDEX CONCURRENTLY {name} {definition}")
+
+
+# ── Ranks ─────────────────────────────────────────────────────────────
+
+_COUNT_COLS = [f"c{i}" for i in range(len(RANK_TYPES))]
+
+
+def _stage_ddl() -> list[str]:
+    cols = ", ".join(f"{c} integer NOT NULL" for c in _COUNT_COLS)
+    return [
+        "DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster",
+        f"CREATE UNLOGGED TABLE search.rank_stage (entity_type text NOT NULL, "
+        f"entity_id text NOT NULL, {cols})",
+        "CREATE UNLOGGED TABLE search.rank_cluster (entity_type text NOT NULL, "
+        "entity_id text NOT NULL, cluster_id text NOT NULL)",
+    ]
+
+
+def _copy(conn: psycopg.Connection, table: str, columns: list[str],
+          rows: list[tuple]) -> None:
+    if not rows:
+        return
+    with conn.cursor() as cur:
+        with cur.copy(f"COPY {table} ({', '.join(columns)}) FROM STDIN") as cp:
+            for row in rows:
+                cp.write_row(row)
+
+
+def _stage_spec(driver, conn: psycopg.Connection, spec: NodeSpec, page: int,
+                uf: UnionFind) -> int:
+    """Stage one node type's counts, page by page; returns rows staged."""
+    query = page_query(spec)
+    after, staged, n_nodes = "", 0, 0
+    while True:
+        with driver.session(default_access_mode=READ_ACCESS) as session:
+            records = list(session.run(query, after=after, page=page))
+        if not records:
+            break
+        batch = []
+        for rec in records:
+            counts = [int(rec[c]) for c in _COUNT_COLS]
+            if any(counts):
+                batch.append((spec.entity_type, rec["id"], *counts))
+            for other in rec["same_as"]:
+                if other:
+                    uf.union(f"{spec.entity_type}:{rec['id']}", other)
+        _copy(conn, "search.rank_stage", ["entity_type", "entity_id", *_COUNT_COLS], batch)
+        conn.commit()
+        staged += len(batch)
+        n_nodes += len(records)
+        after = records[-1]["id"]
+        if len(records) < page:
+            break
+    logger.info("ranks: %s — %d nodes read, %d with links", spec.entity_type, n_nodes, staged)
+    return staged
+
+
+def graph_pass(driver, conn: psycopg.Connection, page: int,
+               specs: Iterable[NodeSpec] = SPECS) -> tuple[int, UnionFind]:
+    """Stage every searchable node's counts; collect SAME_AS into components."""
+    uf = UnionFind()
+    staged = sum(_stage_spec(driver, conn, spec, page, uf) for spec in specs)
+    return staged, uf
+
+
+def _apply_sql() -> list[str]:
+    sums = ", ".join(f"sum({c}) AS {c}" for c in _COUNT_COLS)
+    own = " + ".join(f"ln(1 + s.{c})" for c in _COUNT_COLS)
+    cluster = " + ".join(f"ln(1 + a.{c})" for c in _COUNT_COLS)
+    zero = ", ".join(f"0 AS {c}" for c in _COUNT_COLS)
+    staged_cols = ", ".join(f"s.{c}" for c in _COUNT_COLS)
+    return [
+        # Every ranked entity: those with counts, and cluster members without.
+        f"""CREATE TEMP TABLE rank_member ON COMMIT DROP AS
+            SELECT s.entity_type, s.entity_id, c.cluster_id, {staged_cols}
+            FROM search.rank_stage s
+            LEFT JOIN search.rank_cluster c USING (entity_type, entity_id)
+            UNION ALL
+            SELECT c.entity_type, c.entity_id, c.cluster_id, {zero}
+            FROM search.rank_cluster c
+            WHERE NOT EXISTS (SELECT 1 FROM search.rank_stage s
+                               WHERE s.entity_type = c.entity_type
+                                 AND s.entity_id = c.entity_id)""",
+        f"""CREATE TEMP TABLE rank_cluster_sum ON COMMIT DROP AS
+            SELECT cluster_id, {sums}
+            FROM rank_member WHERE cluster_id IS NOT NULL GROUP BY cluster_id""",
+        f"""CREATE TEMP TABLE rank_new ON COMMIT DROP AS
+            SELECT s.entity_type, s.entity_id, s.cluster_id,
+                   ({own})::real AS member_importance,
+                   (CASE WHEN s.cluster_id IS NULL THEN {own}
+                         ELSE {cluster} END)::real AS importance
+            FROM rank_member s
+            LEFT JOIN rank_cluster_sum a ON a.cluster_id = s.cluster_id""",
+        "CREATE INDEX ON rank_new (entity_type, entity_id)",
+        "ANALYZE rank_new",
+        """UPDATE search.entity_lex l
+              SET importance = n.importance, member_importance = n.member_importance,
+                  cluster_id = n.cluster_id
+             FROM rank_new n
+            WHERE l.entity_type = n.entity_type AND l.entity_id = n.entity_id
+              AND (l.importance, l.member_importance, l.cluster_id)
+                  IS DISTINCT FROM (n.importance, n.member_importance, n.cluster_id)""",
+        # Whatever lost all its relationships since the last run.
+        """UPDATE search.entity_lex l
+              SET importance = 0, member_importance = 0, cluster_id = NULL
+            WHERE l.entity_type <> 'contract'
+              AND (l.importance <> 0 OR l.member_importance <> 0 OR l.cluster_id IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM rank_new n
+                               WHERE n.entity_type = l.entity_type
+                                 AND n.entity_id = l.entity_id)""",
+        # Contracts by value.
+        f"""UPDATE search.entity_lex
+               SET importance = v.imp, member_importance = v.imp
+              FROM (SELECT entity_type, entity_id,
+                           coalesce(ln(1 + least(greatest(value_eur, 0), {CONTRACT_VALUE_CAP})
+                                           / {CONTRACT_VALUE_UNIT}), 0)::real AS imp
+                      FROM search.entity_lex WHERE entity_type = 'contract') v
+             WHERE entity_lex.entity_type = v.entity_type
+               AND entity_lex.entity_id = v.entity_id
+               AND (entity_lex.importance, entity_lex.member_importance)
+                   IS DISTINCT FROM (v.imp, v.imp)""",
+    ]
+
+
+def _stage(conn: psycopg.Connection, driver, page: int) -> tuple[int, list[tuple]]:
+    """Fresh staging tables, filled from the graph. Returns (staged, cluster members)."""
+    with conn.cursor() as cur:
+        for stmt in _stage_ddl():
+            cur.execute(stmt)
+    conn.commit()
+    staged, uf = graph_pass(driver, conn, page)
+    members = [(*key.split(":", 1), cluster) for key, cluster in uf.clusters()]
+    _copy(conn, "search.rank_cluster", ["entity_type", "entity_id", "cluster_id"], members)
+    conn.commit()
+    return staged, members
+
+
+def _apply(conn: psycopg.Connection) -> int:
+    """Score from the staging tables into search.entity_lex. Returns rows changed."""
+    changed = 0
+    with conn.cursor() as cur:
+        for stmt in _apply_sql():
+            cur.execute(stmt)
+            if stmt.lstrip().startswith("UPDATE"):
+                changed += cur.rowcount or 0
+    return changed
+
+
+def ranks(dsn: str, page: int) -> dict:
+    """Compute and apply the ranks; returns what lex_state['ranks'] records."""
+    started = time.monotonic()
+    driver = GraphDatabase.driver(
+        os.environ["NEO4J_URI"],
+        auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
+    )
+    try:
+        with psycopg.connect(dsn) as conn:
+            _require_schema(conn)
+            staged, members = _stage(conn, driver, page)
+            # The scores and the state that dates them land together.
+            state = {
+                "rows_changed": _apply(conn),
+                "computed_at": _now_iso(),
+                "entities_with_links": staged,
+                "cluster_members": len(members),
+                "clusters": len({c for _, _, c in members}),
+                "duration_s": round(time.monotonic() - started, 1),
+            }
+            _set_state(conn, "ranks", state)
+            conn.commit()
+            with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster")
+            conn.commit()
+    finally:
+        driver.close()
+    return state
+
+
+def main(argv: list[str] | None = None) -> int:
+    global LAST_SUMMARY  # pylint: disable=global-statement
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--backfill-only", action="store_true")
+    parser.add_argument("--ranks-only", action="store_true")
+    parser.add_argument("--chunk-blocks", type=int, default=20_000,
+                        help="big-table blocks copied per backfill transaction")
+    parser.add_argument("--max-backfill-minutes", type=float, default=120.0,
+                        help="stop the backfill here and resume on the next run")
+    parser.add_argument("--page", type=int, default=20_000,
+                        help="graph nodes read per transaction")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    dsn = _dsn()
+
+    done = True
+    if not args.ranks_only:
+        done = backfill(dsn, args.chunk_blocks, args.max_backfill_minutes)
+    if args.backfill_only:
+        LAST_SUMMARY = f"backfill {'done' if done else 'in progress'}"
+        return 0
+    if not done:
+        # Ranks only make sense over the whole table; the next run finishes
+        # the backfill first.
+        LAST_SUMMARY = "backfill in progress; ranks wait for it"
+        return 0
+    state = ranks(dsn, args.page)
+    LAST_SUMMARY = (f"ranks: {state['entities_with_links']} linked entities, "
+                    f"{state['clusters']} clusters, {state['rows_changed']} rows changed "
+                    f"in {state['duration_s']} s")
+    logger.info(LAST_SUMMARY)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

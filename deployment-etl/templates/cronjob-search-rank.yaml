@@ -1,0 +1,26 @@
+{{- if .Values.searchRank.enabled }}
+{{- /*
+src/etl/search_rank.py: fills search.entity_lex until it is complete, then
+ranks search results by connectedness every run. Off unless the environment
+turns it on — the table and trigger it fills come from fontem-api's
+search-migrate hook with searchMigrate.lex, which must be on first.
+
+The first run in an environment copies the existing rows (prod: 9.4M, about
+two hours, resumed by the next run if it stops); every run after that
+reads the graph (prod: ~20 minutes) and updates only the ranks that moved.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-search-rank"
+      "schedule"         .Values.searchRank.schedule
+      "suspend"          (.Values.searchRank.suspended | default false)
+      "module"           "src.etl.search_rank"
+      "args"             (list)
+      "deadlineSeconds"  14400
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "2Gi"
+      "extraEnv"         (list)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

@@ -1,0 +1,319 @@
+"""The thin search table against a real Postgres with pgvector.
+
+Runs only with SEARCH_PG_TEST_DSN pointing at a disposable database (it
+drops and recreates the ``search`` schema), e.g.:
+
+    docker run -d -p 55432:5432 -e POSTGRES_PASSWORD=t -e POSTGRES_DB=t \\
+        contribute.void42.internal/fontem/postgres-fontem:16.15-pgv0.8.1-r1
+    SEARCH_PG_TEST_DSN=postgresql://postgres:t@localhost:55432/t pytest tests/test_search_lex_pg.py
+
+Covers what the unit tests cannot: the migration (deployment/sql/
+search_lex.sql) and its trigger, the rank job's backfill, indexes and apply
+SQL, and the router's ranked queries — run, not just built.
+"""
+# pylint: disable=redefined-outer-name,protected-access,line-too-long,too-many-arguments,too-many-positional-arguments
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from src.api import search_lex
+from src.etl import search_rank as sr
+
+DSN = os.environ.get("SEARCH_PG_TEST_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="SEARCH_PG_TEST_DSN not set")
+
+MIGRATION = Path(__file__).resolve().parents[1] / "deployment" / "sql" / "search_lex.sql"
+
+# The big table as the embedding sink and the search-migrate hook leave it
+# (fontem-embedding-sink migrations 001-003 + name_lex_i18n + parts), with
+# three-dimensional vectors so the tests can write them by hand.
+_SINK_DDL = """
+DROP SCHEMA IF EXISTS search CASCADE;
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE SCHEMA search;
+CREATE TABLE search.entity_embeddings (
+  entity_type text NOT NULL, entity_id text NOT NULL, encoder_id text NOT NULL,
+  embed_text text NOT NULL, embedding vector(3) NOT NULL, name_lex tsvector NOT NULL,
+  name_lex_i18n tsvector, country text, event_date date, nuts text, sector text,
+  meta jsonb, parts jsonb, last_seq bigint NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (entity_type, entity_id)
+);
+"""
+
+ENC = "test@1"
+
+
+def _put(conn, etype, eid, name, country="DEU", vec=(1, 0, 0), meta=None, i18n=None):
+    conn.execute(
+        """INSERT INTO search.entity_embeddings
+             (entity_type, entity_id, encoder_id, embed_text, embedding, name_lex,
+              name_lex_i18n, country, meta)
+           VALUES (%s, %s, %s, %s, %s::vector, to_tsvector('simple', %s),
+                   to_tsvector('simple', %s), %s, %s)
+           ON CONFLICT (entity_type, entity_id) DO UPDATE SET
+             embed_text = EXCLUDED.embed_text, name_lex = EXCLUDED.name_lex,
+             country = EXCLUDED.country, meta = EXCLUDED.meta""",
+        (etype, eid, ENC, f"{name} — {country}", "[" + ",".join(map(str, vec)) + "]",
+         name, i18n, country, json.dumps(meta) if meta else None),
+    )
+
+
+def _migrate(conn):
+    conn.execute(MIGRATION.read_text())
+
+
+@pytest.fixture
+def db():
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute(_SINK_DDL)
+    search_lex.reset_ready_cache()
+    yield DSN
+    search_lex.reset_ready_cache()
+
+
+def _lex(conn, etype, eid):
+    return conn.execute(
+        "SELECT name_lex::text, country, value_eur, importance FROM search.entity_lex "
+        "WHERE entity_type = %s AND entity_id = %s", (etype, eid)).fetchone()
+
+
+def test_migration_is_idempotent_and_waits_for_the_sink(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA search CASCADE")
+        _migrate(conn)  # no big table yet: nothing created, no error
+        assert conn.execute("SELECT to_regclass('search.entity_lex')").fetchone()[0] is None
+        conn.execute(_SINK_DDL)
+        _migrate(conn)
+        _migrate(conn)
+        n = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'entity_lex_sync'").fetchone()[0]
+        assert n == 1
+
+
+def test_trigger_follows_every_write_path(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _put(conn, "company", "c1", "Deutsche Bank AG")
+        assert "deutsche" in _lex(conn, "company", "c1")[0]
+        # the sink's upsert
+        _put(conn, "company", "c1", "Deutsche Bank AG Frankfurt", country="DEU")
+        assert "frankfurt" in _lex(conn, "company", "c1")[0]
+        # the i18n update
+        conn.execute("UPDATE search.entity_embeddings SET name_lex_i18n = to_tsvector('simple', 'banca')"
+                     " WHERE entity_id = 'c1'")
+        assert conn.execute("SELECT name_lex_i18n::text FROM search.entity_lex WHERE entity_id = 'c1'"
+                            ).fetchone()[0] == "'banca':1"
+        # the metadata touch — a contract's value lands in value_eur
+        _put(conn, "contract", "k1", "Banking services", meta={"value_eur": 2_500_000})
+        conn.execute("UPDATE search.entity_embeddings SET meta = '{\"value_eur\": 9000000}'::jsonb"
+                     " WHERE entity_id = 'k1'")
+        assert _lex(conn, "contract", "k1")[2] == 9_000_000
+        # and deletes
+        conn.execute("DELETE FROM search.entity_embeddings WHERE entity_id = 'c1'")
+        assert _lex(conn, "company", "c1") is None
+
+
+def test_backfill_copies_what_predates_the_trigger_then_marks_ready(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        for i in range(250):
+            _put(conn, "company", f"old{i:03d}", f"Old Group {i}")
+        _migrate(conn)
+        _put(conn, "company", "new1", "New Group")  # via the trigger
+        conn.execute("UPDATE search.entity_lex SET importance = 7 WHERE entity_id = 'new1'")
+    assert search_lex.ready(db) is False
+    # small chunks: several resumable transactions
+    assert sr.backfill(db, chunk_blocks=2, max_minutes=5) is True
+    with psycopg.connect(db) as conn:
+        assert conn.execute("SELECT count(*) FROM search.entity_lex").fetchone()[0] == 251
+        # the trigger's row was not overwritten
+        assert _lex(conn, "company", "new1")[3] == 7
+        valid = conn.execute(
+            "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+            " WHERE c.relname IN ('entity_lex_name', 'entity_lex_name_i18n') AND i.indisvalid"
+        ).fetchone()[0]
+        assert valid == 2
+    search_lex.reset_ready_cache()
+    assert search_lex.ready(db) is True
+    # A second run is a no-op.
+    assert sr.backfill(db, chunk_blocks=2, max_minutes=5) is True
+
+
+def test_backfill_stops_on_its_budget_and_resumes(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        for i in range(200):
+            _put(conn, "company", f"c{i:03d}", f"Company {i}")
+        _migrate(conn)
+    assert sr.backfill(db, chunk_blocks=1, max_minutes=0) is False
+    assert sr.backfill(db, chunk_blocks=1, max_minutes=5) is True
+    with psycopg.connect(db) as conn:
+        assert conn.execute("SELECT count(*) FROM search.entity_lex").fetchone()[0] == 200
+
+
+class _FakeSession:
+    def __init__(self, pages):
+        self._pages = pages
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return None
+
+    def run(self, query, after, page):
+        label = query.split("(n:")[1].split(")")[0]
+        system = None
+        if "n.system = '" in query:
+            system = query.split("n.system = '")[1].split("'")[0]
+        rows = [r for r in self._pages.get((label, system), []) if r["id"] > after]
+        return rows[:page]
+
+
+class _FakeDriver:
+    def __init__(self, pages):
+        self._pages = pages
+
+    def session(self, **_):
+        return _FakeSession(self._pages)
+
+
+def _rec(eid, counts=None, same_as=()):
+    counts = counts or {}
+    rec = {f"c{i}": counts.get(t, 0) for i, t in enumerate(sr.RANK_TYPES)}
+    rec.update(id=eid, same_as=list(same_as))
+    return rec
+
+
+def _rank_with(db, pages):
+    """The ranks step with the graph replaced by ``pages``."""
+    with psycopg.connect(db) as conn:
+        sr._stage(conn, _FakeDriver(pages), page=2)
+        sr._apply(conn)
+        conn.commit()
+
+
+@pytest.fixture
+def ranked_db(db):
+    """A small world: three banks (one recorded twice), a contract, noise."""
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _put(conn, "company", "dz", "DZ Bank AG", vec=(0, 1, 0))
+        _put(conn, "company", "erste1", "Erste Group Bank AG", country="AUT", vec=(0, 1, 0))
+        _put(conn, "company", "erste2", "ERSTE GROUP BANK AG", country="AUT", vec=(0, 1, 0))
+        _put(conn, "company", "tiny", "Bank Tiny Ltd", vec=(0, 1, 0))
+        _put(conn, "authority", "nbp", "Narodowy Bank Polski", country="POL", vec=(0, 1, 0))
+        _put(conn, "contract", "k1", "Bank services",
+             meta={"value_eur": 50_000_000, "authority_id": "a1"}, vec=(0, 1, 0))
+        # The same tender published again by the same buyer: one result.
+        _put(conn, "contract", "k1b", "Bank services",
+             meta={"value_eur": 50_000_000, "authority_id": "a1"}, vec=(0, 1, 0))
+        _put(conn, "company", "noise", "Energoice", vec=(1, 0, 0))
+    sr.backfill(db, chunk_blocks=100, max_minutes=5)
+    pages = {
+        ("Company", None): [
+            _rec("dz", {"LISTED_AS": 47_000}),
+            _rec("erste1", {"LISTED_AS": 926, "SUBSIDIARY_OF": 136, "HAS_WIKI": 1},
+                 same_as=["company:erste2"]),
+            _rec("erste2", {"REPORTED": 4}, same_as=["company:erste1"]),
+            _rec("tiny"),
+        ],
+        ("Authority", None): [_rec("nbp", {"AWARDED": 858, "HAS_WIKI": 1})],
+    }
+    _rank_with(db, pages)
+    return db
+
+
+def test_ranks_breadth_clusters_and_contract_values(ranked_db):
+    with psycopg.connect(ranked_db) as conn:
+        imp = dict(conn.execute(
+            "SELECT entity_id, importance FROM search.entity_lex").fetchall())
+        cluster = dict(conn.execute(
+            "SELECT entity_id, cluster_id FROM search.entity_lex WHERE cluster_id IS NOT NULL").fetchall())
+    assert imp["erste1"] > imp["dz"] > imp["tiny"] == 0
+    # Both Erste records carry the cluster's importance, counts summed.
+    assert imp["erste1"] == imp["erste2"]
+    assert cluster == {"erste1": "company:erste1", "erste2": "company:erste1"}
+    assert imp["k1"] == pytest.approx(3.93, abs=0.01)  # ln(1 + 50 [€M])
+
+
+def test_ranks_reset_what_lost_its_links(ranked_db):
+    _rank_with(ranked_db, {("Company", None): [_rec("dz", {"LISTED_AS": 3})]})
+    with psycopg.connect(ranked_db) as conn:
+        imp = dict(conn.execute("SELECT entity_id, importance FROM search.entity_lex").fetchall())
+        clusters = conn.execute(
+            "SELECT count(*) FROM search.entity_lex WHERE cluster_id IS NOT NULL").fetchone()[0]
+    assert imp["erste1"] == imp["nbp"] == 0
+    assert clusters == 0
+    assert imp["k1"] > 0  # contracts are ranked by value, not reset
+
+
+def _params(q, **kw):
+    base = {"q": q, "country": None, "types": None, "date_from": None, "date_to": None,
+            "nuts": None, "nuts_country_iso3": None, "sector": None,
+            "limit_plus_one": 21, "cand": 100, "imp_scale": search_lex.IMPORTANCE_SCALE,
+            "vec_weight": search_lex.VECTOR_WEIGHT,
+            "qvec": "[0,1,0]", "enc": ENC}
+    base.update(kw)
+    return base
+
+
+def _search(dsn, sql, **kw):
+    with psycopg.connect(dsn) as conn:
+        return [(r[0], r[1]) for r in conn.execute(sql, _params(**kw)).fetchall()]
+
+
+def test_ranked_search_puts_the_connected_first_and_shows_a_cluster_once(ranked_db):
+    got = _search(ranked_db, search_lex.SQL_LEXICAL_ONLY, q="bank")
+    ids = [i for _, i in got]
+    assert ids[0] == "erste1"          # broadest, as a cluster
+    assert "erste2" not in ids         # the cluster's other record
+    assert ids.index("dz") < ids.index("tiny")
+    assert ids.index("nbp") < ids.index("tiny")
+    assert ("k1" in ids) != ("k1b" in ids)
+
+
+def test_hybrid_keeps_unconnected_semantic_neighbours_down(ranked_db):
+    got = _search(ranked_db, search_lex.SQL_HYBRID, q="bank", qvec="[1,0,0]")
+    ids = [i for _, i in got]
+    # "Energoice" is the nearest vector but matches no name and links to
+    # nothing: it stays below every connected bank.
+    assert ids.index("noise") > ids.index("dz")
+    assert ids[0] == "erste1"
+
+
+def test_filters_and_counts(ranked_db):
+    got = _search(ranked_db, search_lex.SQL_LEXICAL_ONLY, q="bank", country="AUT")
+    assert [i for _, i in got] == ["erste1"]
+    got = _search(ranked_db, search_lex.SQL_LEXICAL_ONLY, q="bank", types=["authority"])
+    assert [i for _, i in got] == ["nbp"]
+    with psycopg.connect(ranked_db) as conn:
+        counts = dict(conn.execute(search_lex.SQL_COUNTS, _params("bank", types=["authority"])).fetchall())
+    # every type, the type filter ignored, the Erste cluster once
+    assert counts == {"company": 3, "authority": 1, "contract": 1}
+
+
+def test_paging_past_the_first_page(ranked_db):
+    first = _search(ranked_db, search_lex.SQL_LEXICAL_ONLY, q="bank", limit_plus_one=2)
+    everything = _search(ranked_db, search_lex.SQL_LEXICAL_ONLY, q="bank", limit_plus_one=50)
+    assert first == everything[:2]
+
+
+def test_the_endpoint_end_to_end(ranked_db, monkeypatch):
+    from tests.dishka_fixtures import cleanup_dishka, make_test_client  # pylint: disable=import-outside-toplevel
+    with psycopg.connect(ranked_db, autocommit=True) as conn:
+        sr._set_state(conn, "ranks", {"computed_at": sr._now_iso()})
+    monkeypatch.setenv("SEARCH_DATABASE_URL", ranked_db)
+    client = make_test_client()
+    try:
+        health = client.get("/search/health").json()
+        assert health["lex_ready"] is True and health["ranks_age_hours"] < 0.1
+        body = client.get("/search/results?q=bank").json()
+        assert body["ranked"] is True
+        assert body["results"][0]["id"] == "erste1"
+        assert body["counts"]["company"] == 3
+    finally:
+        cleanup_dishka()

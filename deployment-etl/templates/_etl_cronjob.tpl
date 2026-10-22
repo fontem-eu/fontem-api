@@ -39,7 +39,16 @@ spec:
   # cutover. (Inverted from cronjobsEnabled so the Go-template
   # `default` zero-value trap doesn't bite — `default true false`
   # returns true.)
+  {{- /*
+    A job can override the chart-wide switch with its own `suspend`: the
+    search rank job runs in fontem-shared, where the loaders stay paused,
+    because testing and staging search the index it ranks.
+  */}}
+  {{- if hasKey . "suspend" }}
+  suspend: {{ .suspend }}
+  {{- else }}
   suspend: {{ .Values.cronjobsSuspended | default false }}
+  {{- end }}
   schedule: {{ .schedule | quote }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
