@@ -98,7 +98,10 @@ DESCRIPTION = DataDescription(
         "(for example 2709 crude oil, 2711 petroleum gas), monthly value in "
         "euro and net mass in kg, from January 2021 to Eurostat's latest "
         "release, which trails the month by about seven weeks. Services "
-        "and finer product codes are not included."
+        "and finer product codes are not included. Some countries publish "
+        "energy imports as confidential: Germany's and Austria's pipeline gas "
+        "appears as heading 27XX from partner QZ or QY, not from Russia or "
+        "Norway, so a missing partner there is not an absence of trade."
     ),
     upstream="Eurostat Comext (DS-045409)",
     update_freq="monthly",
@@ -142,7 +145,10 @@ EU27 = frozenset(
     "AUT BEL BGR CYP CZE DEU DNK EST ESP FIN FRA GRC HRV HUN IRL ITA LTU LUX "
     "LVA MLT NLD POL PRT ROU SWE SVN SVK".split()
 )
-#: Where the alpha-2 code Eurostat uses is not the country's NUTS code.
+#: Comext's own code for a country that has an ISO one: Serbia is XS.
+EUROSTAT_ISO2 = {"XS": "RS"}
+#: Where a country's ISO alpha-2 is not its NUTS code (Greece EL; the UK
+#: has no NUTS-2024 node, but UK is its older code).
 NUTS_CODE = {"GR": "EL", "GB": "UK"}
 
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
@@ -177,20 +183,26 @@ class TotalsMismatch(RuntimeError):
     """A bulk file whose product rows do not add up to its TOTAL rows."""
 
 
+def _iso2(alpha3: str) -> str:
+    """ISO alpha-2 of an alpha-3 code: 'GRC' → 'GR', not the NUTS alias
+    'EL' LocationService prefers."""
+    alpha2 = LocationService.alpha3_to_alpha2(alpha3) or alpha3
+    return {"EL": "GR", "UK": "GB"}.get(alpha2, alpha2)
+
+
 def to_graph_code(eurostat: str) -> str:
     """Eurostat's alpha-2 → the graph's alpha-3 ('RU' → 'RUS', Kosovo 'XK' →
-    'XKX'). Partner codes with no ISO country (QS stores and provisions, XC
-    Ceuta, ...) keep their two letters."""
-    return LocationService.alpha2_to_alpha3(eurostat) or eurostat
+    'XKX', Serbia 'XS' → 'SRB'). Partner codes with no ISO country (QS
+    stores and provisions, XC Ceuta, ...) keep their two letters."""
+    return LocationService.alpha2_to_alpha3(EUROSTAT_ISO2.get(eurostat, eurostat)) or eurostat
 
 
 def to_eurostat_code(code: str) -> str:
-    """The inverse, for the API and the codelists: 'GRC' → 'GR' (not the
-    NUTS alias 'EL' LocationService prefers)."""
+    """The inverse, for the API and the codelists: 'GRC' → 'GR', 'SRB' → 'XS'."""
     if len(code) == 2:
         return code
-    alpha2 = LocationService.alpha3_to_alpha2(code) or code
-    return {"EL": "GR", "UK": "GB"}.get(alpha2, alpha2)
+    alpha2 = _iso2(code)
+    return {iso: ours for ours, iso in EUROSTAT_ISO2.items()}.get(alpha2, alpha2)
 
 
 # ── Listing ───────────────────────────────────────────────────────────
@@ -557,8 +569,8 @@ class Taxonomy:
 
     @staticmethod
     def nuts_code(code: str) -> str:
-        """The NUTS level-0 code of a country: 'GRC' → 'EL'."""
-        alpha2 = to_eurostat_code(code)
+        """The NUTS level-0 code of a country: 'GRC' → 'EL', 'SRB' → 'RS'."""
+        alpha2 = _iso2(code)
         return NUTS_CODE.get(alpha2, alpha2)
 
     def nuts_links_for(self, codes: set[str], relabelled: set[str]) -> list[str]:

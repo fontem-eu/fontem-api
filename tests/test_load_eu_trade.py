@@ -111,9 +111,16 @@ def test_countries_are_alpha3_and_pseudo_partners_keep_eurostats_code():
 
 
 def test_codes_round_trip_to_what_the_api_expects():
-    for eurostat in ("GR", "GB", "XK", "RU", "NA", "QS", "XC"):
+    for eurostat in ("GR", "GB", "XK", "XS", "RU", "NA", "QS", "XC"):
         assert m.to_eurostat_code(m.to_graph_code(eurostat)) == eurostat
     assert m.Taxonomy.nuts_code("GRC") == "EL"
+
+
+def test_serbia_is_a_country_under_its_iso_code():
+    """Comext writes Serbia as XS, a code that looks like its pseudo-partners;
+    it is SRB in the graph and RS in NUTS."""
+    assert m.to_graph_code("XS") == "SRB"
+    assert m.Taxonomy.nuts_code("SRB") == "RS"
 
 
 def test_confidential_chapter_buckets_are_kept():
