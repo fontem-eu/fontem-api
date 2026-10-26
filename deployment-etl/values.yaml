@@ -69,6 +69,19 @@ cronjobs:
 priceUniverse:
   enabled: false
 
+# EU goods trade from Eurostat Comext (see cronjob-eu-trade.yaml). Off by
+# default: turn it on in an environment only after that environment's
+# neo4j-sink renders UpsertTradeFlow and its trade_flow_indexes migration
+# has run.
+#   version         image for this job only; empty -> .Values.version
+#   since           first month to load, YYYY-MM; empty -> loader default
+#   maxDataAgeDays  the run fails when the newest month loaded is older
+euTrade:
+  enabled: false
+  version: ""
+  since: ""
+  maxDataAgeDays: 100
+
 # FIRDS-specific knobs. See cronjob-firds.yaml for the wiring.
 #
 # proxyEnabled — wires the cronjob to use the per-node tinyproxy

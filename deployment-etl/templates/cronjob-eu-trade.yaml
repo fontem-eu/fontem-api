@@ -1,0 +1,37 @@
+{{- /*
+  EU goods trade from Eurostat Comext (src/etl/load_eu_trade.py). Daily:
+  a day without a new Eurostat release reads the bulk listing and exits;
+  a release rebuilds the year it touched and emits only what changed. The
+  first run is the backfill (~70 monthly files, ~15M flows), hence the
+  4-hour deadline and the memory: a year of headings is held as two
+  (flows x 12) arrays, ~1.5 GB at peak.
+
+  18:30 UTC: Eurostat publishes mid-month in the morning and has re-stamped
+  files the same afternoon; this also stays clear of the nightly reboots.
+
+  Gated on .Values.euTrade.enabled, with its own image pin, so the job can
+  be switched on in an environment only once that environment's Neo4j sink
+  renders UpsertTradeFlow — the sink skips event types it does not know
+  and moves its offset past them.
+*/}}
+{{- $trade := default (dict) .Values.euTrade }}
+{{- if $trade.enabled }}
+{{- $args := list "--max-data-age-days" (toString ($trade.maxDataAgeDays | default 100)) }}
+{{- with $trade.since }}
+{{- $args = concat $args (list "--since" .) }}
+{{- end }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-eu-trade"
+      "schedule"        "30 18 * * *"
+      "module"          "src.etl.load_eu_trade"
+      "args"            $args
+      "version"         $trade.version
+      "deadlineSeconds" 14400
+      "cpuRequest"      "500m"
+      "cpuLimit"        "2"
+      "memRequest"      "2Gi"
+      "memLimit"        "4Gi"
+      "extraEnv"        (list)
+      "Values"          .Values
+      "Release"         .Release) -}}
+{{- end }}

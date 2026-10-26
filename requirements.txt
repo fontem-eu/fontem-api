@@ -4,6 +4,8 @@ edgartools
 # Data & analysis
 pandas
 numpy
+# Eurostat Comext bulk files are 7z archives (load_eu_trade)
+py7zr
 matplotlib
 
 # CLI presentation

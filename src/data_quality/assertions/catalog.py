@@ -18,8 +18,10 @@ see ``apoc.meta.nodeTypeProperties`` for the property set per label.
 """
 from __future__ import annotations
 
+import calendar
 import json
 from collections.abc import Mapping
+from datetime import date
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -105,6 +107,28 @@ def at_least(key: str, minimum: int, label: str) -> Evaluator:
     def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
         v = int(row.get(key) or 0)
         return v >= minimum, f"{label}={v} (expected >= {minimum})"
+    return _ev
+
+
+def in_band(key: str, low: float, high: float, label: str) -> Evaluator:
+    """OK when low <= row[key] <= high — a total a publisher states, where
+    both a silent drop and a double count are the failure."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        v = float(row.get(key) or 0)
+        return low <= v <= high, f"{label}={v:,.0f} (expected {low:,.0f}..{high:,.0f})"
+    return _ev
+
+
+def month_within_days(key: str, max_days: int, label: str) -> Evaluator:
+    """OK when the month row[key] (YYYY-MM) ended at most max_days ago."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        period = row.get(key)
+        if not period:
+            return False, f"{label}: nothing loaded yet"
+        year, month = int(str(period)[:4]), int(str(period)[5:7])
+        end = date(year, month, calendar.monthrange(year, month)[1])
+        age = (date.today() - end).days
+        return age <= max_days, f"{label}: {period}, {age} days old (limit {max_days})"
     return _ev
 
 
@@ -265,6 +289,9 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-eu-sanctions": 168,
     "etl-cdp": 2160,
     "etl-nuts": 8760,                 # NUTS revisions are ~3-yearly
+    # Daily; a run also fails once the newest Eurostat month it holds is
+    # over 100 days old, so this covers stale data as well as a broken job.
+    "etl-eu-trade": 72,
 }
 
 
@@ -1953,6 +1980,95 @@ ASSERTIONS: list[Assertion] = [
         "the parser+loader nuts path or the historical reprocess has not "
         "populated it yet — the class of gap that left NUTS filtering blind "
         "to every contract before 2026-07.",
+    ),
+    # ---- Goods trade (Eurostat Comext, load_eu_trade) ----------------------
+    # ~2.6M :TradeFlow nodes a year, so nothing here scans the label: counts
+    # come from the count store and value checks seek the product index.
+    Assertion(
+        "refs.trade_flow_has_its_three_edges", REFS,
+        "Every :TradeFlow links its reporter, partner and product", BLOCK, "cypher",
+        "CALL () { MATCH (f:TradeFlow) RETURN count(f) AS total } "
+        "CALL () { MATCH (:TradeFlow)-[r:REPORTED_BY]->() RETURN count(r) AS rep } "
+        "CALL () { MATCH (:TradeFlow)-[r:WITH_PARTNER]->() RETURN count(r) AS par } "
+        "CALL () { MATCH (:TradeFlow)-[r:OF_PRODUCT]->() RETURN count(r) AS prod } "
+        "RETURN total, abs(total - rep) + abs(total - par) + abs(total - prod) "
+        "AS violations",
+        zero_violations("missing or surplus trade-flow edges", "total"),
+        "A flow without its Country or HsCode edge is invisible to every query "
+        "that starts from a country or a product; the edge MATCH resolves "
+        "targets by `code`, and a key-field regression drops them silently.",
+    ),
+    Assertion(
+        "refs.trade_endpoints_are_not_stubs", REFS,
+        "No :Country or :HsCode is an edge-created stub", BLOCK, "cypher",
+        "CALL () { MATCH (c:Country) WHERE c._stub RETURN count(c) AS a } "
+        "CALL () { MATCH (h:HsCode) WHERE h._stub RETURN count(h) AS b } "
+        "RETURN a + b AS violations",
+        zero_violations("stub countries or headings"),
+        "The loader emits every Country and HsCode ahead of the flows. A stub "
+        "means a flow arrived first, and the stub (keyed by code alone) will "
+        "never merge with the taxonomy node: the country exists twice.",
+    ),
+    Assertion(
+        "values.trade_flow_months_add_up", VALUES,
+        "Fuel trade flows: 12 non-negative months summing to the year", BLOCK,
+        "cypher",
+        "MATCH (f:TradeFlow) WHERE f.product IN ['2709', '2710', '2711'] "
+        "RETURN count(*) AS total, count(CASE WHEN "
+        "  size(f.monthly_value_eur) <> 12 OR size(f.monthly_quantity_kg) <> 12 "
+        "  OR any(v IN f.monthly_value_eur WHERE v < 0) "
+        "  OR abs(reduce(s = 0.0, v IN f.monthly_value_eur | s + v) - f.value_eur) > 1 "
+        "  OR reduce(s = 0, q IN f.monthly_quantity_kg | s + q) <> f.quantity_kg "
+        "THEN 1 END) AS violations",
+        zero_violations("fuel flows whose months do not make the year", "total"),
+        "The builder derives the year from the months, so a mismatch means "
+        "something wrote the node outside that path. Checked on the fuel "
+        "headings (index seek, ~40k nodes) rather than all ~15M.",
+    ),
+    Assertion(
+        "values.trade_reporters_are_eu", VALUES,
+        "Only EU member states report trade flows", BLOCK, "cypher",
+        "MATCH (c:Country) WHERE EXISTS { (c)<-[:REPORTED_BY]-(:TradeFlow) } "
+        "AND NOT c.code IN ['AUT','BEL','BGR','CYP','CZE','DEU','DNK','EST',"
+        "'ESP','FIN','FRA','GRC','HRV','HUN','IRL','ITA','LTU','LUX','LVA',"
+        "'MLT','NLD','POL','PRT','ROU','SWE','SVN','SVK'] "
+        "RETURN count(c) AS violations, toString(collect(c.code)[0]) AS detail",
+        zero_with_detail("non-EU reporters"),
+        "Comext's reporters are the member states. Another reporter means the "
+        "partner and reporter columns were swapped. Widening the loader to "
+        "years before 2021 brings the UK back as a reporter: extend the list "
+        "in the same change.",
+    ),
+    Assertion(
+        "golden.trade_hungary_russian_crude_2023", GOLDEN,
+        "Hungary imported >4 Mt of Russian crude oil in 2023", BLOCK, "cypher",
+        "OPTIONAL MATCH (f:TradeFlow {flow_id: 'HUN-RUS-2709-import-2023'}) "
+        "RETURN coalesce(f.quantity_kg, 0) / 1000000 AS found",
+        at_least("found", 4000, "HU crude from RU 2023 kt"),
+        "Comext states 4.73 Mt (pipeline crude via Druzhba, exempt from the "
+        "EU embargo). A miss means the flow, the key or a year was dropped.",
+    ),
+    Assertion(
+        "golden.trade_eu_russian_crude_2021", GOLDEN,
+        "EU crude oil imports from Russia in 2021 total 100-130 Mt", BLOCK,
+        "cypher",
+        "MATCH (f:TradeFlow) WHERE f.product = '2709' AND f.partner = 'RUS' "
+        "AND f.flow = 'import' AND f.year = 2021 "
+        "RETURN coalesce(sum(f.quantity_kg), 0) / 1000000 AS crude_kt",
+        in_band("crude_kt", 100_000, 130_000, "EU-27 crude from RU 2021 kt"),
+        "Comext's EU-27 aggregate for 2021 is 114.4 Mt. Below the band is a "
+        "dropped reporter; above it, a double count (e.g. TOTAL rows or two "
+        "statistical procedures loaded twice).",
+    ),
+    Assertion(
+        "coverage.trade_reaches_a_recent_month", COVERAGE,
+        "Trade data reaches a month under 100 days old", WARN, "cypher",
+        "OPTIONAL MATCH (w:TradeWatermark {id: 'comext-products'}) "
+        "RETURN w.latest_period AS latest",
+        month_within_days("latest", 100, "Comext"),
+        "Eurostat publishes a month about seven weeks after it ends, so the "
+        "newest month is normally 45-80 days old. Past 100, a release was "
+        "missed — by Eurostat or by the loader.",
     ),
 ]
 

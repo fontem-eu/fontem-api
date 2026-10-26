@@ -1,0 +1,423 @@
+"""Tests for the EU goods trade loader (Eurostat Comext bulk files)."""
+# pylint: disable=protected-access,redefined-outer-name
+import datetime as dt
+import io
+
+import pytest
+from fontem_event_schemas import validate
+
+from src.etl import load_eu_trade as m
+
+HEADER = ("REPORTER,PARTNER,TRADE_TYPE,PRODUCT_NC,PRODUCT_SITC,PRODUCT_CPA21,"
+          "PRODUCT_CPA22,PRODUCT_BEC,PRODUCT_BEC5,PRODUCT_SECTION,FLOW,"
+          "STAT_PROCEDURE,SUPPL_UNIT,PERIOD,VALUE_EUR,VALUE_NAC,QUANTITY_KG,"
+          "QUANTITY_SUPPL_UNIT")
+
+
+def _csv(rows, period="202608"):
+    """rows: (reporter, partner, product, flow, stat_procedure, eur, kg)."""
+    lines = [HEADER]
+    for rep, par, prod, flow, stat, eur, kg in rows:
+        lines.append(f"{rep},{par},E,{prod},0,0,0,0,0,05,{flow},{stat},NO_SU,"
+                     f"{period},{eur},{eur},{kg},0")
+    return io.StringIO("\n".join(lines) + "\n")
+
+
+def _with_totals(rows):
+    """Append the TOTAL row Eurostat ships, summing the product rows."""
+    total = sum(r[5] for r in rows)
+    return rows + [("HU", "RU", "TOTAL", 1, 1, total, 0)]
+
+
+def _listing_row(name, size, stamp):
+    return (f'<tr><td> &nbsp;<a href="/x?file={name}" rel="external" '
+            f'target="_blank">{name}</a></td><td title="{size} bytes">1 MB</td>'
+            f'<td class="center">7z</td><td> &nbsp;{stamp}</td>'
+            f'<td class="center"><a href="/x?downfile={name}">Download</a></td></tr>')
+
+
+LISTING = "<table>" + "".join([
+    _listing_row("full_v2_202607.7z", 46802030, "16/10/2026 10:00:09"),
+    _listing_row("full_v2_202608.7z", 25760599, "20/10/2026 16:03:31"),
+    _listing_row("full_v2_202552.7z", 97527000, "09/10/2026 19:41:00"),
+    _listing_row("full_partxixu_v2_202608.7z", 1600000, "16/10/2026 09:12:09"),
+]) + "</table>"
+
+
+# ── Listing and planning ─────────────────────────────────────────────
+
+
+def test_listing_keeps_months_and_skips_annual_and_partial_files():
+    listing = m.parse_listing(LISTING)
+    assert listing == {
+        "2026-07": "16/10/2026 10:00:09 46802030",
+        "2026-08": "20/10/2026 16:03:31 25760599",
+    }
+
+
+def test_a_revised_month_rebuilds_its_whole_year():
+    listing = {"2025-12": "a", "2026-01": "b", "2026-02": "c"}
+    stamps = {"2025-12": "a", "2026-01": "b", "2026-02": "old"}
+    assert m.months_to_rebuild(listing, stamps, "2021-01") == {
+        2026: ["2026-01", "2026-02"]}
+
+
+def test_nothing_changed_rebuilds_nothing_unless_asked():
+    listing = {"2025-12": "a", "2026-01": "b"}
+    assert m.months_to_rebuild(listing, dict(listing), "2021-01") == {}
+    assert m.months_to_rebuild(listing, dict(listing), "2021-01",
+                               frozenset({2025, 1999})) == {2025: ["2025-12"]}
+
+
+def test_months_before_since_are_never_loaded():
+    listing = {"2020-12": "a", "2021-01": "b"}
+    assert m.months_to_rebuild(listing, {}, "2021-01") == {2021: ["2021-01"]}
+
+
+def test_data_age_counts_from_the_end_of_the_month():
+    assert m.data_age_days("2026-08", dt.date(2026, 10, 26)) == 56
+    assert m.data_age_days("2024-02", dt.date(2024, 3, 1)) == 1
+
+
+# ── Aggregation ──────────────────────────────────────────────────────
+
+
+def test_cn8_rows_sum_to_the_heading_across_procedures():
+    rows = _with_totals([
+        ("HU", "RU", "27090090", 1, 1, 90_000_000.5, 190_000_000),
+        ("HU", "RU", "27090010", 1, 2, 4_203_460.25, 8_022_000),
+        ("HU", "RU", "27101943", 1, 1, 1_000.0, 900),
+    ])
+    out = m.aggregate_month(_csv(rows), "2026-08")
+    crude = out[out["product"] == "2709"].iloc[0]
+    assert (crude.reporter, crude.partner, crude.flow) == ("HUN", "RUS", "import")
+    assert crude.value == pytest.approx(94_203_460.75)
+    assert crude.qty == 198_022_000
+    assert set(out["product"]) == {"2709", "2710"}  # TOTAL is not a product
+
+
+def test_namibia_is_a_country_not_a_missing_value():
+    rows = _with_totals([("HU", "NA", "08051000", 1, 1, 500.0, 40)])
+    out = m.aggregate_month(_csv(rows), "2026-08")
+    assert list(out["partner"]) == ["NAM"]
+
+
+def test_countries_are_alpha3_and_pseudo_partners_keep_eurostats_code():
+    rows = _with_totals([("GR", "XK", "27090090", 1, 1, 5.0, 1),
+                         ("GR", "QS", "27100000", 2, 1, 3.0, 1)])
+    out = m.aggregate_month(_csv(rows), "2026-08")
+    assert set(out["reporter"]) == {"GRC"}
+    assert set(out["partner"]) == {"XKX", "QS"}
+
+
+def test_codes_round_trip_to_what_the_api_expects():
+    for eurostat in ("GR", "GB", "XK", "RU", "NA", "QS", "XC"):
+        assert m.to_eurostat_code(m.to_graph_code(eurostat)) == eurostat
+    assert m.Taxonomy.nuts_code("GRC") == "EL"
+
+
+def test_confidential_chapter_buckets_are_kept():
+    rows = _with_totals([("SK", "RU", "27XXXXXX", 1, 1, 3_201_000.0, 0)])
+    out = m.aggregate_month(_csv(rows), "2026-08")
+    assert list(out["product"]) == ["27XX"]
+
+
+def test_a_file_whose_products_miss_its_totals_is_refused():
+    rows = [("HU", "RU", "27090090", 1, 1, 90.0, 1),
+            ("HU", "RU", "TOTAL", 1, 1, 1000.0, 0)]
+    with pytest.raises(m.TotalsMismatch):
+        m.aggregate_month(_csv(rows), "2026-08")
+
+
+def test_year_table_places_each_month_in_its_column():
+    jan = m.aggregate_month(_csv(_with_totals(
+        [("HU", "RU", "27090090", 1, 1, 10.0, 100)]), "202601"), "2026-01")
+    mar = m.aggregate_month(_csv(_with_totals(
+        [("HU", "RU", "27090090", 1, 1, 30.0, 300),
+         ("HU", "RU", "27090090", 2, 1, 7.0, 70)]), "202603"), "2026-03")
+    table = m.year_table({1: jan, 3: mar})
+    imp = table[table["flow"] == "import"].iloc[0]
+    exp = table[table["flow"] == "export"].iloc[0]
+    assert [imp[f"v{i}"] for i in (1, 2, 3)] == [10.0, 0.0, 30.0]
+    assert [imp[f"q{i}"] for i in (1, 2, 3)] == [100, 0, 300]
+    assert exp["v3"] == 7.0 and exp["v1"] == 0.0
+    assert len(table) == 2
+
+
+# ── Emitting against what the graph holds ────────────────────────────
+
+
+class FakeBatch:
+    def __init__(self, sink):
+        self.sink = sink
+
+    def upsert(self, event_type, *, iri, domain, payload):
+        validate(event_type, 1, payload)
+        self.sink.append((event_type, iri, domain, payload))
+
+
+class FakeLog:
+    def __init__(self):
+        self.events = []
+        self.batches = 0
+
+    def batch(self, _batch_id, producer, chunk=1):
+        assert producer == "load_eu_trade" and chunk >= 1
+        log = self
+
+        class _Ctx:
+            def __enter__(self):
+                log.batches += 1
+                return FakeBatch(log.events)
+
+            def __exit__(self, *exc):
+                return False
+        return _Ctx()
+
+    def close(self):
+        pass
+
+
+class FakeGraph:
+    def __init__(self, flows=None, countries=None, hs=None, nuts=(), linked=()):
+        self._flows = flows or {}
+        self.countries = countries or {}
+        self.hs = hs or {}
+        self.nuts = set(nuts)
+        self.linked = set(linked)
+        self.saved = None
+
+    def flows(self, year, reporter):
+        return {k: v for k, v in self._flows.items()
+                if k.startswith(f"{reporter}-") and k.endswith(f"-{year}")}
+
+    def watermark(self):
+        return {}
+
+    def save_watermark(self, stamps):
+        self.saved = dict(stamps)
+
+    def labels(self, label):
+        return dict(self.countries if label == "Country" else self.hs)
+
+    def nuts_countries(self):
+        return set(self.nuts)
+
+    def nuts_links(self):
+        return set(self.linked)
+
+
+def _table():
+    jan = m.aggregate_month(_csv(_with_totals([
+        ("HU", "RU", "27090090", 1, 1, 10.0, 100),
+        ("HU", "NO", "27112100", 1, 1, 5.0, 50),
+    ]), "202601"), "2026-01")
+    return m.year_table({1: jan})
+
+
+def test_first_load_emits_every_flow_as_a_valid_event():
+    log = FakeLog()
+    result = m.emit_year(log, FakeGraph(), _table(), 2026)
+    assert (result.flows, result.emitted, result.zeroed) == (2, 2, 0)
+    iris = sorted(e[1] for e in log.events)
+    assert iris == ["http://data.fontem.eu/id/TradeFlow/HUN-NOR-2711-import-2026",
+                    "http://data.fontem.eu/id/TradeFlow/HUN-RUS-2709-import-2026"]
+    crude = next(e[3] for e in log.events if e[3]["product"] == "2709")
+    assert crude["monthly_value_eur"] == [10.0] + [0.0] * 11
+    assert crude["value_eur"] == 10.0 and crude["source"] == "eurostat-comext"
+    assert all(e[2] == "eu_trade" for e in log.events)
+
+
+def test_flows_the_graph_already_holds_are_not_re_emitted():
+    held = {"HUN-RUS-2709-import-2026": ([10.0] + [0.0] * 11, [100] + [0] * 11)}
+    log = FakeLog()
+    result = m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
+    assert result.emitted == 1
+    assert [e[3]["product"] for e in log.events] == ["2711"]
+
+
+def test_a_revised_month_re_emits_the_flow():
+    held = {"HUN-RUS-2709-import-2026": ([9.0] + [0.0] * 11, [100] + [0] * 11)}
+    log = FakeLog()
+    m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
+    assert {e[3]["product"] for e in log.events} == {"2709", "2711"}
+
+
+def test_a_flow_the_source_dropped_is_zeroed_once():
+    held = {"HUN-CHN-8471-export-2026": ([3.0] + [0.0] * 11, [1] + [0] * 11),
+            "HUN-CHN-8472-export-2026": ([0.0] * 12, [0] * 12)}
+    log = FakeLog()
+    result = m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
+    assert result.zeroed == 1  # 8472 is already zero: nothing to say
+    zero = next(e[3] for e in log.events if e[3]["product"] == "8471")
+    assert zero["value_eur"] == 0 and zero["flow"] == "export"
+
+
+def test_dry_run_compares_but_emits_nothing():
+    result = m.emit_year(None, FakeGraph(), _table(), 2026)
+    assert result.emitted == 2
+
+
+def test_unchanged_tolerates_float_noise_but_not_a_cent():
+    v = [1.0] * 12
+    q = [1] * 12
+    assert m.unchanged((v, q), [1.0000001] * 12, q)
+    assert not m.unchanged((v, q), [1.01] + [1.0] * 11, q)
+    assert not m.unchanged((v, [2] + [1] * 11), v, q)
+    assert not m.unchanged(None, v, q)
+
+
+# ── Countries, headings, NUTS ────────────────────────────────────────
+
+
+def test_country_labels_lose_history_notes_but_keep_names():
+    assert m.clean_country_label(
+        "United States (incl. Navassa Island (part of 'UM') from 1995 -> 2000)"
+    ) == "United States"
+    assert m.clean_country_label("Russian Federation (Russia)") == \
+        "Russian Federation (Russia)"
+    assert m.clean_country_label("Ceuta (incl. Melilla 'XL' -> 1998)") == "Ceuta"
+
+
+def test_cn_labels_keep_the_newest_vintage():
+    raw = ("Petroleum oils (excl. crude); waste oils(2002-2500);"
+           "Petroleum oils (excl. crude)(1988-2001)")
+    assert m.current_cn_label(raw) == "Petroleum oils (excl. crude); waste oils"
+    assert m.current_cn_label("MINERAL FUELS, MINERAL OILS") == "Mineral fuels, mineral oils"
+    assert m.current_cn_label("Crude petroleum") == "Crude petroleum"
+
+
+def test_parse_codelist_reads_english_names():
+    xml = (b'<m:Structure xmlns:m="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" '
+           b'xmlns:s="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" '
+           b'xmlns:c="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common">'
+           b'<s:Codelist id="CXT_FREE_ISO"><s:Code id="RU">'
+           b'<c:Name xml:lang="de">Russland</c:Name>'
+           b'<c:Name xml:lang="en">Russian Federation (Russia)</c:Name></s:Code>'
+           b'<s:Code id="NA"><c:Name xml:lang="en">Namibia</c:Name></s:Code>'
+           b'</s:Codelist></m:Structure>')
+    assert m.parse_codelist(xml) == {"RU": "Russian Federation (Russia)",
+                                     "NA": "Namibia"}
+
+
+def test_taxonomy_emits_countries_headings_chapters_and_nuts_links():
+    taxonomy = m.Taxonomy(
+        countries={"GR": "Greece", "RU": "Russian Federation (Russia)",
+                   "QS": "Stores and provisions"},
+        cn={"27": "MINERAL FUELS", "2709": "Crude"},
+        in_graph_countries={"RUS": "Russian Federation (Russia)"},
+        nuts={"EL", "DE"})
+    log = FakeLog()
+    counts = m.emit_taxonomy(log, taxonomy, {"GRC", "RUS", "QS"}, {"2709"})
+    assert counts == {"countries": 2, "hs_codes": 2, "nuts_links": 1}
+    by_code = {e[3].get("code"): e[3] for e in log.events
+               if e[0] == "UpsertTaxonomyCode"}
+    assert by_code["GRC"]["description"] == "EU member state"
+    assert by_code["GRC"]["label"] == "Greece"
+    assert "not a country" in by_code["QS"]["description"]
+    assert by_code["2709"]["parent_code"] == "27" and by_code["2709"]["level"] == 1
+    assert by_code["27"]["label"] == "Mineral fuels" and by_code["27"]["level"] == 0
+    link = next(e for e in log.events if e[0] == "UpsertRelationship")
+    # Greece is GRC in the graph and EL in NUTS. The event IRI is not the
+    # Country's own, so Virtuoso's subject wipe cannot take its labels.
+    assert link[3]["src_iri"] == "http://data.fontem.eu/id/Country/GRC"
+    assert link[3]["dst_iri"] == "http://data.fontem.eu/id/Nuts/EL"
+    assert link[1] == "http://data.fontem.eu/id/Country/GRC/nuts"
+    assert log.events.index(link) > max(
+        log.events.index(e) for e in log.events if e[0] == "UpsertTaxonomyCode")
+
+
+def test_taxonomy_already_in_the_graph_emits_nothing():
+    taxonomy = m.Taxonomy(countries={"DE": "Germany"}, cn={"27": "X", "2709": "Y"},
+                          in_graph_countries={"DEU": "Germany"},
+                          in_graph_hs={"27": "X", "2709": "Y"},
+                          nuts={"DE"}, linked={"DEU"})
+    log = FakeLog()
+    assert m.emit_taxonomy(log, taxonomy, {"DEU"}, {"2709"}) == {
+        "countries": 0, "hs_codes": 0, "nuts_links": 0}
+    assert log.batches == 0
+
+
+def test_a_relabelled_country_is_linked_to_nuts_again():
+    taxonomy = m.Taxonomy(countries={"DE": "Germany"},
+                          in_graph_countries={"DEU": "Deutschland"},
+                          nuts={"DE"}, linked={"DEU"})
+    log = FakeLog()
+    assert m.emit_taxonomy(log, taxonomy, {"DEU"}, set())["nuts_links"] == 1
+
+
+# ── API cross-check ──────────────────────────────────────────────────
+
+
+def test_api_check_counts_mismatches_and_skips_unreachable_cells():
+    table = _table()
+    answers = {"2709": 10.0, "2711": 3.0}
+
+    def fetch(reporter, partner, product, _flow, period):
+        # The API speaks Eurostat's alpha-2, not the graph's alpha-3.
+        assert (reporter, period) == ("HU", "2026-01") and len(partner) == 2
+        return answers[product]
+    checked, bad = m.verify_against_api(table, 2026, 1, 2, fetch=fetch)
+    assert checked == 2 and len(bad) == 1 and "HUN-NOR-2711-import" in bad[0]
+
+    def down(*_a):
+        raise m.httpx.ConnectError("down")
+    assert m.verify_against_api(table, 2026, 1, 2, fetch=down) == (0, [])
+
+
+# ── main ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def wired(monkeypatch, tmp_path):
+    graph = FakeGraph(nuts={"HU"})
+    log = FakeLog()
+
+    class _Resp:
+        text = LISTING
+
+        def raise_for_status(self):
+            pass
+
+    def fetch_month(period, workdir):
+        path = workdir / f"{period}.dat"
+        rows = _with_totals([("HU", "RU", "27090090", 1, 1, 94203460.75, 198022000)])
+        path.write_text(_csv(rows, period.replace("-", "")).getvalue())
+        return path
+
+    monkeypatch.setattr(m, "get_with_retry", lambda *a, **k: _Resp())
+    monkeypatch.setattr(m, "fetch_month", fetch_month)
+    monkeypatch.setattr(m, "fetch_codelist", lambda name: {
+        "CXT_FREE_ISO": {"HU": "Hungary", "RU": "Russian Federation (Russia)"},
+        "CXT_NC": {"27": "MINERAL FUELS", "2709": "Crude"}}[name])
+    monkeypatch.setattr(m, "api_value", lambda *a: 94203460.75)
+    monkeypatch.setattr(m.GraphDatabase, "driver", lambda *a, **k: type(
+        "D", (), {"close": lambda self: None})())
+    monkeypatch.setattr(m, "Graph", lambda driver: graph)
+    monkeypatch.setattr(m.EventLog, "from_env", classmethod(lambda cls: log))
+    monkeypatch.setenv("NEO4J_URI", "bolt://x")
+    monkeypatch.setenv("NEO4J_PASSWORD", "x")
+    return graph, log, tmp_path
+
+
+def test_main_loads_the_window_and_moves_the_watermark(wired, monkeypatch):
+    graph, log, tmp = wired
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 10, 26))
+    assert m.main(["--since", "2026-01", "--workdir", str(tmp)]) == 0
+    assert graph.saved == m.parse_listing(LISTING)
+    flows = [e for e in log.events if e[0] == "UpsertTradeFlow"]
+    assert len(flows) == 1
+    assert flows[0][3]["monthly_quantity_kg"][6:8] == [198022000, 198022000]
+    assert "latest=2026-08" in m.LAST_SUMMARY and "mismatches=0" in m.LAST_SUMMARY
+
+
+def test_main_fails_when_the_newest_month_is_too_old(wired, monkeypatch):
+    _graph, _log, tmp = wired
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2027, 3, 1))
+    assert m.main(["--since", "2026-01", "--workdir", str(tmp)]) == 3
+
+
+def test_main_dry_run_moves_nothing(wired):
+    graph, log, tmp = wired
+    assert m.main(["--since", "2026-01", "--dry-run", "--workdir", str(tmp)]) == 0
+    assert graph.saved is None and log.events == []
