@@ -376,6 +376,26 @@ One Kubernetes CronJob per *cadence*, not per dataset:
 
 Both deployed alongside the existing `gmr-smoke-tests-prod` CronJob pattern.
 
+The weekly unschedules TimescaleDB's compression job on `observation` for
+its duration (2026-10). Its forced sync rewrites history in chunks the job
+compresses, and the two deadlocked every Sunday until the run hit its 12 h
+deadline. See `src/stats_etl/cron.py`.
+
+### Sources other than Eurostat
+
+A catalog row's `source` picks the client (`_new_source` in
+`src/stats_etl/loader.py`). A client has the `EurostatSource` surface:
+`fetch_catalogue_updates()`, `fetch_metadata(code)` and
+`iter_observations(code, start_period=)`.
+
+- `wid`: WID.world bulk files (`src/stats_etl/wid_source.py`).
+  `wid_hweal_dist` holds the net personal wealth distribution of the EU-27,
+  down to the top 0.001%. `wid_macro` holds the adult population, prices
+  and euro rates that turn it into people and euros. These are the inputs
+  of the wealth-tax scenarios. A WID release revises all history, so every
+  sync fetches the 27 country files whole. WID publishes no licence; the
+  data is published credited to WID.world (owner's decision, 2026-10-27).
+
 ---
 
 ## Initial dataset list (26)
