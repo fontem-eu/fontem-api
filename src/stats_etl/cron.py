@@ -18,6 +18,20 @@ Uptime Kuma gets one push at the very end: `up` only when the sync
 exited 0, `down` for everything else — including a SIGTERM from
 activeDeadlineSeconds, which is how these jobs have usually died. The
 message is the CLI's own summary ("3 synced, 1 skipped, 0 failed").
+
+Around the steps:
+
+- Every run first closes the sync_run rows a killed pod left as
+  'running' (older than any run can last).
+- The weekly unschedules TimescaleDB's compression job on observation
+  for its duration and schedules it again at the end, SIGTERM included.
+  Its forced sync rewrites history in chunks the job compresses (older
+  than a year), and the two deadlocked every Sunday: on 2026-10-25 a
+  dataset waited 478 min, failed with "deadlock detected" the minute the
+  job failed, and the run hit its 12 h deadline.
+- The daily schedules any compression job it finds unscheduled: a weekly
+  killed outright (SIGKILL) cannot put back what it paused. The two never
+  overlap (daily 03:00; weekly Sunday 04:00, at most 12 h).
 """
 from __future__ import annotations
 
@@ -32,6 +46,17 @@ import urllib.request
 from pathlib import Path
 
 from . import cli
+from .db import StatsDatabase
+
+# Longer than any sync can run (the weekly's activeDeadlineSeconds is
+# 12 h): a row still 'running' after this was left by a killed pod.
+ABANDONED_AFTER_SECONDS = 13 * 3600
+
+
+def _database():
+    """The stats database (a function, so tests can stand one in)."""
+    return StatsDatabase()
+
 
 class _Tee(io.TextIOBase):
     """Writes through to the real stream as it happens (so `kubectl
@@ -108,20 +133,66 @@ def _steps(cadence: str, datasets_file: str) -> list[tuple[list[str], bool]]:
     return [seed, (["sync", "--all", "--force"], True)]
 
 
+def _prepare(cadence: str) -> list[int]:
+    """Housekeeping before the steps; returns the compression jobs this run
+    paused (the weekly), for _restore. Best effort: a database we cannot
+    reach here is the sync's problem to report, not this step's."""
+    paused: list[int] = []
+    try:
+        db = _database()
+        closed = db.fail_abandoned_runs(ABANDONED_AFTER_SECONDS)
+        if closed:
+            print(f"closed {closed} abandoned 'running' sync_run row(s)")
+        if cadence == "weekly":
+            paused = db.compression_jobs(scheduled=True)
+            db.set_jobs_scheduled(paused, False)
+            if paused:
+                print(f"paused compression job(s) {paused} for the forced sync")
+        else:
+            left = db.compression_jobs(scheduled=False)
+            if left:
+                db.set_jobs_scheduled(left, True)
+                print(f"::warning:: compression job(s) {left} were unscheduled "
+                      "(a weekly killed before it could restore them); "
+                      "scheduled again")
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"::warning:: sync housekeeping failed ({type(exc).__name__}: "
+              f"{exc}); continuing", file=sys.stderr)
+    return paused
+
+
+def _restore(paused: list[int]) -> None:
+    """Schedule again what _prepare paused. Loud when it cannot: compression
+    left off lets the hypertable grow until the next daily notices."""
+    if not paused:
+        return
+    try:
+        _database().set_jobs_scheduled(paused, True)
+        print(f"compression job(s) {paused} scheduled again")
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"::error:: could not schedule compression job(s) {paused} "
+              f"again ({type(exc).__name__}: {exc}); the next daily will",
+              file=sys.stderr)
+
+
 def run(cadence: str, datasets_file: str) -> int:
-    for argv, required in _steps(cadence, datasets_file):
-        print(f"[{cadence}] {' '.join(argv)}")
-        try:
-            rc = cli.main(argv)
-        except Exception as exc:  # pylint: disable=broad-except
-            print(f"{argv[0]} raised {type(exc).__name__}: {exc}", file=sys.stderr)
-            rc = 1
-        if rc and required:
-            return rc
-        if rc:
-            print(f"::warning:: {argv[0]} failed (rc={rc}); continuing — "
-                  "the sync still runs")
-    return 0
+    paused = _prepare(cadence)
+    try:
+        for argv, required in _steps(cadence, datasets_file):
+            print(f"[{cadence}] {' '.join(argv)}")
+            try:
+                rc = cli.main(argv)
+            except Exception as exc:  # pylint: disable=broad-except
+                print(f"{argv[0]} raised {type(exc).__name__}: {exc}", file=sys.stderr)
+                rc = 1
+            if rc and required:
+                return rc
+            if rc:
+                print(f"::warning:: {argv[0]} failed (rc={rc}); continuing — "
+                      "the sync still runs")
+        return 0
+    finally:
+        _restore(paused)
 
 
 def main(argv: list[str] | None = None) -> int:

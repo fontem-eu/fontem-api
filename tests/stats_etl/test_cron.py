@@ -13,13 +13,48 @@ import pytest
 from src.stats_etl import cron
 
 
+class FakeStatsDatabase:
+    """The housekeeping surface cron uses: one compression job (1000),
+    scheduled unless a test says otherwise. Every call lands on the shared
+    timeline, so tests can check what happened before and after the sync."""
+
+    def __init__(self, timeline):
+        self.timeline = timeline
+        self.scheduled = {1000: True}
+        self.abandoned = 0
+        self.fail_on = set()
+
+    def _record(self, *entry):
+        if entry[0] in self.fail_on:
+            raise RuntimeError(f"{entry[0]}: database unreachable")
+        self.timeline.append(entry)
+
+    def fail_abandoned_runs(self, older_than_seconds):
+        self._record("fail_abandoned_runs", older_than_seconds)
+        return self.abandoned
+
+    def compression_jobs(self, *, scheduled):
+        self._record("compression_jobs", scheduled)
+        return [j for j, on in self.scheduled.items() if on == scheduled]
+
+    def set_jobs_scheduled(self, job_ids, scheduled):
+        self._record("set_jobs_scheduled", list(job_ids), scheduled)
+        for job_id in job_ids:
+            self.scheduled[job_id] = scheduled
+
+
 @pytest.fixture
 def harness(monkeypatch):
-    """Records the CLI calls and the Kuma push; `rcs`/`prints` script the CLI."""
-    state = {"calls": [], "pushed": [], "rcs": {}, "prints": {}, "raises": {}}
+    """Records the CLI calls and the Kuma push; `rcs`/`prints` script the CLI.
+    `db` is the stats database cron sees; `timeline` orders its calls and
+    the CLI's."""
+    state = {"calls": [], "pushed": [], "rcs": {}, "prints": {}, "raises": {},
+             "timeline": []}
+    state["db"] = FakeStatsDatabase(state["timeline"])
 
     def fake_cli(argv):
         state["calls"].append(list(argv))
+        state["timeline"].append(("cli", argv[0]))
         if argv[0] in state["raises"]:
             raise state["raises"][argv[0]]
         if argv[0] in state["prints"]:
@@ -38,6 +73,7 @@ def harness(monkeypatch):
         return _Resp()
 
     monkeypatch.setattr(cron.cli, "main", fake_cli)
+    monkeypatch.setattr(cron, "_database", lambda: state["db"])
     monkeypatch.setattr(cron.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setenv("KUMA_PUSH_URL", "https://kuma/api/push/abc")
     return state
@@ -144,3 +180,90 @@ def test_an_unwritable_log_dir_is_a_warning_not_a_failure(harness, tmp_path, cap
     assert cron.main(["weekly", "--log-dir", str(missing)]) == 0
     assert "no run log" in capsys.readouterr().err
     assert harness["calls"][-1] == ["sync", "--all", "--force"]
+
+
+# ── Housekeeping around the sync ──────────────────────────────
+
+def test_the_weekly_pauses_compression_for_exactly_the_forced_sync(harness):
+    """The forced sync and TimescaleDB's compression job deadlocked every
+    Sunday (2026-10-25: a dataset waited 478 min, then failed)."""
+    assert cron.main(["weekly"]) == 0
+    timeline = harness["timeline"]
+    pause = timeline.index(("set_jobs_scheduled", [1000], False))
+    sync = timeline.index(("cli", "sync"))
+    resume = timeline.index(("set_jobs_scheduled", [1000], True))
+    assert pause < sync < resume
+    assert harness["db"].scheduled == {1000: True}
+
+
+def test_the_weekly_schedules_compression_again_after_a_failed_sync(harness):
+    harness["rcs"]["sync"] = 2
+    assert cron.main(["weekly"]) == 2
+    assert harness["db"].scheduled == {1000: True}
+
+
+def test_the_weekly_schedules_compression_again_when_its_deadline_kills_it(
+        harness, monkeypatch):
+    """SIGTERM from activeDeadlineSeconds unwinds through the finally."""
+    def killed(argv):
+        if argv[0] == "sync":
+            assert harness["db"].scheduled == {1000: False}
+            signal.raise_signal(signal.SIGTERM)
+        return 0
+
+    monkeypatch.setattr(cron.cli, "main", killed)
+    with pytest.raises(SystemExit):
+        cron.main(["weekly"])
+    assert harness["db"].scheduled == {1000: True}
+
+
+def test_the_weekly_does_not_schedule_a_job_it_did_not_pause(harness):
+    """A job someone else unscheduled stays as they left it."""
+    harness["db"].scheduled = {1000: False}
+    assert cron.main(["weekly"]) == 0
+    assert harness["db"].scheduled == {1000: False}
+    assert not [e for e in harness["timeline"] if e[0] == "set_jobs_scheduled" and e[1]]
+
+
+def test_the_daily_pauses_nothing(harness):
+    assert cron.main(["daily"]) == 0
+    assert ("set_jobs_scheduled", [1000], False) not in harness["timeline"]
+    assert harness["db"].scheduled == {1000: True}
+
+
+def test_the_daily_schedules_a_job_a_killed_weekly_left_paused(harness, capsys):
+    """SIGKILL gives the weekly no finally; the next daily puts it back."""
+    harness["db"].scheduled = {1000: False}
+    assert cron.main(["daily"]) == 0
+    assert harness["db"].scheduled == {1000: True}
+    assert "were unscheduled" in capsys.readouterr().out
+
+
+def test_every_run_first_closes_runs_left_running_past_any_deadline(harness, capsys):
+    harness["db"].abandoned = 18
+    assert cron.main(["daily"]) == 0
+    first = harness["timeline"][0]
+    assert first[0] == "fail_abandoned_runs"
+    assert first[1] > 12 * 3600  # longer than the weekly's activeDeadlineSeconds
+    assert "closed 18 abandoned" in capsys.readouterr().out
+
+
+def test_housekeeping_that_cannot_reach_the_database_does_not_stop_the_sync(
+        harness, capsys):
+    harness["db"].fail_on = {"fail_abandoned_runs"}
+    assert cron.main(["weekly"]) == 0
+    assert harness["calls"][-1] == ["sync", "--all", "--force"]
+    assert "sync housekeeping failed" in capsys.readouterr().err
+
+
+def test_a_compression_job_that_cannot_be_rescheduled_is_an_error(harness, capsys):
+    """Loud, but it does not turn a good sync into a failed run."""
+    def pause_only(job_ids, scheduled):
+        if scheduled:
+            raise RuntimeError("database unreachable")
+        harness["db"].scheduled.update({j: scheduled for j in job_ids})
+
+    harness["db"].set_jobs_scheduled = pause_only
+    assert cron.main(["weekly"]) == 0
+    assert "::error:: could not schedule compression job(s) [1000] again" in \
+        capsys.readouterr().err
