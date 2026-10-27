@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from src.stats_etl.db import Dataset
 from src.stats_etl.eurostat_source import DatasetMetadata, Observation
-from src.stats_etl.loader import EurostatLoader, sync_many
+from src.stats_etl.loader import EurostatLoader, SyncResult, _sync_retrying_deadlock, sync_many
 
 
 def _ds(code: str = "demo_test", enabled: bool = True) -> Dataset:
@@ -486,3 +486,35 @@ def test_forced_sync_rebuilds_all_years():
     assert src.iter_observations.call_args.kwargs["start_period"] is None
     db.recompute_year_availability.assert_called_once_with(
         "demo_test", since_year=None)
+
+
+def _scripted_loader(*results):
+    """A loader whose sync() answers with `results`, one per call."""
+    loader = MagicMock()
+    loader.sync.side_effect = list(results)
+    return loader
+
+
+def test_a_sync_that_lost_a_deadlock_is_tried_once_more():
+    loader = _scripted_loader(
+        SyncResult("migr_asyappctzm", "failed", error="deadlock detected\nDETAIL: ..."),
+        SyncResult("migr_asyappctzm", "success", rows_total=10),
+    )
+    result = _sync_retrying_deadlock(loader, "migr_asyappctzm", force=True)
+    assert result.status == "success" and loader.sync.call_count == 2
+    loader.sync.assert_called_with("migr_asyappctzm", force=True)
+
+
+def test_a_second_deadlock_is_reported_not_retried_again():
+    loader = _scripted_loader(
+        SyncResult("x", "failed", error="deadlock detected"),
+        SyncResult("x", "failed", error="deadlock detected"),
+    )
+    assert _sync_retrying_deadlock(loader, "x", force=False).status == "failed"
+    assert loader.sync.call_count == 2
+
+
+def test_other_failures_are_not_retried():
+    loader = _scripted_loader(SyncResult("x", "failed", error="HTTP 503"))
+    assert _sync_retrying_deadlock(loader, "x", force=False).error == "HTTP 503"
+    assert loader.sync.call_count == 1

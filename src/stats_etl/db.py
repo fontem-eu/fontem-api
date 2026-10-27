@@ -39,6 +39,11 @@ from .eurostat_source import Observation
 
 logger = logging.getLogger(__name__)
 
+# What fail_abandoned_runs writes into a run it closes out.
+ABANDONED_RUN_MESSAGE = (
+    "abandoned: the run never finished (its pod was killed, usually at "
+    "activeDeadlineSeconds); closed by the next sync")
+
 
 def _normalize_url(url: str) -> str:
     """psycopg3 doesn't speak `postgresql+asyncpg://`; strip the driver."""
@@ -409,6 +414,54 @@ class StatsDatabase:
                 (stale_after_seconds,),
             )
             return [row[0] for row in cur.fetchall()]
+
+    # ── Maintenance around a sync ───────────────────────────────
+
+    def fail_abandoned_runs(self, older_than_seconds: int) -> int:
+        """Close out the runs a killed pod left as 'running'.
+
+        activeDeadlineSeconds ends a sync with SIGTERM, and a dataset cut
+        off mid-load never reaches finish_run: its row stays 'running' for
+        good and reads as a sync in progress. Only rows older than any
+        sync can last are touched, so a live run is never closed."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE fontem_stats.sync_run
+                SET status = 'failed', finished_at = now(), error_message = %s
+                WHERE status = 'running'
+                  AND started_at < now() - make_interval(secs => %s)
+                """,
+                (ABANDONED_RUN_MESSAGE, older_than_seconds),
+            )
+            return cur.rowcount or 0
+
+    def compression_jobs(self, *, scheduled: bool) -> list[int]:
+        """TimescaleDB compression (columnstore) jobs on observation that
+        are, or are not, scheduled."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT job_id FROM timescaledb_information.jobs
+                WHERE hypertable_schema = 'fontem_stats'
+                  AND hypertable_name = 'observation'
+                  AND proc_name = 'policy_compression'
+                  AND scheduled = %s
+                ORDER BY job_id
+                """,
+                (scheduled,),
+            )
+            return [row[0] for row in cur.fetchall()]
+
+    def set_jobs_scheduled(self, job_ids: list[int], scheduled: bool) -> None:
+        """Schedule or unschedule TimescaleDB jobs. A job already running
+        finishes its current pass either way."""
+        if not job_ids:
+            return
+        with self.connect() as conn, conn.cursor() as cur:
+            for job_id in job_ids:
+                cur.execute("SELECT alter_job(%s, scheduled => %s)",
+                            (job_id, scheduled))
 
     # ── Observations ────────────────────────────────────────────
 

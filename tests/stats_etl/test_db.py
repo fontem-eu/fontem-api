@@ -263,3 +263,44 @@ def test_upserting_a_dataset_passes_every_field():
     params = cur.execute.call_args[0][1]
     assert params["code"] == "c" and params["update_freq"] == "1 day"
     assert params["notes"] == "n"
+
+
+# ── maintenance around a sync ─────────────────────────────────
+
+def test_closing_abandoned_runs_touches_only_running_rows_past_the_threshold():
+    cur = MagicMock()
+    cur.rowcount = 18
+    database, patched, _ = _db_with(cur)
+    with patched:
+        assert database.fail_abandoned_runs(46800) == 18
+    sql, params = cur.execute.call_args[0]
+    assert "status = 'running'" in sql and "status = 'failed'" in sql
+    assert params[1] == 46800 and "abandoned" in params[0]
+
+
+def test_compression_jobs_are_looked_up_by_scheduled_state():
+    cur = MagicMock()
+    cur.fetchall.return_value = [(1000,), (1001,)]
+    database, patched, _ = _db_with(cur)
+    with patched:
+        assert database.compression_jobs(scheduled=True) == [1000, 1001]
+    sql, params = cur.execute.call_args[0]
+    assert "policy_compression" in sql and "'observation'" in sql
+    assert params == (True,)
+
+
+def test_scheduling_no_jobs_does_not_touch_the_database():
+    database = StatsDatabase(DSN)
+    with patch.object(database, "connect") as connect:
+        database.set_jobs_scheduled([], False)
+    connect.assert_not_called()
+
+
+def test_each_job_is_altered_to_the_requested_state():
+    cur = MagicMock()
+    database, patched, _ = _db_with(cur)
+    with patched:
+        database.set_jobs_scheduled([1000, 1001], False)
+    calls = [c[0] for c in cur.execute.call_args_list]
+    assert [c[1] for c in calls] == [(1000, False), (1001, False)]
+    assert all("alter_job" in c[0] for c in calls)

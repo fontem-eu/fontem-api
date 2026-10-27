@@ -304,4 +304,19 @@ def sync_many(codes: list[str], *, force: bool = False) -> list[SyncResult]:
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("level_universe refresh failed (%s) — denominators"
                        " may be stale", exc)
-    return [loader.sync(c, force=force) for c in codes]
+    return [_sync_retrying_deadlock(loader, c, force=force) for c in codes]
+
+
+def _sync_retrying_deadlock(loader: "EurostatLoader", code: str, *,
+                            force: bool) -> SyncResult:
+    """One more attempt when Postgres picked this sync as a deadlock victim.
+
+    Postgres aborts one side of a deadlock and the other goes on, so a
+    second attempt usually finds the lock gone; on 2026-10-25 the other
+    side was TimescaleDB's compression job (the weekly now pauses it, see
+    cron.py). Any other failure is reported as it is."""
+    result = loader.sync(code, force=force)
+    if result.status == "failed" and "deadlock detected" in (result.error or ""):
+        logger.warning("%s: lost a deadlock; retrying once", code)
+        result = loader.sync(code, force=force)
+    return result
