@@ -4,6 +4,7 @@ from __future__ import annotations
 # pylint: disable=missing-function-docstring
 
 from src.stats_etl.datasets import SEED_DATASETS, find
+from src.stats_etl.ecb_source import ECB_DATASETS
 from src.stats_etl.wid_source import WID_DATASETS
 
 
@@ -36,7 +37,15 @@ def test_every_seed_has_nuts_levels():
 
 
 def test_every_seed_has_a_source_the_loader_has_a_client_for():
-    assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid"}
+    assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid", "ecb"}
+
+
+def test_every_ecb_seed_is_an_ecb_dataset_credited_to_the_ecb():
+    ecb = [d for d in SEED_DATASETS if d.source == "ecb"]
+    assert {d.code for d in ecb} == set(ECB_DATASETS)
+    for d in ecb:
+        assert d.source_url.startswith("https://data.ecb.europa.eu/data/datasets/")
+        assert "Source: ECB statistics" in (d.notes or "")
 
 
 def test_every_eurostat_seed_points_at_its_bulk_file():

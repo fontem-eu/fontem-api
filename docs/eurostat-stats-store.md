@@ -395,6 +395,12 @@ A catalog row's `source` picks the client (`_new_source` in
   of the wealth-tax scenarios. A WID release revises all history, so every
   sync fetches the 27 country files whole. WID publishes no licence; the
   data is published credited to WID.world (owner's decision, 2026-10-27).
+- `ecb`: ECB Data Portal SDMX csvdata (`src/stats_etl/ecb_source.py`).
+  `ecb_dwa` holds the distributional wealth accounts: household net wealth
+  and its components by wealth group, for 21 member states, quarterly. Its
+  finest top group is 5%. Values are stored as published, with `unit_mult`
+  as a dimension, because the ESCB reuse policy forbids modifying them.
+  Euro-area aggregates are not loaded.
 
 ---
 
