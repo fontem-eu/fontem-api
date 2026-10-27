@@ -11,6 +11,7 @@ from datetime import date, datetime, time, timezone
 from dataclasses import dataclass
 
 from .db import StatsDatabase
+from .ecb_source import EcbSource
 from .eurostat_source import DatasetMetadata, EurostatSource
 from .wid_source import WidSource
 
@@ -284,6 +285,8 @@ def _new_source(name: str):
         return EurostatSource()
     if name == "wid":
         return WidSource()
+    if name == "ecb":
+        return EcbSource()
     return None
 
 

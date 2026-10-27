@@ -554,3 +554,21 @@ def test_a_dataset_whose_source_has_no_client_fails_by_name():
     with patch("src.stats_etl.loader.StatsDatabase", return_value=db):
         (result,) = sync_many(["x"])
     assert result.status == "failed" and "no client for source 'nowhere'" in result.error
+
+
+def test_an_ecb_dataset_is_synced_by_the_ecb_client():
+    db = MagicMock()
+    db.get_dataset.return_value = Dataset(
+        code="ecb_dwa", label="", theme="t", source="ecb", source_url="",
+        nuts_levels=[0], dim_ids=[], dim_sizes=[], time_unit="quarter",
+        update_freq="3 months", enabled=True)
+    db.last_successful_run.return_value = (None, None)
+    ecb = MagicMock()
+    ecb.fetch_catalogue_updates.return_value = {}
+    ecb.fetch_metadata.return_value = _meta()
+    ecb.iter_observations.return_value = iter([])
+    with patch("src.stats_etl.loader.StatsDatabase", return_value=db), \
+            patch("src.stats_etl.loader.EcbSource", return_value=ecb):
+        (result,) = sync_many(["ecb_dwa"])
+    assert result.status == "success"
+    ecb.iter_observations.assert_called_once()

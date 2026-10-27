@@ -74,6 +74,31 @@ def _wid(code: str, label: str, notes: str) -> Dataset:
     )
 
 
+ECB_ATTRIBUTION = (
+    "Source: ECB statistics (ECB Data Portal, https://data.ecb.europa.eu). "
+    "Reusable free of charge, commercially too, citing the source and "
+    "without modifying the statistics.")
+
+
+def _ecb(code: str, label: str, flow: str, notes: str) -> Dataset:
+    """An ECB Data Portal dataset (src/stats_etl/ecb_source.py):
+    member states, quarterly."""
+    return Dataset(
+        code=code,
+        label=label,
+        theme="wealth",
+        source="ecb",
+        source_url=f"https://data.ecb.europa.eu/data/datasets/{flow}",
+        nuts_levels=[0],
+        dim_ids=[],
+        dim_sizes=[],
+        time_unit="quarter",
+        update_freq="3 months",
+        enabled=True,
+        notes=f"{notes} {ECB_ATTRIBUTION}",
+    )
+
+
 # Curated set of NUTS-keyed numeric datasets — see docs/eurostat-
 # stats-store.md for the rationale + sizing.
 SEED_DATASETS: list[Dataset] = [
@@ -224,6 +249,21 @@ SEED_DATASETS: list[Dataset] = [
          notes="npopul adults 20+, mhweal total and ahweal average net personal "
                "wealth, inyixx price index (1 in the base year), xlceux / xlceup "
                "local currency per euro at market rates / PPP."),
+
+    # ── Wealth distribution (NUTS-0, ECB) ───────────────────────
+    # Official, survey-based and calibrated to national accounts, but
+    # its finest group is the top 5%: the shape below the tail, and the
+    # household totals WID's adult-based series can be checked against.
+    _ecb("ecb_dwa",
+         "Household net wealth by wealth group (ECB distributional wealth accounts)",
+         flow="DWA",
+         notes="Experimental statistics. Households (S14) in 21 member states, "
+               "quarterly from 2009. dwa_grp: D1-D10 deciles, Q1-Q5, B50 bottom "
+               "50%, T10 / T5 top 10% / 5% (shares only), housing and working "
+               "status groups. instr_asset: NWA net wealth, NUB business wealth, "
+               "NUN housing, F* financial instruments. unit_measure: PT share, "
+               "EUR amount (x 10^unit_mult), EUR_R_NH per household, EUR_T "
+               "threshold, GI Gini."),
 ]
 
 
