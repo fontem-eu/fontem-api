@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from .db import StatsDatabase
 from .eurostat_source import DatasetMetadata, EurostatSource
+from .wid_source import WidSource
 
 logger = logging.getLogger(__name__)
 
@@ -276,19 +277,44 @@ class EurostatLoader:
             return SyncResult(code=code, status="failed", error=str(exc))
 
 
+def _new_source(name: str):
+    """The client for a catalog row's `source`; None when there is none.
+    Looked up at call time, so tests can replace a client class."""
+    if name == "eurostat":
+        return EurostatSource()
+    if name == "wid":
+        return WidSource()
+    return None
+
+
+class _Loaders:
+    """One loader per source, built on first use, all on one database."""
+
+    def __init__(self, db: StatsDatabase) -> None:
+        self._db = db
+        self._by_source: dict[str, EurostatLoader] = {}
+
+    def sync(self, code: str, *, force: bool) -> SyncResult:
+        ds = self._db.get_dataset(code)
+        name = ds.source if ds is not None else "eurostat"
+        if name not in self._by_source:
+            source = _new_source(name)
+            if source is None:
+                return SyncResult(code=code, status="failed",
+                                  error=f"{code}: no client for source {name!r}")
+            self._by_source[name] = EurostatLoader(source, self._db)
+        return _sync_retrying_deadlock(self._by_source[name], code, force=force)
+
+
 def sync_one(code: str, *, force: bool = False) -> SyncResult:
     """Convenience constructor + run, used by the CLI."""
-    db = StatsDatabase()
-    source = EurostatSource()
-    loader = EurostatLoader(source, db)
-    return loader.sync(code, force=force)
+    return _Loaders(StatsDatabase()).sync(code, force=force)
 
 
 def sync_many(codes: list[str], *, force: bool = False) -> list[SyncResult]:
     """Sequential — Eurostat rate-limits aggressively when parallel."""
     db = StatsDatabase()
-    source = EurostatSource()
-    loader = EurostatLoader(source, db)
+    loaders = _Loaders(db)
     # Per-dataset `recompute_year_availability` reads from
     # `fontem_stats.level_universe` instead of recomputing the
     # level-wide region counts inline (a full-hypertable scan per
@@ -304,7 +330,7 @@ def sync_many(codes: list[str], *, force: bool = False) -> list[SyncResult]:
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("level_universe refresh failed (%s) — denominators"
                        " may be stale", exc)
-    return [_sync_retrying_deadlock(loader, c, force=force) for c in codes]
+    return [loaders.sync(c, force=force) for c in codes]
 
 
 def _sync_retrying_deadlock(loader: "EurostatLoader", code: str, *,

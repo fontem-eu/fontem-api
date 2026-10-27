@@ -518,3 +518,39 @@ def test_other_failures_are_not_retried():
     loader = _scripted_loader(SyncResult("x", "failed", error="HTTP 503"))
     assert _sync_retrying_deadlock(loader, "x", force=False).error == "HTTP 503"
     assert loader.sync.call_count == 1
+
+
+def test_each_dataset_is_synced_by_the_client_of_its_source():
+    """A WID catalog row is fetched by WidSource, a Eurostat row by
+    EurostatSource; each client is built once per batch."""
+    db = MagicMock()
+    db.get_dataset.side_effect = lambda code: Dataset(
+        code=code, label="", theme="t", source="wid" if code.startswith("wid") else "eurostat",
+        source_url="", nuts_levels=[0], dim_ids=[], dim_sizes=[], time_unit="year",
+        update_freq="1 year", enabled=True)
+    db.last_successful_run.return_value = (None, None)
+    db.bulk_upsert_observations.return_value = (0, 0)
+    eurostat, wid = MagicMock(), MagicMock()
+    for src in (eurostat, wid):
+        src.fetch_catalogue_updates.return_value = {}
+        src.fetch_metadata.return_value = _meta()
+        src.iter_observations.return_value = iter([])
+    with patch("src.stats_etl.loader.StatsDatabase", return_value=db), \
+            patch("src.stats_etl.loader.EurostatSource", return_value=eurostat) as es, \
+            patch("src.stats_etl.loader.WidSource", return_value=wid) as ws:
+        results = sync_many(["nama_10_gdp", "wid_hweal_dist", "wid_macro"])
+    assert [r.status for r in results] == ["success"] * 3
+    assert es.call_count == 1 and ws.call_count == 1
+    assert [c.args[0] for c in wid.iter_observations.call_args_list] == [
+        "wid_hweal_dist", "wid_macro"]
+
+
+def test_a_dataset_whose_source_has_no_client_fails_by_name():
+    db = MagicMock()
+    db.get_dataset.return_value = Dataset(
+        code="x", label="", theme="t", source="nowhere", source_url="",
+        nuts_levels=[0], dim_ids=[], dim_sizes=[], time_unit="year",
+        update_freq="1 year", enabled=True)
+    with patch("src.stats_etl.loader.StatsDatabase", return_value=db):
+        (result,) = sync_many(["x"])
+    assert result.status == "failed" and "no client for source 'nowhere'" in result.error

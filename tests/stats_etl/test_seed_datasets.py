@@ -4,6 +4,7 @@ from __future__ import annotations
 # pylint: disable=missing-function-docstring
 
 from src.stats_etl.datasets import SEED_DATASETS, find
+from src.stats_etl.wid_source import WID_DATASETS
 
 
 def test_seed_size_and_uniqueness():
@@ -34,11 +35,22 @@ def test_every_seed_has_nuts_levels():
             f"{d.code}: invalid nuts_levels {d.nuts_levels}"
 
 
-def test_every_seed_has_eurostat_source_url():
-    for d in SEED_DATASETS:
-        assert d.source == "eurostat"
+def test_every_seed_has_a_source_the_loader_has_a_client_for():
+    assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid"}
+
+
+def test_every_eurostat_seed_points_at_its_bulk_file():
+    for d in (d for d in SEED_DATASETS if d.source == "eurostat"):
         assert d.source_url.startswith("https://ec.europa.eu/")
         assert d.code.upper() in d.source_url
+
+
+def test_every_wid_seed_is_a_wid_dataset_credited_to_wid():
+    wid = [d for d in SEED_DATASETS if d.source == "wid"]
+    assert {d.code for d in wid} == set(WID_DATASETS)
+    for d in wid:
+        assert d.source_url == "https://wid.world/bulk_download/"
+        assert "WID.world" in (d.notes or "") and d.nuts_levels == [0]
 
 
 def test_find_returns_known_dataset():

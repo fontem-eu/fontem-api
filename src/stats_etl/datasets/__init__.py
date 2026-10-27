@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from ..db import Dataset
 
+WID_BULK_PAGE = "https://wid.world/bulk_download/"
+
 EUROSTAT_BULK = (
     "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/{code}/"
     "?format=TSV&compressed=true"
@@ -44,6 +46,31 @@ def _ds(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         update_freq=update_freq,
         enabled=True,
         notes=notes,
+    )
+
+
+WID_ATTRIBUTION = (
+    "Source: World Inequality Database (WID.world), https://wid.world. "
+    "WID publishes no licence for its data; credit WID.world wherever "
+    "these figures are shown.")
+
+
+def _wid(code: str, label: str, notes: str) -> Dataset:
+    """A WID.world dataset (src/stats_etl/wid_source.py): EU-27 countries,
+    yearly, refreshed when WID publishes a release (about once a year)."""
+    return Dataset(
+        code=code,
+        label=label,
+        theme="wealth",
+        source="wid",
+        source_url=WID_BULK_PAGE,
+        nuts_levels=[0],
+        dim_ids=[],
+        dim_sizes=[],
+        time_unit="year",
+        update_freq="1 year",
+        enabled=True,
+        notes=f"{notes} {WID_ATTRIBUTION}",
     )
 
 
@@ -179,6 +206,24 @@ SEED_DATASETS: list[Dataset] = [
         notes="share of victims who told police (pers_serv=POLC), a support service "
               "or nobody — the reporting-propensity counterpart to crim_off_cat; "
               "single 2021 wave, subset of Member States"),
+
+    # ── Wealth distribution (NUTS-0, WID.world) ─────────────────
+    # The inputs of a wealth-tax scenario (src/analysis): who holds how
+    # much, down to the top 0.001%, and the population and prices that
+    # turn shares into people and euros. WID's top tail is calibrated to
+    # Forbes, so it is not an independent check on rich lists.
+    _wid("wid_hweal_dist",
+         "Net personal wealth distribution per adult (WID.world)",
+         notes="Adults 20+, couples' wealth split equally (WID pop j, age 992). "
+               "series: thweal threshold, shweal share (0-1), ahweal average, "
+               "bhweal inverted Pareto-Lorenz coefficient; percentile pXpY. "
+               "Amounts in local currency at constant prices of WID's base year; "
+               "convert with wid_macro."),
+    _wid("wid_macro",
+         "Adults, household wealth, prices and euro rates (WID.world)",
+         notes="npopul adults 20+, mhweal total and ahweal average net personal "
+               "wealth, inyixx price index (1 in the base year), xlceux / xlceup "
+               "local currency per euro at market rates / PPP."),
 ]
 
 
