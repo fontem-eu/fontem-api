@@ -35,7 +35,7 @@ _ANSWERS = (
     ("count(n)", [{"c": 42}]),
     ("count(r)", [{"c": 188}]),
     ("keys(n)", [{"k": ["name", "country"]}, {"k": ["name", "gmr_id"]}]),
-    ("labels(a)[0]", [{"f": "Contract", "t": "Company"}]),
+    ("labels(a) AS f", [{"f": ["Contract"], "t": ["Company"]}]),
 )
 
 
@@ -79,6 +79,35 @@ def test_direction_is_explicit_in_every_relationship():
         "type": "AWARDED_TO", "from": "Contract", "to": "Company",
         "count": 188,
     }]
+
+
+def test_an_edge_names_the_specific_label_not_the_shared_base():
+    # Taxonomy nodes list a base label first — a Country is
+    # ['TaxonomyCode', 'Country'] — and naming the first label told the
+    # assistant every trade edge pointed at (TaxonomyCode).
+    counts = {"TradeFlow": 15_000_000, "TaxonomyCode": 13_000, "Country": 246}
+
+    def handler(query, **_):
+        if "db.labels" in query:
+            return _Result([{"label": label} for label in sorted(counts)])
+        if "db.relationshipTypes" in query:
+            return _Result([{"relationshipType": "WITH_PARTNER"}])
+        if "count(n)" in query:
+            label = query.split("`")[1]
+            return _Result([{"c": counts[label]}])
+        if "count(r)" in query:
+            return _Result([{"c": 15_000_000}])
+        if "labels(a) AS f" in query:
+            return _Result([{"f": ["TradeFlow"],
+                             "t": ["TaxonomyCode", "Country"]}])
+        return _Result([])
+
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient(handler))
+    resp = client.get("/schema/graph")
+    cleanup_dishka()
+    assert [r["pattern"] for r in resp.json()["relationships"]] == [
+        "(TradeFlow)-[:WITH_PARTNER]->(Country)"]
 
 
 def test_conventions_lead_the_payload():

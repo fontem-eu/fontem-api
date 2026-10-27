@@ -62,9 +62,50 @@ CONVENTIONS = (
     "CLIENT_OF and SUPPLIER_OF are retired summary edges; any survivors are "
     "stale. Use the per-contract AWARDED / AWARDED_TO edges, which carry a "
     "time dimension.",
+    # The three trade lines below each answer a failure from the first
+    # assistant run against the trade data (2026-10-27): 'Import' returning
+    # nothing, alpha-2 reporters, an 'EU27' reporter that does not exist,
+    # sum() over the monthly arrays, unfiltered scans of every flow timing
+    # out, and monthly charts that fell to zero after the newest month.
+    "Goods trade: one (TradeFlow) per reporter x partner x HS heading x "
+    "flow x year. Filter on its own properties, and always on reporter, "
+    "partner or product (indexed; without one a query scans millions of "
+    "flows and times out): reporter is an EU member state (alpha-3; there "
+    "is no 'EU27' reporter, sum the members), partner is any country "
+    "(alpha-3) or a Eurostat code such as QZ, product is the 4-digit HS "
+    "heading as a string ('2709' crude oil, '2711' petroleum gas; its first "
+    "two digits are the chapter), flow is 'import' or 'export' in lower "
+    "case, year is an integer.",
+    "TradeFlow value_eur and quantity_kg are the year's totals; "
+    "monthly_value_eur and monthly_quantity_kg are 12-number arrays, index "
+    "0 = January, which sum() rejects: total the annual field, or UNWIND "
+    "range(0, 11) AS m and sum(f.monthly_value_eur[m]). The newest month "
+    "is (:TradeWatermark {id: 'comext-products'}).latest_period, e.g. "
+    "'2026-08'; the months after it are zeros, not data, so end a monthly "
+    "series there: for '2026-08', WHERE f.year * 12 + m < 2026 * 12 + 8.",
+    "Only member states report trade, so a non-member's trade with the EU "
+    "is the mirror of theirs: China's exports to the EU are flows with "
+    "partner 'CHN' and flow 'import'. Product names: (TradeFlow)-"
+    "[:OF_PRODUCT]->(HsCode {code, label}); a heading's chapter is "
+    "(HsCode)-[:CHILD_OF]->(HsCode).",
 )
 
 _cache: dict = {"at": 0.0, "payload": None}
+
+
+def _narrowest(node_labels: list[str], counts: dict[str, int]) -> str:
+    """The label that says what a node is: the one held by fewest nodes.
+
+    Taxonomy nodes carry a shared base label first — a Country is
+    ['TaxonomyCode', 'Country'] — so the first label named every trade and
+    classification edge `->(TaxonomyCode)`, which tells a query writer
+    nothing about what to MATCH. A base label always counts at least as many
+    nodes as any label it is shared with, so the smallest count is the
+    specific one.
+    """
+    if not node_labels:
+        return "?"
+    return min(node_labels, key=lambda label: counts.get(label, 0))
 
 
 def _derive(client: Neo4jClient) -> dict:
@@ -96,6 +137,7 @@ def _derive(client: Neo4jClient) -> dict:
             nodes.append({"label": label, "count": count,
                           "keys": sorted(keys)[:12]})
 
+        counts = {n["label"]: n["count"] for n in nodes}
         relationships = []
         for rel in rel_types:
             count = session.run(
@@ -104,9 +146,10 @@ def _derive(client: Neo4jClient) -> dict:
             pairs = set()
             for row in session.run(
                     f"MATCH (a)-[:`{rel}`]->(b) "
-                    f"RETURN labels(a)[0] AS f, labels(b)[0] AS t "
+                    f"RETURN labels(a) AS f, labels(b) AS t "
                     f"LIMIT {_ENDPOINT_SAMPLE}"):
-                pairs.add((row["f"], row["t"]))
+                pairs.add((_narrowest(row["f"], counts),
+                           _narrowest(row["t"], counts)))
             for f, t in sorted(pairs):
                 relationships.append({
                     "pattern": f"({f})-[:{rel}]->({t})",
