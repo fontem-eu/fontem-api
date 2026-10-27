@@ -39,8 +39,8 @@ def test_periods_land_on_the_first_day_they_cover():
 
 
 def test_values_are_kept_as_published_with_their_unit_multiplier():
-    (obs,) = parse_csv(_csv(_row(unit="EUR", value="1234.5", mult="6")),
-                       ECB_DATASETS["ecb_dwa"])
+    (obs,) = list(parse_csv(_csv(_row(unit="EUR", value="1234.5", mult="6")),
+                            ECB_DATASETS["ecb_dwa"]))
     assert obs.value == pytest.approx(1234.5)
     assert obs.dimensions["unit_mult"] == "6"
     assert obs.dimensions["dwa_grp"] == "T10" and obs.dimensions["unit_measure"] == "EUR"
@@ -48,7 +48,7 @@ def test_values_are_kept_as_published_with_their_unit_multiplier():
 
 
 def test_greece_is_stored_as_el():
-    (obs,) = parse_csv(_csv(_row(area="GR")), ECB_DATASETS["ecb_dwa"])
+    (obs,) = list(parse_csv(_csv(_row(area="GR")), ECB_DATASETS["ecb_dwa"]))
     assert obs.geo_code == "EL"
 
 
