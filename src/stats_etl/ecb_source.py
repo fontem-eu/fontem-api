@@ -46,8 +46,9 @@ API_BASE = "https://data-api.ecb.europa.eu/service/data"
 GEO_TO_STORE = {"GR": "EL"}
 
 #: An area's whole history answers in seconds. The API has also stalled
-#: mid-response for ten minutes (Portugal, 2026-10-28), which cost the whole
-#: dataset its sync; a stalled read is cut off sooner and the area asked again.
+#: mid-response for ten minutes (Portugal) and answered 502 (Slovakia), both
+#: on 2026-10-28, each costing the whole dataset its sync. A stalled read is
+#: cut off sooner, and a stall or a 5xx asks that area again.
 AREA_READ_TIMEOUT = 120.0
 AREA_ATTEMPTS = 3
 
@@ -130,6 +131,14 @@ class EcbSource:
             dim_labels={},
         )
 
+    def _get_area(self, url: str, params: dict[str, str]) -> httpx.Response:
+        """One area's GET; a 5xx raises so the caller asks again, anything
+        else (a 404 included) is the caller's to read."""
+        resp = self._http.get(url, params=params, timeout=AREA_READ_TIMEOUT)
+        if resp.status_code >= 500:
+            resp.raise_for_status()
+        return resp
+
     def iter_observations(
         self,
         code: str,
@@ -139,7 +148,7 @@ class EcbSource:
         """Every series of every area, in batches. ``start_period`` becomes
         SDMX ``startPeriod``. An area the flow has no data for answers 404
         ("No results found") and is skipped. A transport failure (a stalled
-        read, a dropped connection) is retried for that area alone."""
+        read, a dropped connection) or a 5xx is retried for that area alone."""
         spec = _spec(code)
         params = {"format": "csvdata"}
         if start_period is not None:
@@ -148,9 +157,9 @@ class EcbSource:
         for area in spec.areas:
             url = f"{API_BASE}/{spec.flow}/{spec.key.format(area=area)}"
             logger.info("%s: GET %s", code, url)
-            resp = call_with_retry(
-                lambda url=url: self._http.get(url, params=params, timeout=AREA_READ_TIMEOUT),
-                max_attempts=AREA_ATTEMPTS)
+            resp = call_with_retry(lambda url=url: self._get_area(url, params),
+                                   max_attempts=AREA_ATTEMPTS,
+                                   retry_on=(httpx.TransportError, httpx.HTTPStatusError))
             if resp.status_code == 404:
                 logger.info("%s: no data for %s", code, area)
                 continue

@@ -116,6 +116,28 @@ def test_a_stalled_area_is_asked_again(monkeypatch):
     assert len(batch) == 1 and len(calls) == 2
 
 
+def test_a_server_error_is_asked_again_and_a_404_is_not(monkeypatch):
+    monkeypatch.setattr("src.etl._http_retry.time.sleep", lambda _s: None)
+    calls = []
+
+    def handler(request):
+        area = request.url.path.split("/")[-1].split(".")[1]
+        calls.append(area)
+        if area == "SK" and calls.count("SK") == 1:
+            return httpx.Response(502, text="Bad Gateway")
+        if area == "XX":
+            return httpx.Response(404, text="No results found")
+        return httpx.Response(200, text=_csv(_row(area=area)))
+
+    spec = EcbDataset(label="t", flow="DWA", key="Q.{area}.S14.......", areas=("XX", "SK"),
+                      dims=ECB_DATASETS["ecb_dwa"].dims, probe_key="x")
+    monkeypatch.setitem(ECB_DATASETS, "t_dwa", spec)
+    source = EcbSource(httpx.Client(transport=httpx.MockTransport(handler)))
+    (batch,) = list(source.iter_observations("t_dwa"))
+    assert [o.geo_code for o in batch] == ["SK"]
+    assert calls == ["XX", "SK", "SK"]
+
+
 def test_an_area_that_keeps_stalling_fails_the_sync(monkeypatch):
     monkeypatch.setattr("src.etl._http_retry.time.sleep", lambda _s: None)
 
