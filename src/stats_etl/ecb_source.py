@@ -35,6 +35,8 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
+from src.etl._http_retry import call_with_retry
+
 from .eurostat_source import DatasetMetadata, Observation
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,12 @@ logger = logging.getLogger(__name__)
 API_BASE = "https://data-api.ecb.europa.eu/service/data"
 
 GEO_TO_STORE = {"GR": "EL"}
+
+#: An area's whole history answers in seconds. The API has also stalled
+#: mid-response for ten minutes (Portugal, 2026-10-28), which cost the whole
+#: dataset its sync; a stalled read is cut off sooner and the area asked again.
+AREA_READ_TIMEOUT = 120.0
+AREA_ATTEMPTS = 3
 
 # Member states the DWA covers (2026-10: the euro area plus Hungary).
 DWA_AREAS = ("AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR",
@@ -130,7 +138,8 @@ class EcbSource:
     ) -> Iterator[list[Observation]]:
         """Every series of every area, in batches. ``start_period`` becomes
         SDMX ``startPeriod``. An area the flow has no data for answers 404
-        ("No results found") and is skipped."""
+        ("No results found") and is skipped. A transport failure (a stalled
+        read, a dropped connection) is retried for that area alone."""
         spec = _spec(code)
         params = {"format": "csvdata"}
         if start_period is not None:
@@ -139,7 +148,9 @@ class EcbSource:
         for area in spec.areas:
             url = f"{API_BASE}/{spec.flow}/{spec.key.format(area=area)}"
             logger.info("%s: GET %s", code, url)
-            resp = self._http.get(url, params=params, timeout=600.0)
+            resp = call_with_retry(
+                lambda url=url: self._http.get(url, params=params, timeout=AREA_READ_TIMEOUT),
+                max_attempts=AREA_ATTEMPTS)
             if resp.status_code == 404:
                 logger.info("%s: no data for %s", code, area)
                 continue

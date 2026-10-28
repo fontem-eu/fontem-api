@@ -96,6 +96,40 @@ def test_every_area_is_fetched_and_one_without_data_is_skipped(monkeypatch):
     assert all(r.url.params["startPeriod"] == "2020" for r in seen)
 
 
+def test_a_stalled_area_is_asked_again(monkeypatch):
+    """One area's read timing out costs that area a retry, not the dataset."""
+    monkeypatch.setattr("src.etl._http_retry.time.sleep", lambda _s: None)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("stalled", request=request)
+        return httpx.Response(200, text=_csv(_row()))
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    source = EcbSource(http)
+    spec = EcbDataset(label="t", flow="DWA", key="Q.{area}.S14.......", areas=("FR",),
+                      dims=ECB_DATASETS["ecb_dwa"].dims, probe_key="x")
+    monkeypatch.setitem(ECB_DATASETS, "t_dwa", spec)
+    (batch,) = list(source.iter_observations("t_dwa"))
+    assert len(batch) == 1 and len(calls) == 2
+
+
+def test_an_area_that_keeps_stalling_fails_the_sync(monkeypatch):
+    monkeypatch.setattr("src.etl._http_retry.time.sleep", lambda _s: None)
+
+    def handler(request):
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    spec = EcbDataset(label="t", flow="DWA", key="Q.{area}.S14.......", areas=("FR",),
+                      dims=ECB_DATASETS["ecb_dwa"].dims, probe_key="x")
+    monkeypatch.setitem(ECB_DATASETS, "t_dwa", spec)
+    source = EcbSource(httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(httpx.ReadTimeout):
+        list(source.iter_observations("t_dwa"))
+
+
 def test_an_unknown_dataset_is_refused():
     with pytest.raises(KeyError, match="not an ECB dataset"):
         EcbSource(_client({})).fetch_metadata("nama_10_gdp")
