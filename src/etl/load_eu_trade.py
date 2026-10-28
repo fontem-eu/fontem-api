@@ -560,18 +560,33 @@ def clean_country_label(label: str) -> str:
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
+def _cn_text(part: str) -> str:
+    text = _VINTAGE.sub("", part).strip()
+    if text.isupper():
+        text = text[0] + text[1:].lower()
+    return text
+
+
 def current_cn_label(label: str) -> str:
     """CN descriptions carry every vintage, each closed by its years:
     "... (2002-2500);... (1988-2001)". Keep the newest; sentence-case the
-    all-capitals chapter titles."""
+    all-capitals chapter titles.
+
+    A heading number reused after a gap names its old meaning too: 8524 is
+    flat panel display modules from 2022 and was records and tapes until
+    2006, and the flows of those years carry the same code (also 8485 and
+    8508)."""
     parts = re.split(r"(?<=\(\d{4}-\d{4}\));", label)
-    best, best_end = parts[0], -1
-    for part in parts:
-        if (m := _VINTAGE.search(part)) and int(m.group(2)) > best_end:
-            best, best_end = part, int(m.group(2))
-    text = _VINTAGE.sub("", best).strip()
-    if text.isupper():
-        text = text[0] + text[1:].lower()
+    dated = sorted(((int(m.group(1)), int(m.group(2)), part) for part in parts
+                    if (m := _VINTAGE.search(part))), key=lambda d: d[1])
+    if not dated:
+        return _cn_text(parts[0])
+    start, _, newest = dated[-1]
+    text = _cn_text(newest)
+    if len(dated) > 1 and dated[-2][1] < start - 1:
+        _, end, older = dated[-2]
+        if _cn_text(older) != text:
+            text += f" (from {start}; until {end}: {_cn_text(older)})"
     return text
 
 

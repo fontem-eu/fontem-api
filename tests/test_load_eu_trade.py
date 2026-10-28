@@ -347,6 +347,15 @@ def test_cn_labels_keep_the_newest_vintage():
     assert m.current_cn_label("Crude petroleum") == "Crude petroleum"
 
 
+def test_a_reused_heading_names_what_it_meant_before_the_gap():
+    """1990s flows under 8524 are records and tapes, not display modules."""
+    raw = ("Flat panel display modules(2022-2500);"
+           "Records, tapes and other recorded media(1988-2006)")
+    assert m.current_cn_label(raw) == (
+        "Flat panel display modules (from 2022; until 2006: "
+        "Records, tapes and other recorded media)")
+
+
 def test_parse_codelist_reads_english_names():
     xml = (b'<m:Structure xmlns:m="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" '
            b'xmlns:s="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" '
