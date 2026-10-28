@@ -77,7 +77,6 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from xml.etree import ElementTree
 
 import httpx
 import numpy as np
@@ -89,6 +88,7 @@ from neo4j import GraphDatabase
 
 from src.etl._http import with_headers
 from src.etl._http_retry import call_with_retry, get_with_retry
+from src.etl.comext_labels import clean_country_label, current_cn_label, fetch_codelist
 from src.etl.data_description import DataDescription
 from src.services.location_service import LocationService
 
@@ -114,7 +114,12 @@ DESCRIPTION = DataDescription(
         "codes: the Soviet Union (SUN, until 1992, then Russia), East "
         "Germany (DDR), Czechoslovakia (CSK), Yugoslavia (YUG), Serbia and "
         "Montenegro (SCG). Values before 1999 are in ECU, which Eurostat "
-        "carries into euro one to one. Services "
+        "carries into euro one to one. Until 1996 Eurostat books trade whose "
+        "products are confidential as heading 0090 under the real partner, "
+        "offset by negative entries under the confidential partners (QX, QY, "
+        "QZ); the offsets are not loaded, so a member state's total over "
+        "every partner is a few percent high in those years, while its trade "
+        "with each country is exact. Services "
         "and finer product codes are not included. Some countries publish "
         "energy imports as confidential: Germany's and Austria's pipeline gas "
         "appears as heading 27XX from partner QZ or QY, not from Russia or "
@@ -147,7 +152,6 @@ HISTORICAL_DIR = "COMEXT_HISTORICAL_DATA%2FPRODUCTS_1988_2001"
 #: The first year in CURRENT_DIR; the years before it are in HISTORICAL_DIR.
 CURRENT_FROM = 2002
 API_BASE = "https://ec.europa.eu/eurostat/api/comext/dissemination"
-CODELIST_URL = API_BASE + "/sdmx/2.1/codelist/ESTAT/{codelist}"
 DATA_URL = API_BASE + "/statistics/1.0/data/DS-045409"
 
 FLOWS = {1: "import", 2: "export"}
@@ -187,10 +191,6 @@ _LISTING_ROW = re.compile(
     r"[^<]*</td>\s*<td[^>]*>7z</td>\s*<td>[^<]*?"
     r"(\d\d/\d\d/\d{4} \d\d:\d\d:\d\d)</td>"
 )
-_VINTAGE = re.compile(r"\s*\((\d{4})-(\d{4})\)\s*$")
-_SDMX_S = "{http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure}"
-_SDMX_C = "{http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common}"
-_XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _CSV_COLUMNS = {
     "REPORTER": "category", "PARTNER": "category", "PRODUCT_NC": "category",
     "FLOW": "int8", "VALUE_EUR": "float64", "QUANTITY_KG": "int64",
@@ -388,9 +388,33 @@ def aggregate_month(source, period: str) -> pd.DataFrame:
                          "QUANTITY_KG": "qty"})
     )
     out["flow"] = out["flow"].map(FLOWS).astype("category")
+    out = _without_negatives(out, period)
     for col in ("reporter", "partner", "product"):
         out[col] = out[col].astype(str).astype("category")
     return out
+
+
+def _without_negatives(cells: pd.DataFrame, period: str) -> pd.DataFrame:
+    """Cells a flow can hold: value and mass at least zero.
+
+    Until 1996 Eurostat books trade whose products are confidential as
+    heading 0090 under the real partner, and offsets it with negative 0090
+    entries under the confidential partners (QX, QY, QZ); per reporter and
+    flow the two net to zero. The positive side is real bilateral trade (30%
+    of Germany's imports from the USSR in June 1990), so it stays; the
+    offsets cannot be a flow and are skipped, which leaves a reporter's
+    total over all partners high by them. A negative mass on a positive
+    value is set to zero."""
+    negative = cells["value"] < 0
+    if skipped := int(negative.sum()):
+        logger.warning("%s: %d cells with a negative value skipped (EUR %.0f), "
+                       "Eurostat's offsets for confidential partners", period,
+                       skipped, float(cells.loc[negative, "value"].sum()))
+    cells = cells.loc[~negative]
+    if clamped := int((cells["qty"] < 0).sum()):
+        logger.warning("%s: %d cells with a negative mass set to 0", period, clamped)
+        cells = cells.assign(qty=cells["qty"].clip(lower=0))
+    return cells
 
 
 class _KeyBook:
@@ -525,76 +549,6 @@ def unchanged(prev: tuple | None, values: list[float], qty: list[int]) -> bool:
         return False
     return (list(old_q) == qty
             and all(abs(a - b) < 0.006 for a, b in zip(old_v, values)))
-
-
-# ── Labels ────────────────────────────────────────────────────────────
-
-
-def parse_codelist(xml: bytes) -> dict[str, str]:
-    """An SDMX 2.1 codelist → ``{code: English name}``."""
-    out: dict[str, str] = {}
-    for code in ElementTree.fromstring(xml).iter(f"{_SDMX_S}Code"):
-        for name in code.iter(f"{_SDMX_C}Name"):
-            if name.get(_XML_LANG) == "en" and name.text:
-                out[code.get("id")] = name.text.strip()
-                break
-    return out
-
-
-def clean_country_label(label: str) -> str:
-    """Drop Eurostat's history notes: "United States (incl. Navassa
-    Island (part of 'UM') from 1995 -> 2000)" → "United States". A
-    parenthesis without an arrow is part of the name and stays."""
-    out, depth, start, keep_from = [], 0, 0, 0
-    for i, ch in enumerate(label):
-        if ch == "(":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif ch == ")" and depth:
-            depth -= 1
-            if depth == 0 and "->" in label[start:i]:
-                out.append(label[keep_from:start])
-                keep_from = i + 1
-    out.append(label[keep_from:])
-    return re.sub(r"\s+", " ", "".join(out)).strip()
-
-
-def _cn_text(part: str) -> str:
-    text = _VINTAGE.sub("", part).strip()
-    if text.isupper():
-        text = text[0] + text[1:].lower()
-    return text
-
-
-def current_cn_label(label: str) -> str:
-    """CN descriptions carry every vintage, each closed by its years:
-    "... (2002-2500);... (1988-2001)". Keep the newest; sentence-case the
-    all-capitals chapter titles.
-
-    A heading number reused after a gap names its old meaning too: 8524 is
-    flat panel display modules from 2022 and was records and tapes until
-    2006, and the flows of those years carry the same code (also 8485 and
-    8508)."""
-    parts = re.split(r"(?<=\(\d{4}-\d{4}\));", label)
-    dated = sorted(((int(m.group(1)), int(m.group(2)), part) for part in parts
-                    if (m := _VINTAGE.search(part))), key=lambda d: d[1])
-    if not dated:
-        return _cn_text(parts[0])
-    start, _, newest = dated[-1]
-    text = _cn_text(newest)
-    if len(dated) > 1 and dated[-2][1] < start - 1:
-        _, end, older = dated[-2]
-        if _cn_text(older) != text:
-            text += f" (from {start}; until {end}: {_cn_text(older)})"
-    return text
-
-
-def fetch_codelist(codelist: str) -> dict[str, str]:
-    resp = get_with_retry(CODELIST_URL.format(codelist=codelist),
-                          timeout=httpx.Timeout(30.0, read=180.0))
-    resp.raise_for_status()
-    return parse_codelist(resp.content)
 
 
 @dataclass

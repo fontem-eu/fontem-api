@@ -6,6 +6,7 @@ import io
 import pytest
 from fontem_event_schemas import validate
 
+from src.etl import comext_labels
 from src.etl import load_eu_trade as m
 
 HEADER = ("REPORTER,PARTNER,TRADE_TYPE,PRODUCT_NC,PRODUCT_SITC,PRODUCT_CPA21,"
@@ -138,6 +139,21 @@ def test_the_1988_2001_layout_reads_like_todays():
     assert (crude.value, crude.qty) == (100.0, 1000)
     assert set(out["partner"]) == {"SUN", "CSK", "RUS"}
     assert set(out["product"]) == {"2709", "8703", "99RR"}
+
+
+def test_confidential_product_trade_stays_with_the_country_without_its_offset():
+    """1988-1996: heading 0090 books trade with confidential products under
+    the real partner and offsets it under QZ; a flow cannot be negative."""
+    rows = _with_totals([
+        ("DE", "SU", "00900000", 1, 1, 105.0, 50),
+        ("DE", "QZ", "00900000", 1, 1, -105.0, -50),
+        ("DE", "SU", "27090090", 1, 1, 200.0, 900),
+        ("DE", "QY", "27112100", 1, 1, 30.0, -5),
+    ])
+    out = m.aggregate_month(_historical_csv(rows, "199006"), "1990-06")
+    by_key = {(r.partner, r.product): (r.value, r.qty) for r in out.itertuples()}
+    assert by_key == {("SUN", "0090"): (105.0, 50), ("SUN", "2709"): (200.0, 900),
+                      ("QY", "2711"): (30.0, 0)}
 
 
 def test_cs_is_czechoslovakia_until_1992_and_serbia_and_montenegro_later():
@@ -365,7 +381,7 @@ def test_parse_codelist_reads_english_names():
            b'<c:Name xml:lang="en">Russian Federation (Russia)</c:Name></s:Code>'
            b'<s:Code id="NA"><c:Name xml:lang="en">Namibia</c:Name></s:Code>'
            b'</s:Codelist></m:Structure>')
-    assert m.parse_codelist(xml) == {"RU": "Russian Federation (Russia)",
+    assert comext_labels.parse_codelist(xml) == {"RU": "Russian Federation (Russia)",
                                      "NA": "Namibia"}
 
 
