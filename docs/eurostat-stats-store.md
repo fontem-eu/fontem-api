@@ -402,6 +402,12 @@ A catalog row's `source` picks the client (`_new_source` in
   as a dimension, because the ESCB reuse policy forbids modifying them.
   Euro-area aggregates are not loaded.
 
+The API reads all three through `FontemStatsSource.fetch_points` and
+serves them per member state at `/countries/{code}/wealth` and side by side
+at `/countries/wealth` (`src/api/routers/country_wealth.py`), which the web
+app's country pages chart. The two sources stay apart there: WID counts
+adults, the ECB households.
+
 ---
 
 ## Initial dataset list (26)

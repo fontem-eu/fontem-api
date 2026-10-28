@@ -224,3 +224,20 @@ def test_unnarrowed_sidecars_are_capped():
         src.fetch_slice_stats("migr_imm1ctz")
     assert list(cur.execute.call_args[0][1]) == [
         "migr_imm1ctz", fontem_stats.SLICE_STATS_DEFAULT_LIMIT]
+
+
+def test_points_take_a_set_of_values_per_dimension():
+    """A wealth profile reads several groups of several series at once; each
+    dimension is matched against its own list, keys passed as parameters."""
+    import datetime  # pylint: disable=import-outside-toplevel
+    day = datetime.date(2024, 1, 1)
+    cur = _cursor([("FR", day, {"series": "shweal"}, 0.28)])
+    src, patched, _ = _source_with_cursor(cur)
+    with patched, patch.dict("os.environ", {"ATLAS_CACHE_SECONDS": "0"}):
+        rows = src.fetch_points("wid_hweal_dist", geo=("FR",), since=2015,
+                                dims={"series": ("shweal",), "percentile": ("p99p100", "p0p50")})
+    assert rows == [{"geo": "FR", "time": day, "dimensions": {"series": "shweal"}, "value": 0.28}]
+    sql, params = cur.execute.call_args[0]
+    assert sql.count("dimensions ->> %s = ANY(%s)") == 2
+    assert params == ["wid_hweal_dist", ["FR"], 2015, "percentile", ["p99p100", "p0p50"],
+                      "series", ["shweal"], 20_000]
