@@ -83,6 +83,7 @@ SOURCES = [
 ]
 
 _NOT_FOUND = {"description": "not an EU member state, or no wealth data loaded for it"}
+_NO_STORE = {"description": "the stats store is not configured (STATS_DATABASE_URL unset)"}
 
 
 def store_geo(code: str) -> str | None:
@@ -295,6 +296,7 @@ def _wid_newest(dist: list[dict[str, Any]], macro: list[dict[str, Any]]) -> dict
 
 @router.get(
     "/wealth",
+    responses={503: _NO_STORE},
     openapi_extra=agent_tool(
         name="compare_wealth_concentration",
         when=("the user compares how concentrated wealth is across EU member states, "
@@ -328,7 +330,7 @@ def wealth_comparison(request: Request) -> dict[str, Any]:
 
 @router.get(
     "/{code}/wealth",
-    responses={404: _NOT_FOUND},
+    responses={404: _NOT_FOUND, 503: _NO_STORE},
     openapi_extra=agent_tool(
         name="country_wealth",
         when=("the user asks how wealth is distributed in one EU member state: the share "

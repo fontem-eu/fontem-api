@@ -273,3 +273,9 @@ def test_both_routes_are_agent_tools(client):
     names = {paths[p]["get"]["x-agent-tool"]["name"]
              for p in ("/countries/wealth", "/countries/{code}/wealth")}
     assert names == {"compare_wealth_concentration", "country_wealth"}
+
+
+def test_the_routes_document_every_status_they_answer(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    assert {"503"} <= set(paths["/countries/wealth"]["get"]["responses"])
+    assert {"404", "503"} <= set(paths["/countries/{code}/wealth"]["get"]["responses"])

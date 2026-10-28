@@ -55,6 +55,10 @@ SLICE_STATS_DEFAULT_LIMIT = 5_000
 STATEMENT_TIMEOUT_MS = 30_000
 
 
+#: The condition every observation read starts from.
+_OF_DATASET = "dataset_code = %s"
+
+
 def _cache_seconds() -> float:
     try:
         return float(os.environ.get(CACHE_ENV, DEFAULT_CACHE_SECONDS))
@@ -366,7 +370,7 @@ class FontemStatsSource:
         (dataset_code, nuts_level, slice_key, year). ``slice_key`` is
         ``md5(dimensions::text)``, and jsonb normalises key order, so the
         caller's dict finds its slice whatever order it lists the keys in."""
-        where, params = ["dataset_code = %s"], [dataset]
+        where, params = [_OF_DATASET], [dataset]
         if nuts_level is not None:
             where.append("nuts_level = %s")
             params.append(nuts_level)
@@ -440,7 +444,7 @@ class FontemStatsSource:
         dim_filter: dict[str, Any] | None,
         row_limit: int,
     ) -> list[Observation]:
-        where: list[str] = ["dataset_code = %s"]
+        where: list[str] = [_OF_DATASET]
         params: list[Any] = [dataset]
         if geo:
             where.append("geo_code = ANY(%s)")
@@ -497,7 +501,7 @@ class FontemStatsSource:
         a profile that wants several groups of several series in one read
         needs a set per dimension. ``since`` is a first year; ``geo`` store
         codes. Capped like a series read."""
-        where = ["dataset_code = %s"]
+        where = [_OF_DATASET]
         params: list[Any] = [dataset]
         if geo:
             where.append("geo_code = ANY(%s)")
