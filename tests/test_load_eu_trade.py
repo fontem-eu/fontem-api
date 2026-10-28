@@ -23,6 +23,22 @@ def _csv(rows, period="202608"):
     return io.StringIO("\n".join(lines) + "\n")
 
 
+HISTORICAL_HEADER = (
+    "DECLARANT,DECLARANT_ISO,PARTNER,PARTNER_ISO,TRADE_TYPE,PRODUCT_NC,"
+    "PRODUCT_SITC,PRODUCT_cpa2002,PRODUCT_cpa2008,PRODUCT_CPA2_1,PRODUCT_BEC,"
+    "PRODUCT_SECTION,FLOW,STAT_REGIME,SUPP_UNIT,PERIOD,VALUE_IN_EUROS,"
+    "QUANTITY_IN_KG,SUP_QUANTITY")
+
+
+def _historical_csv(rows, period):
+    """The 1988-2001 layout: numeric codes beside the ISO ones, other names."""
+    lines = [HISTORICAL_HEADER]
+    for rep, par, prod, flow, stat, eur, kg in rows:
+        lines.append(f"001,{rep},0001,{par},E,{prod},00151,0122,0143,0143,111,"
+                     f"01,{flow},{stat},A,{period},{eur},{kg},0")
+    return io.StringIO("\n".join(lines) + "\n")
+
+
 def _with_totals(rows):
     """Append the TOTAL row Eurostat ships, summing the product rows."""
     total = sum(r[5] for r in rows)
@@ -53,6 +69,12 @@ def test_listing_keeps_months_and_skips_annual_and_partial_files():
         "2026-07": "16/10/2026 10:00:09 46802030",
         "2026-08": "20/10/2026 16:03:31 25760599",
     }
+
+
+def test_the_historical_listing_names_its_files_without_v2():
+    html = "<table>" + _listing_row("full198801.7z", 7631629, "21/03/2022 11:20:46") \
+        + _listing_row("full198852.7z", 90000000, "21/03/2022 11:20:46") + "</table>"
+    assert m.parse_listing(html) == {"1988-01": "21/03/2022 11:20:46 7631629"}
 
 
 def test_a_revised_month_rebuilds_its_whole_year():
@@ -102,6 +124,36 @@ def test_namibia_is_a_country_not_a_missing_value():
     assert list(out["partner"]) == ["NAM"]
 
 
+def test_the_1988_2001_layout_reads_like_todays():
+    rows = _with_totals([
+        ("BE", "SU", "27090090", 1, 1, 70.0, 700),
+        ("BE", "SU", "27090010", 1, 5, 30.0, 300),
+        ("DE", "CS", "87032319", 2, 1, 12.0, 1),
+        ("DE", "RU", "99RRR200", 1, 1, 4.0, 0),
+    ])
+    out = m.aggregate_month(_historical_csv(rows, "199106"), "1991-06")
+    crude = out[out["product"] == "2709"].iloc[0]
+    # Belgium stays BEL: Eurostat's BE includes Luxembourg until 1998.
+    assert (crude.reporter, crude.partner, crude.flow) == ("BEL", "SUN", "import")
+    assert (crude.value, crude.qty) == (100.0, 1000)
+    assert set(out["partner"]) == {"SUN", "CSK", "RUS"}
+    assert set(out["product"]) == {"2709", "8703", "99RR"}
+
+
+def test_cs_is_czechoslovakia_until_1992_and_serbia_and_montenegro_later():
+    assert m.to_graph_code("CS", 1992) == "CSK"
+    assert m.to_graph_code("CS", 2005) == "SCG"
+    assert m.to_eurostat_code("CSK") == m.to_eurostat_code("SCG") == "CS"
+
+
+def test_two_codes_for_one_country_in_a_month_are_added_together():
+    rows = _with_totals([("IT", "XM", "27101943", 2, 1, 5.0, 2),
+                         ("IT", "ME", "27101943", 2, 1, 7.0, 3)])
+    out = m.aggregate_month(_csv(rows, "200806"), "2008-06")
+    assert list(out["partner"]) == ["MNE"]
+    assert (out.iloc[0].value, out.iloc[0].qty) == (12.0, 5)
+
+
 def test_countries_are_alpha3_and_pseudo_partners_keep_eurostats_code():
     rows = _with_totals([("GR", "XK", "27090090", 1, 1, 5.0, 1),
                          ("GR", "QS", "27100000", 2, 1, 3.0, 1)])
@@ -111,15 +163,16 @@ def test_countries_are_alpha3_and_pseudo_partners_keep_eurostats_code():
 
 
 def test_codes_round_trip_to_what_the_api_expects():
-    for eurostat in ("GR", "GB", "XK", "XS", "RU", "NA", "QS", "XC"):
-        assert m.to_eurostat_code(m.to_graph_code(eurostat)) == eurostat
+    for eurostat in ("GR", "GB", "XK", "XS", "RU", "NA", "QS", "XC",
+                     "SU", "DD", "YU", "AN", "YD", "CS"):
+        assert m.to_eurostat_code(m.to_graph_code(eurostat, 1990)) == eurostat
     assert m.Taxonomy.nuts_code("GRC") == "EL"
 
 
 def test_serbia_is_a_country_under_its_iso_code():
     """Comext writes Serbia as XS, a code that looks like its pseudo-partners;
     it is SRB in the graph and RS in NUTS."""
-    assert m.to_graph_code("XS") == "SRB"
+    assert m.to_graph_code("XS", 2026) == "SRB"
     assert m.Taxonomy.nuts_code("SRB") == "RS"
 
 
@@ -334,6 +387,21 @@ def test_taxonomy_emits_countries_headings_chapters_and_nuts_links():
         log.events.index(e) for e in log.events if e[0] == "UpsertTaxonomyCode")
 
 
+def test_former_countries_are_named_and_described_as_such():
+    taxonomy = m.Taxonomy(countries={
+        "SU": "Soviet Union",
+        "CS": "Serbia and Montenegro(2004-2005);Czechoslovakia(1976-1992)",
+        "YU": "Yugoslavia (incl. Bosnia and Herzegovina 'BA', Croatia 'HR', "
+              "Slovenia 'SI' -> 1991; incl. North Macedonia 'MK' -> 1992)"})
+    log = FakeLog()
+    m.emit_taxonomy(log, taxonomy, {"SUN", "CSK", "SCG", "YUG"}, set())
+    by_code = {e[3]["code"]: e[3] for e in log.events}
+    assert {c: by_code[c]["label"] for c in by_code} == {
+        "SUN": "Soviet Union", "CSK": "Czechoslovakia",
+        "SCG": "Serbia and Montenegro", "YUG": "Yugoslavia"}
+    assert all("Former country" in e["description"] for e in by_code.values())
+
+
 def test_taxonomy_already_in_the_graph_emits_nothing():
     taxonomy = m.Taxonomy(countries={"DE": "Germany"}, cn={"27": "X", "2709": "Y"},
                           in_graph_countries={"DEU": "Germany"},
@@ -370,6 +438,17 @@ def test_api_check_counts_mismatches_and_skips_unreachable_cells():
     def down(*_a):
         raise m.httpx.ConnectError("down")
     assert m.verify_against_api(table, 2026, 1, 2, fetch=down) == (0, [])
+
+
+def test_api_check_skips_partners_a_retired_code_was_folded_into():
+    """In 2008 Montenegro was both XM and ME; the API knows ME only, so its
+    figure would be part of ours."""
+    jun = m.aggregate_month(_csv(_with_totals([
+        ("IT", "XM", "27101943", 2, 1, 5.0, 2),
+        ("IT", "ME", "27101943", 2, 1, 7.0, 3),
+    ]), "200806"), "2008-06")
+    table = m.year_table({6: jun})
+    assert m.verify_against_api(table, 2008, 6, 4, fetch=lambda *a: 7.0) == (0, [])
 
 
 # ── main ─────────────────────────────────────────────────────────────
@@ -416,6 +495,60 @@ def test_main_loads_the_window_and_moves_the_watermark(wired, monkeypatch):
     assert len(flows) == 1
     assert flows[0][3]["monthly_quantity_kg"][6:8] == [198022000, 198022000]
     assert "latest=2026-08" in m.LAST_SUMMARY and "mismatches=0" in m.LAST_SUMMARY
+
+
+def test_main_reads_the_historical_listing_and_loads_newest_year_first(
+        wired, monkeypatch):
+    graph, log, tmp = wired
+    historical = "<table>" + "".join(
+        _listing_row(f"full{y}12.7z", 1000, "21/03/2022 11:20:46")
+        for y in (1990, 2001)) + "</table>"
+    current = "<table>" + _listing_row(
+        "full_v2_202608.7z", 2000, "20/10/2026 16:03:31") + "</table>"
+
+    class _Resp:
+        def __init__(self, text):
+            self.text = text
+
+        def raise_for_status(self):
+            pass
+
+    def listing(url, **_k):
+        return _Resp(historical if m.HISTORICAL_DIR in url else current)
+
+    def fetch_month(period, workdir):
+        path = workdir / f"{period}.dat"
+        rows = _with_totals([("DE", "SU" if period < "1992" else "RU",
+                              "27090090", 1, 1, 5.0, 10)])
+        csv = (_historical_csv(rows, period.replace("-", ""))
+               if period < "2002" else _csv(rows, period.replace("-", "")))
+        path.write_text(csv.getvalue())
+        return path
+
+    monkeypatch.setattr(m, "get_with_retry", listing)
+    monkeypatch.setattr(m, "fetch_month", fetch_month)
+    monkeypatch.setattr(m, "api_value", lambda *a: 5.0)
+    monkeypatch.setattr(m, "_today", lambda: dt.date(2026, 10, 26))
+    assert m.main(["--since", "1988-01", "--workdir", str(tmp)]) == 0
+    flows = [e[3] for e in log.events if e[0] == "UpsertTradeFlow"]
+    assert [(f["year"], f["partner"]) for f in flows] == [
+        (2026, "RUS"), (2001, "RUS"), (1990, "SUN")]
+    assert set(graph.saved) == {"1990-12", "2001-12", "2026-08"}
+
+
+def test_an_empty_historical_listing_fails_the_run(wired, monkeypatch):
+    _graph, _log, tmp = wired
+
+    class _Resp:
+        def __init__(self, text):
+            self.text = text
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(m, "get_with_retry", lambda url, **_k: _Resp(
+        "<table></table>" if m.HISTORICAL_DIR in url else LISTING))
+    assert m.main(["--since", "1988-01", "--workdir", str(tmp)]) == 1
 
 
 def test_main_fails_when_the_newest_month_is_too_old(wired, monkeypatch):

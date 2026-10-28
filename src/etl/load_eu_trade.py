@@ -5,6 +5,13 @@ What every EU member state imports from and exports to every partner,
 by product and month, from Eurostat's Comext bulk files (dataset
 DS-045409, "EU trade since 1988 by HS2-4-6 and CN8").
 
+Eurostat publishes 2002 onward in today's layout and 1988-2001 in an
+older one, in a directory of its own: other column names, the same
+alpha-2 codes. Those codes follow the map of their year, so a few name
+countries that no longer exist (the Soviet Union, Czechoslovakia,
+Yugoslavia), and Belgium includes Luxembourg until 1998, as Eurostat's
+own figures do.
+
 Grain
 -----
 One ``UpsertTradeFlow`` per (reporter, partner, HS heading, flow, year),
@@ -34,7 +41,9 @@ pattern). A day with no new release reads one HTML page and exits.
 
 Comparing against the graph is also what makes a missed or failed load
 heal itself: the next rebuild of that year finds the difference and
-emits it. The first run, with no watermark, is the backfill.
+emits it. The first run, with no watermark, is the backfill; it works newest year
+first, so a run cut off by its deadline has loaded the years people ask
+about, and the next run carries on from the watermark.
 
 Eurostat publishes the bulk files and the API from the same release,
 so the API is not a faster way in. It is the independent check: after
@@ -48,7 +57,7 @@ red when Eurostat's releases stop arriving, not only when the job breaks.
 
 Usage:
     python -m src.etl.load_eu_trade                  # daily sync / first backfill
-    python -m src.etl.load_eu_trade --since 2019-01  # widen the window
+    python -m src.etl.load_eu_trade --since 2002-01  # narrow the window
     python -m src.etl.load_eu_trade --years 2024     # rebuild a year regardless
     python -m src.etl.load_eu_trade --dry-run        # read and compare, emit nothing
 """
@@ -96,8 +105,16 @@ DESCRIPTION = DataDescription(
         "The 27 EU member states as reporters and every partner country, "
         "inside and outside the EU. Goods at four-digit HS heading level "
         "(for example 2709 crude oil, 2711 petroleum gas), monthly value in "
-        "euro and net mass in kg, from January 2021 to Eurostat's latest "
-        "release, which trails the month by about seven weeks. Services "
+        "euro and net mass in kg, from January 1988 to Eurostat's latest "
+        "release, which trails the month by about seven weeks. Reporters "
+        "are the member states of the time until 1998 (twelve, fifteen from "
+        "1995; Belgium includes Luxembourg, and Germany is West Germany "
+        "until 1990), all 27 of today's members from 1999, and the United "
+        "Kingdom until 2020. Partners that no longer exist keep their own "
+        "codes: the Soviet Union (SUN, until 1992, then Russia), East "
+        "Germany (DDR), Czechoslovakia (CSK), Yugoslavia (YUG), Serbia and "
+        "Montenegro (SCG). Values before 1999 are in ECU, which Eurostat "
+        "carries into euro one to one. Services "
         "and finer product codes are not included. Some countries publish "
         "energy imports as confidential: Germany's and Austria's pipeline gas "
         "appears as heading 27XX from partner QZ or QY, not from Russia or "
@@ -118,18 +135,17 @@ logger = logging.getLogger(__name__)
 PRODUCER = "load_eu_trade"
 DOMAIN = "eu_trade"
 SOURCE = "eurostat-comext"
-DEFAULT_SINCE = "2021-01"
+DEFAULT_SINCE = "1988-01"
 WATERMARK_ID = "comext-products"
 ID = "http://data.fontem.eu/id"
 
-LISTING_URL = (
-    "https://ec.europa.eu/eurostat/api/dissemination/files/"
-    "?sort=1&dir=comext%2FCOMEXT_DATA%2FPRODUCTS"
-)
-DOWNLOAD_URL = (
-    "https://ec.europa.eu/eurostat/api/dissemination/files/"
-    "?sort=1&downfile=comext%2FCOMEXT_DATA%2FPRODUCTS%2F{name}"
-)
+_FILES = "https://ec.europa.eu/eurostat/api/dissemination/files/?sort=1"
+LISTING_URL = _FILES + "&dir=comext%2F{directory}"
+DOWNLOAD_URL = _FILES + "&downfile=comext%2F{directory}%2F{name}"
+CURRENT_DIR = "COMEXT_DATA%2FPRODUCTS"
+HISTORICAL_DIR = "COMEXT_HISTORICAL_DATA%2FPRODUCTS_1988_2001"
+#: The first year in CURRENT_DIR; the years before it are in HISTORICAL_DIR.
+CURRENT_FROM = 2002
 API_BASE = "https://ec.europa.eu/eurostat/api/comext/dissemination"
 CODELIST_URL = API_BASE + "/sdmx/2.1/codelist/ESTAT/{codelist}"
 DATA_URL = API_BASE + "/statistics/1.0/data/DS-045409"
@@ -147,6 +163,19 @@ EU27 = frozenset(
 )
 #: Comext's own code for a country that has an ISO one: Serbia is XS.
 EUROSTAT_ISO2 = {"XS": "RS"}
+#: Codes Comext used for a while before a country got its own: Montenegro
+#: XM (2008, beside ME), East Timor TP (to 2002), West Bank and Gaza XP (to
+#: 2001). Folded into today's country; the API answers for today's code.
+RETIRED_ISO2 = {"XM": "ME", "TP": "TL", "XP": "PS"}
+#: Countries that no longer exist, by their ISO 3166-3 alpha-3. CS is
+#: Czechoslovakia until it split (1993) and Serbia and Montenegro from 2003,
+#: so it is decided by the year (see to_graph_code).
+FORMER = {"SU": "SUN", "DD": "DDR", "YU": "YUG", "AN": "ANT", "YD": "YMD"}
+#: The graph code back to Comext's, for the API and the codelist.
+_FORMER_EUROSTAT = ({graph: eurostat for eurostat, graph in FORMER.items()}
+                    | {"CSK": "CS", "SCG": "CS"})
+#: Comext's CS label carries both countries.
+_FORMER_LABELS = {"CSK": "Czechoslovakia", "SCG": "Serbia and Montenegro"}
 #: Where a country's ISO alpha-2 is not its NUTS code (Greece EL; the UK
 #: has no NUTS-2024 node, but UK is its older code).
 NUTS_CODE = {"GR": "EL", "GB": "UK"}
@@ -154,7 +183,7 @@ NUTS_CODE = {"GR": "EL", "GB": "UK"}
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
 _HEADING = re.compile(r"^[0-9]{2}[0-9A-Z]{2}$")
 _LISTING_ROW = re.compile(
-    r">full_v2_(\d{4})(\d{2})\.7z</a></td>\s*<td title=\"(\d+) bytes\">"
+    r">full(?:_v2_)?(\d{4})(\d{2})\.7z</a></td>\s*<td title=\"(\d+) bytes\">"
     r"[^<]*</td>\s*<td[^>]*>7z</td>\s*<td>[^<]*?"
     r"(\d\d/\d\d/\d{4} \d\d:\d\d:\d\d)</td>"
 )
@@ -165,6 +194,12 @@ _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _CSV_COLUMNS = {
     "REPORTER": "category", "PARTNER": "category", "PRODUCT_NC": "category",
     "FLOW": "int8", "VALUE_EUR": "float64", "QUANTITY_KG": "int64",
+}
+#: The 1988-2001 files' names for the same columns.
+_HISTORICAL_COLUMNS = {
+    "DECLARANT_ISO": "REPORTER", "PARTNER_ISO": "PARTNER",
+    "PRODUCT_NC": "PRODUCT_NC", "FLOW": "FLOW", "VALUE_IN_EUROS": "VALUE_EUR",
+    "QUANTITY_IN_KG": "QUANTITY_KG",
 }
 #: How far the product rows of a file may drift from its TOTAL rows. On
 #: the 2026-08 file they agree to the euro (EUR 549.7bn both ways); a
@@ -190,17 +225,26 @@ def _iso2(alpha3: str) -> str:
     return {"EL": "GR", "UK": "GB"}.get(alpha2, alpha2)
 
 
-def to_graph_code(eurostat: str) -> str:
-    """Eurostat's alpha-2 → the graph's alpha-3 ('RU' → 'RUS', Kosovo 'XK' →
-    'XKX', Serbia 'XS' → 'SRB'). Partner codes with no ISO country (QS
-    stores and provisions, XC Ceuta, ...) keep their two letters."""
-    return LocationService.alpha2_to_alpha3(EUROSTAT_ISO2.get(eurostat, eurostat)) or eurostat
+def to_graph_code(eurostat: str, year: int) -> str:
+    """Eurostat's alpha-2 in ``year`` → the graph's alpha-3 ('RU' → 'RUS',
+    Kosovo 'XK' → 'XKX', Serbia 'XS' → 'SRB', the Soviet Union 'SU' →
+    'SUN'). Partner codes with no country (QS stores and provisions, XC
+    Ceuta, ...) keep their two letters."""
+    if eurostat == "CS":
+        return "CSK" if year < 1993 else "SCG"
+    if eurostat in FORMER:
+        return FORMER[eurostat]
+    alpha2 = EUROSTAT_ISO2.get(eurostat) or RETIRED_ISO2.get(eurostat, eurostat)
+    return LocationService.alpha2_to_alpha3(alpha2) or eurostat
 
 
 def to_eurostat_code(code: str) -> str:
-    """The inverse, for the API and the codelists: 'GRC' → 'GR', 'SRB' → 'XS'."""
+    """The inverse, for the API and the codelists: 'GRC' → 'GR', 'SRB' → 'XS',
+    'CSK' → 'CS'."""
     if len(code) == 2:
         return code
+    if code in _FORMER_EUROSTAT:
+        return _FORMER_EUROSTAT[code]
     alpha2 = _iso2(code)
     return {iso: ours for ours, iso in EUROSTAT_ISO2.items()}.get(alpha2, alpha2)
 
@@ -249,16 +293,23 @@ def data_age_days(period: str, today: dt.date) -> int:
 # ── Bulk files ────────────────────────────────────────────────────────
 
 
+def _historical(period: str) -> bool:
+    return int(period[:4]) < CURRENT_FROM
+
+
 def fetch_month(period: str, workdir: Path) -> Path:
     """Download and unpack one monthly file; returns the CSV path. The
-    archive is deleted once unpacked: a backfill streams ~70 of them
+    archive is deleted once unpacked: a backfill streams ~460 of them
     through a pod's ephemeral disk."""
-    name = f"full_v2_{period.replace('-', '')}.7z"
+    directory, prefix = ((HISTORICAL_DIR, "full") if _historical(period)
+                         else (CURRENT_DIR, "full_v2_"))
+    name = f"{prefix}{period.replace('-', '')}.7z"
     archive = workdir / name
 
     def _download() -> None:
         with httpx.stream(
-            "GET", DOWNLOAD_URL.format(name=name), headers=with_headers(),
+            "GET", DOWNLOAD_URL.format(directory=directory, name=name),
+            headers=with_headers(),
             timeout=httpx.Timeout(60.0, read=300.0), follow_redirects=True,
         ) as resp:
             resp.raise_for_status()
@@ -297,10 +348,13 @@ def aggregate_month(source, period: str) -> pd.DataFrame:
 
     Statistical procedures (normal, inward/outward processing) are added
     together, which is what the API's own figures do."""
+    columns = (_HISTORICAL_COLUMNS if _historical(period)
+               else {c: c for c in _CSV_COLUMNS})
     # keep_default_na=False: pandas reads "NA" as missing by default, and
     # NA is Namibia — 1,746 rows of the 2026-08 file vanished that way.
-    df = pd.read_csv(source, usecols=list(_CSV_COLUMNS), dtype=_CSV_COLUMNS,
-                     keep_default_na=False, na_values=[])
+    df = pd.read_csv(source, usecols=list(columns),
+                     dtype={theirs: _CSV_COLUMNS[ours] for theirs, ours in columns.items()},
+                     keep_default_na=False, na_values=[]).rename(columns=columns)
     total = (df["PRODUCT_NC"] == "TOTAL").to_numpy()
     check_totals(float(df.loc[~total, "VALUE_EUR"].sum()),
                  float(df.loc[total, "VALUE_EUR"].sum()), period)
@@ -315,8 +369,16 @@ def aggregate_month(source, period: str) -> pd.DataFrame:
     if dropped := int((~valid).sum()):
         logger.warning("%s: %d rows with codes outside the schema skipped",
                        period, dropped)
+    year = int(period[:4])
+    # Per category, not per row. Two codes can name one country (XM and ME,
+    # both Montenegro in 2008): the groupby below adds them together.
+    df = df.loc[valid]
+    df = df.assign(**{
+        col: df[col].map({c: to_graph_code(str(c), year)
+                          for c in df[col].cat.categories}).astype("category")
+        for col in ("REPORTER", "PARTNER")})
     out = (
-        df.loc[valid]
+        df
         .groupby(["REPORTER", "PARTNER", "product", "FLOW"],
                  observed=True, sort=False)[["VALUE_EUR", "QUANTITY_KG"]]
         .sum()
@@ -328,11 +390,6 @@ def aggregate_month(source, period: str) -> pd.DataFrame:
     out["flow"] = out["flow"].map(FLOWS).astype("category")
     for col in ("reporter", "partner", "product"):
         out[col] = out[col].astype(str).astype("category")
-    for col in ("reporter", "partner"):
-        # Per category, not per row. A mapping that merged two codes would
-        # make rename_categories raise, which is the right outcome.
-        out[col] = out[col].cat.rename_categories(
-            [to_graph_code(c) for c in out[col].cat.categories])
     return out
 
 
@@ -433,7 +490,10 @@ class Graph:
 
     def flows(self, year: int, reporter: str) -> dict[str, tuple]:
         rows = self._rows(
-            "MATCH (f:TradeFlow {reporter: $reporter}) WHERE f.year = $year "
+            # The (reporter, year) index: the reporter's alone reads every
+            # year it has to keep one (fontem-neo4j-sink #233).
+            "MATCH (f:TradeFlow) USING INDEX f:TradeFlow(reporter, year) "
+            "WHERE f.reporter = $reporter AND f.year = $year "
             "RETURN f.flow_id AS id, f.monthly_value_eur AS v, "
             "f.monthly_quantity_kg AS q",
             reporter=reporter, year=year)
@@ -536,13 +596,16 @@ class Taxonomy:
     def country_events(self, codes: set[str]) -> list[dict]:
         out = []
         for code in sorted(codes):
-            label = clean_country_label(
+            label = _FORMER_LABELS.get(code) or clean_country_label(
                 self.countries.get(to_eurostat_code(code), code))
             if self.in_graph_countries.get(code, "\0") == label:
                 continue
             description = None
             if code in EU27:
                 description = "EU member state"
+            elif code in _FORMER_EUROSTAT:
+                description = ("Former country, in the trade data of the "
+                               "years it existed")
             elif len(code) == 2 and code.startswith("Q"):
                 description = ("Statistical partner code used by Eurostat, "
                                "not a country")
@@ -702,12 +765,19 @@ def api_value(reporter: str, partner: str, product: str, flow: str,
     return float(next(iter(values.values()))) if values else None
 
 
+#: Partners a retired code was folded into (RETIRED_ISO2): in the years it
+#: was used, the API's figure for today's code is only part of ours.
+_FOLDED = frozenset(LocationService.alpha2_to_alpha3(c) for c in RETIRED_ISO2.values())
+
+
 def _sample_cells(table: pd.DataFrame, col: str, sample: int,
                   seed: int) -> pd.DataFrame:
     """Half the largest non-zero cells of ``col``, half drawn at random.
-    Chapter-level buckets ('27XX') are left out: the API has no such code."""
+    Chapter-level buckets ('27XX') are left out: the API has no such code;
+    so are the partners in _FOLDED."""
     cells = table.loc[(table[col] > 0)
-                      & table["product"].astype(str).str.fullmatch(r"\d{4}")]
+                      & table["product"].astype(str).str.fullmatch(r"\d{4}")
+                      & ~table["partner"].isin(_FOLDED)]
     if cells.empty or sample <= 0:
         return cells.iloc[:0]
     top = cells.nlargest(sample // 2 or 1, col)
@@ -834,10 +904,24 @@ class _Run:
             self.graph.save_watermark(self.stamps)
 
 
-def _fetch_listing() -> dict[str, str]:
-    resp = get_with_retry(LISTING_URL, timeout=httpx.Timeout(30.0, read=60.0))
-    resp.raise_for_status()
-    return parse_listing(resp.text)
+def _fetch_listing(since: str) -> dict[str, str]:
+    """The listing of every directory holding months from ``since`` on; empty
+    if any of them parses to nothing, so a changed page cannot quietly drop
+    a decade."""
+    directories = [CURRENT_DIR]
+    if int(since[:4]) < CURRENT_FROM:
+        directories.insert(0, HISTORICAL_DIR)
+    out: dict[str, str] = {}
+    for directory in directories:
+        resp = get_with_retry(LISTING_URL.format(directory=directory),
+                              timeout=httpx.Timeout(30.0, read=60.0))
+        resp.raise_for_status()
+        months = parse_listing(resp.text)
+        if not months:
+            logger.error("listing of %s parsed to nothing", directory)
+            return {}
+        out.update(months)
+    return out
 
 
 def main(argv=None) -> int:
@@ -846,7 +930,7 @@ def main(argv=None) -> int:
     args = _parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    listing = _fetch_listing()
+    listing = _fetch_listing(args.since)
     if not listing:
         logger.error("bulk listing parsed to nothing — page format changed?")
         return 1
@@ -864,7 +948,9 @@ def main(argv=None) -> int:
         if plan:
             run.taxonomy = _load_taxonomy(graph)
         with tempfile.TemporaryDirectory(dir=args.workdir) as tmp:
-            for year, periods in plan.items():
+            # Newest first: a backfill cut off by the job's deadline has
+            # loaded the recent years, and the watermark resumes the rest.
+            for year, periods in sorted(plan.items(), reverse=True):
                 run.sync_year(year, periods, Path(tmp))
         loaded = sorted(p for p in run.stamps if p >= args.since)
         latest = loaded[-1] if loaded else None

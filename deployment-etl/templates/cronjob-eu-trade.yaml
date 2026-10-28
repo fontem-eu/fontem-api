@@ -2,9 +2,10 @@
   EU goods trade from Eurostat Comext (src/etl/load_eu_trade.py). Daily:
   a day without a new Eurostat release reads the bulk listing and exits;
   a release rebuilds the year it touched and emits only what changed. The
-  first run is the backfill (~70 monthly files, ~15M flows), hence the
-  4-hour deadline and the memory: a year of headings is held as two
-  (flows x 12) arrays, ~1.5 GB at peak.
+  first run is the backfill (~460 monthly files from 1988, ~70M flows),
+  newest year first: it outlasts the 4-hour deadline, and the next run
+  resumes from the per-year watermark. The memory is for one year of
+  headings, held as two (flows x 12) arrays, ~1.5 GB at peak.
 
   18:30 UTC: Eurostat publishes mid-month in the morning and has re-stamped
   files the same afternoon; this also stays clear of the nightly reboots.

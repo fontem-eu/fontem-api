@@ -2027,17 +2027,17 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "values.trade_reporters_are_eu", VALUES,
-        "Only EU member states report trade flows", BLOCK, "cypher",
+        "Only EU member states, and the UK until 2020, report trade flows",
+        BLOCK, "cypher",
         "MATCH (c:Country) WHERE EXISTS { (c)<-[:REPORTED_BY]-(:TradeFlow) } "
         "AND NOT c.code IN ['AUT','BEL','BGR','CYP','CZE','DEU','DNK','EST',"
         "'ESP','FIN','FRA','GRC','HRV','HUN','IRL','ITA','LTU','LUX','LVA',"
-        "'MLT','NLD','POL','PRT','ROU','SWE','SVN','SVK'] "
+        "'MLT','NLD','POL','PRT','ROU','SWE','SVN','SVK','GBR'] "
         "RETURN count(c) AS violations, toString(collect(c.code)[0]) AS detail",
         zero_with_detail("non-EU reporters"),
-        "Comext's reporters are the member states. Another reporter means the "
-        "partner and reporter columns were swapped. Widening the loader to "
-        "years before 2021 brings the UK back as a reporter: extend the list "
-        "in the same change.",
+        "Comext's reporters are the member states of each year; the history "
+        "from 1988 includes the UK until it left. Another reporter means the "
+        "partner and reporter columns were swapped.",
     ),
     Assertion(
         "golden.trade_hungary_russian_crude_2023", GOLDEN,

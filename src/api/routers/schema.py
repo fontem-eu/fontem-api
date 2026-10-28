@@ -88,6 +88,15 @@ CONVENTIONS = (
     "partner 'CHN' and flow 'import'. Product names: (TradeFlow)-"
     "[:OF_PRODUCT]->(HsCode {code, label}); a heading's chapter is "
     "(HsCode)-[:CHILD_OF]->(HsCode).",
+    # The history from 1988 changes who reports and what partners are
+    # called; a sum across years that ignores it shows breaks that are
+    # not trade.
+    "Trade years run from 1988. Reporters are the members of the time "
+    "until 1998 (BEL includes Luxembourg; DEU is West Germany until 1990), "
+    "all 27 of today's members from 1999, and GBR until 2020: for the EU "
+    "over time, sum only today's 27 (reporter <> 'GBR'), and note the "
+    "jump in 1999. The Soviet Union is partner 'SUN' until 1992, then "
+    "'RUS'; other former partners: 'DDR', 'CSK', 'YUG', 'SCG'.",
 )
 
 _cache: dict = {"at": 0.0, "payload": None}

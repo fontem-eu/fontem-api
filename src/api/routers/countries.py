@@ -14,9 +14,17 @@ mirror: what the members say they bought from it (its exports to the EU)
 and sold to it (its imports from the EU). Every response says which, so a
 reader never takes "imports from the EU" for a country's total imports.
 
+Membership, not reporting, decides the perspective: the United Kingdom
+reports in the data until 2020, but its page, like any non-member's, is
+the mirror. A mirror counts today's 27 members only, so leaving the EU
+does not show up as a fall in a partner's trade with it. Before 1999 it is
+the members of those years among them: ten until 1994, thirteen until 1998.
+
 Queries name their index. With a product filter the planner preferred the
 product index (every reporter's crude oil, every year) over the country's
-own: 2.7 s for Germany's fuel imports against 0.4 s with the hint.
+own: 2.7 s for Germany's fuel imports against 0.4 s with the hint. A
+query for one year names the (country, year) index, so 39 years of
+history cost what one does.
 Answers change once a month, when Eurostat publishes; they are cached.
 """
 from __future__ import annotations
@@ -40,6 +48,11 @@ GroupBy = Literal["partner", "product", "chapter"]
 #: In the mirror, a country's imports are what members say they exported
 #: to it, and the other way round.
 _MIRROR = {"import": "export", "export": "import"}
+#: Today's member states, alpha-3.
+MEMBER_STATES = frozenset(
+    "AUT BEL BGR CYP CZE DEU DNK EST ESP FIN FRA GRC HRV HUN IRL ITA LTU LUX "
+    "LVA MLT NLD POL PRT ROU SWE SVN SVK".split())
+_MEMBERS = sorted(MEMBER_STATES)
 _CODE = re.compile(r"^[A-Z]{2,3}$")
 #: A chapter ('27') or a heading ('2709', or a confidential bucket '27XX').
 _PRODUCT = re.compile(r"^\d{2}(?:[\dA-Z]{2})?$", re.ASCII)
@@ -110,10 +123,14 @@ class TradeFilter:  # pylint: disable=too-few-public-methods
         code, reporter = country["code"], country["reporter"]
         self.reporter = reporter
         side, other = ("reporter", "partner") if reporter else ("partner", "reporter")
-        self.hint = f"USING INDEX f:TradeFlow({side})"
+        self.hint = (f"USING INDEX f:TradeFlow({side}, year)" if year is not None
+                     else f"USING INDEX f:TradeFlow({side})")
         self.counterpart = f"f.{other}"
         conds = [f"f.{side} = $code"]
         self.params: dict[str, Any] = {"code": code}
+        if not reporter:
+            conds.append("f.reporter IN $members")
+            self.params["members"] = _MEMBERS
         if flow is not None:
             conds.append("f.flow = $flow")
             self.params["flow"] = flow if reporter else _MIRROR[flow]
@@ -208,9 +225,9 @@ def _country(session, code: str) -> dict[str, Any] | None:
     record = session.run(
         "MATCH (c:Country {code: $code}) "
         "RETURN c.code AS code, c.label AS label, c.description AS description, "
-        "EXISTS { (c)<-[:REPORTED_BY]-(:TradeFlow) } AS reporter, "
+        "c.code IN $members AS reporter, "
         "[(c)-[:HAS_NUTS_REGION]->(n:Nuts) | {code: n.code, label: n.label}][0] AS nuts",
-        code=code).single()
+        code=code, members=_MEMBERS).single()
     return dict(record) if record else None
 
 
@@ -248,8 +265,8 @@ def list_countries(*, neo4j: FromDishka[Neo4jClient]) -> dict[str, Any]:
         with neo4j.session() as session:
             rows = session.run(
                 "MATCH (c:Country) RETURN c.code AS code, c.label AS label, "
-                "EXISTS { (c)<-[:REPORTED_BY]-(:TradeFlow) } AS reporter "
-                "ORDER BY c.label").data()
+                "c.code IN $members AS reporter "
+                "ORDER BY c.label", members=_MEMBERS).data()
         return {"countries": [{**r, "iso2": iso2(r["code"])} for r in rows]}
     return _cached(("list",), compute)
 

@@ -11,11 +11,14 @@ from tests.dishka_fixtures import _FakeNeo4jClient, cleanup_dishka, make_test_cl
 LATEST = "2026-08"
 COUNTRIES = {
     "DEU": {"code": "DEU", "label": "Germany", "description": "EU member state",
-            "reporter": True, "nuts": {"code": "DE", "label": "Deutschland"}},
+            "nuts": {"code": "DE", "label": "Deutschland"}},
     "RUS": {"code": "RUS", "label": "Russian Federation (Russia)", "description": None,
-            "reporter": False, "nuts": None},
+            "nuts": None},
     "HUN": {"code": "HUN", "label": "Hungary", "description": "EU member state",
-            "reporter": True, "nuts": {"code": "HU", "label": "Magyarország"}},
+            "nuts": {"code": "HU", "label": "Magyarország"}},
+    # Reports in the data until 2020, so a REPORTED_BY edge exists.
+    "GBR": {"code": "GBR", "label": "United Kingdom", "description": None,
+            "nuts": None},
 }
 
 
@@ -64,8 +67,9 @@ class _Session:
 
     @staticmethod
     def _country(params):
+        """Evaluates the query's `c.code IN $members AS reporter`."""
         row = COUNTRIES.get(params["code"])
-        return [row] if row else []
+        return [{**row, "reporter": row["code"] in params["members"]}] if row else []
 
     @staticmethod
     def _labels(params):
@@ -74,8 +78,9 @@ class _Session:
         return [{"code": k, "label": names.get(k)} for k in params["codes"]]
 
     @staticmethod
-    def _all_countries(_params):
-        return [{k: row[k] for k in ("code", "label", "reporter")}
+    def _all_countries(params):
+        return [{"code": row["code"], "label": row["label"],
+                 "reporter": row["code"] in params["members"]}
                 for row in COUNTRIES.values()]
 
     def __enter__(self):
@@ -112,9 +117,9 @@ def api():
 
 
 def test_a_member_state_is_read_from_its_own_declarations():
-    flt = c.TradeFilter(COUNTRIES["DEU"], "import", year=2025, counterpart="CHN",
-                        product="27")
-    assert flt.hint == "USING INDEX f:TradeFlow(reporter)"
+    flt = c.TradeFilter({**COUNTRIES["DEU"], "reporter": True}, "import", year=2025,
+                        counterpart="CHN", product="27")
+    assert flt.hint == "USING INDEX f:TradeFlow(reporter, year)"
     assert flt.params == {"code": "DEU", "flow": "import", "year": 2025,
                           "counterpart": "CHN", "product": "27"}
     assert "f.partner = $counterpart" in flt.where
@@ -123,11 +128,21 @@ def test_a_member_state_is_read_from_its_own_declarations():
 
 def test_another_country_is_the_mirror_of_what_members_declared():
     """Russia's exports are what members say they imported from it."""
-    flt = c.TradeFilter(COUNTRIES["RUS"], "export", year=2025, counterpart="HUN")
-    assert flt.hint == "USING INDEX f:TradeFlow(partner)"
+    flt = c.TradeFilter({**COUNTRIES["RUS"], "reporter": False}, "export", year=2025,
+                        counterpart="HUN")
+    assert flt.hint == "USING INDEX f:TradeFlow(partner, year)"
     assert flt.params["flow"] == "import"
     assert "f.reporter = $counterpart" in flt.where
     assert flt.flow_of("import") == "export"
+
+
+def test_a_mirror_counts_todays_members_only():
+    """The UK's declarations until 2020 are not 'the EU' in a mirror, or
+    Brexit would read as a 2021 fall in every partner's trade with it."""
+    flt = c.TradeFilter({**COUNTRIES["RUS"], "reporter": False}, "export")
+    assert "f.reporter IN $members" in flt.where
+    assert "GBR" not in flt.params["members"] and len(flt.params["members"]) == 27
+    assert flt.hint == "USING INDEX f:TradeFlow(partner)"  # every year: no year index
 
 
 def test_months_published_and_the_latest_full_year():
@@ -198,6 +213,18 @@ def test_profile_of_a_mirror_country_swaps_the_flows(api):
     assert any("TradeFlow(partner)" in q for q, _ in session.queries)
 
 
+def test_the_uk_is_a_mirror_although_it_reported_until_2020(api):
+    session = _Session(years=[
+        {"y": 1994, "fl": "import", "v": 5.0, "q": 1},
+        {"y": 1994, "fl": "export", "v": 4.0, "q": 1},
+        {"y": 2025, "fl": "import", "v": 25.0, "q": 3}])
+    d = api(session).get("/countries/GBR").json()
+    assert d["perspective"] == "partner"
+    assert [y["year"] for y in d["years"]] == [1994, 2025]
+    assert all("GBR" not in p.get("members", ["GBR"])
+               for q, p in session.queries if "TradeFlow" in q and "f.year AS y" in q)
+
+
 def test_trade_table_defaults_to_the_latest_full_year(api):
     session = _Session(
         grouped=[{"k": "NLD", "v": 186.7, "q": 125, "months": _months(15.9, 14.2)},
@@ -247,7 +274,7 @@ def test_list_marks_member_states(api):
     by_code = {row["code"]: row for row in d["countries"]}
     assert by_code["DEU"]["reporter"] and by_code["DEU"]["iso2"] == "DE"
     assert by_code["RUS"]["iso2"] == "RU"
-    assert not by_code["RUS"]["reporter"]
+    assert not by_code["RUS"]["reporter"] and not by_code["GBR"]["reporter"]
 
 
 def test_answers_are_cached(api):
