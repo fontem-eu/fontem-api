@@ -33,16 +33,17 @@ from dataclasses import dataclass, field
 class DataDescription:  # pylint: disable=too-many-instance-attributes
     """One producer's public description of what it loads.
 
-    Nine fields rather than seven, deliberately. Each one answers a question a
-    reader actually asks — what, about what, how much of it, from where, how
-    often — and collapsing any of them into a free-text blob would put the
-    answer back in prose that nothing can check.
+    Eleven fields rather than seven, deliberately. Each one answers a question
+    a reader actually asks — what, about what, how much of it, from where, how
+    often, and who to credit — and collapsing any of them into a free-text blob
+    would put the answer back in prose that nothing can check.
 
-    Written for two readers who want different things: an assistant deciding
-    whether the platform can answer a question, and a person reading the
-    data-quality dashboard. Both are served by plain language, so ``summary``
-    and ``answers`` should avoid pipeline vocabulary — the user asking about
-    company ownership does not know what GLEIF is.
+    Written for three readers who want different things: an assistant deciding
+    whether the platform can answer a question, a person reading the
+    data-quality dashboard, and a visitor of the public data sources page, who
+    reads ``use`` and ``references``. All are served by plain language, so
+    ``summary`` and ``answers`` should avoid pipeline vocabulary — the user
+    asking about company ownership does not know what GLEIF is.
     """
 
     #: Matches ``log.batch(producer=...)`` exactly. The join key to etl_run
@@ -70,6 +71,13 @@ class DataDescription:  # pylint: disable=too-many-instance-attributes
     #: route a vague request to the right feed, and they double as eval
     #: material — a question listed here should be answerable.
     answers: tuple[str, ...] = field(default_factory=tuple)
+    #: For the public data sources page: what the platform does with the
+    #: data, and how it gets it (from where, how often, into what).
+    use: str = ""
+    #: The sources behind it, credited as their publishers ask. Each a dict:
+    #: name, publisher, maintainer, url, licence, licence_url, citation.
+    #: A key the publisher states nothing about is left out, never guessed.
+    references: tuple[dict, ...] = field(default_factory=tuple)
 
     def as_dict(self) -> dict:
         return {
@@ -82,4 +90,6 @@ class DataDescription:  # pylint: disable=too-many-instance-attributes
             "upstream": self.upstream,
             "update_freq": self.update_freq,
             "answers": list(self.answers),
+            "use": self.use,
+            "references": [dict(r) for r in self.references],
         }

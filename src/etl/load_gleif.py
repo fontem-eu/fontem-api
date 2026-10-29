@@ -53,6 +53,18 @@ DESCRIPTION = DataDescription(
         "The registered name, country and status of a company",
         "Whether two similarly named companies are the same legal entity",
     ),
+    use=("The registered identity of legal entities worldwide, which companies in every other "
+         "dataset are matched against. GLEIF's Level 1 concatenated file is read weekly into the "
+         "graph."),
+    references=(
+        {
+            "name": "LEI data, Level 1 (who is who), GLEIF concatenated file",
+            "publisher": "Global Legal Entity Identifier Foundation (GLEIF)",
+            "url": "https://www.gleif.org/en/lei-data/gleif-concatenated-file",
+            "licence": "CC0 1.0",
+            "licence_url": "https://www.gleif.org/en/meta/lei-data-terms-of-use",
+        },
+    ),
 )
 
 

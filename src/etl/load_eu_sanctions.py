@@ -72,6 +72,19 @@ DESCRIPTION = DataDescription(
     answers=(
         "Whether a person or entity is under EU sanctions, and since when",
     ),
+    use=("Persons and entities under EU financial sanctions, matched to companies. The "
+         "consolidated list is read daily into the graph."),
+    references=(
+        {
+            "name": ("Consolidated list of persons, groups and entities subject to EU financial "
+                     "sanctions (Financial Sanctions Files)"),
+            "publisher": ("European Commission, Directorate-General for Financial Stability, "
+                          "Financial Services and Capital Markets Union (DG FISMA)"),
+            "url": "https://webgate.ec.europa.eu/fsd/fsf",
+            "licence": "European Commission reuse notice (Decision 2011/833/EU)",
+            "licence_url": "https://eur-lex.europa.eu/eli/dec/2011/833/oj",
+        },
+    ),
 )
 
 

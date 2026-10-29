@@ -50,6 +50,17 @@ DESCRIPTION = DataDescription(
         "Who owns a company, and what it owns",
         "Whether two companies share a corporate parent",
     ),
+    use=("Who owns whom: parent and subsidiary links between legal entities, behind the ownership"
+         " views. GLEIF's Level 2 relationship file is read weekly into the graph."),
+    references=(
+        {
+            "name": "LEI data, Level 2 (who owns whom), GLEIF concatenated file",
+            "publisher": "Global Legal Entity Identifier Foundation (GLEIF)",
+            "url": "https://www.gleif.org/en/lei-data/gleif-concatenated-file",
+            "licence": "CC0 1.0",
+            "licence_url": "https://www.gleif.org/en/meta/lei-data-terms-of-use",
+        },
+    ),
 )
 
 

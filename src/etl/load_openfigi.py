@@ -74,6 +74,24 @@ DESCRIPTION = DataDescription(
     upstream="OpenFIGI",
     update_freq="weekly",
     answers=(),
+    use=("Tickers and FIGI identifiers for instruments already in the graph, and the ISINs of a "
+         "company's LEI. OpenFIGI's mapping API and GLEIF's LEI-to-ISIN API are queried weekly."),
+    references=(
+        {
+            "name": "OpenFIGI API",
+            "publisher": "Bloomberg Finance L.P.",
+            "url": "https://www.openfigi.com/",
+            "licence": "FIGI identifiers dedicated to the public domain",
+            "licence_url": "https://www.openfigi.com/docs/terms-of-service",
+        },
+        {
+            "name": "GLEIF API (LEI to ISIN)",
+            "publisher": "Global Legal Entity Identifier Foundation (GLEIF)",
+            "url": "https://www.gleif.org/en/lei-data/gleif-api",
+            "licence": "CC0 1.0",
+            "licence_url": "https://www.gleif.org/en/meta/lei-data-terms-of-use",
+        },
+    ),
 )
 
 

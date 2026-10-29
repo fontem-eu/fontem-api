@@ -45,6 +45,19 @@ DESCRIPTION = DataDescription(
     answers=(
         "Which ticker belongs to a US company",
     ),
+    use=("US listed companies and their tickers. SEC EDGAR's company submissions are fetched to "
+         "storage and loaded weekly into the graph."),
+    references=(
+        {
+            "name": "SEC EDGAR submissions API",
+            "publisher": "U.S. Securities and Exchange Commission (SEC)",
+            "url": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+            "licence": ("Public information; may be copied or further distributed without the "
+                        "SEC's permission"),
+            "licence_url": "https://www.sec.gov/about/privacy-information",
+            "citation": "Please consider appropriate citation to the SEC as the source.",
+        },
+    ),
 )
 
 

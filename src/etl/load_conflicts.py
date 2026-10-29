@@ -112,6 +112,52 @@ DESCRIPTION = DataDescription(
         "Which governments sent troops to support a side in the war in Yemen",
         "Which territorial changes involved Ukraine",
     ),
+    use=("The armed conflicts and territorial changes marked on country timelines, with the "
+         "countries on each side. UCDP's newest release and the COW data set are read monthly, "
+         "each by its own job, through the event log into the graph; the codelist turns their "
+         "country codes and names into ISO codes."),
+    references=(
+        {
+            "name": "UCDP/PRIO Armed Conflict Dataset, version 26.1",
+            "publisher": ("Uppsala Conflict Data Program (UCDP), Department of Peace and Conflict"
+                          " Research, Uppsala University, with the Peace Research Institute Oslo "
+                          "(PRIO)"),
+            "maintainer": "Therese Pettersson (compiler of version 26.1)",
+            "url": "https://ucdp.uu.se/downloads/",
+            "licence": "CC BY 4.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "citation": ("Shawn Davies, Therése Pettersson, Magnus Öberg, Organized violence "
+                         "1989–2025, and violent political protests, Journal of Peace Research, "
+                         "2026. https://doi.org/10.1093/jopres/xjag046. Gleditsch, Nils Petter, "
+                         "Peter Wallensteen, Mikael Eriksson, Margareta Sollenberg, and Håvard "
+                         "Strand (2002) Armed Conflict 1946-2001: A New Dataset. Journal of Peace"
+                         " Research 39(5)."),
+        },
+        {
+            "name": "Territorial Change, v6 (1816–2018)",
+            "publisher": "The Correlates of War Project",
+            "maintainer": "Steven V. Miller, Clemson University (host, COW Data Hosting Program)",
+            "url": "https://correlatesofwar.org/data-sets/territorial-change/",
+            "licence": ("COW data may be used provided it is properly cited and access is not "
+                        "charged for"),
+            "licence_url": "https://correlatesofwar.org/faq/",
+            "citation": ("Tir, Jaroslav, Philip Schafer, Paul Diehl, and Gary Goertz. 1998. "
+                         "“Territorial Changes, 1816-1996: Procedures and Data”, Conflict "
+                         "Management and Peace Science 16:89-97."),
+        },
+        {
+            "name": "countrycode codelist",
+            "publisher": "Vincent Arel-Bundock, Nils Enevoldsen and CJ Yetman",
+            "maintainer": "Vincent Arel-Bundock",
+            "url": "https://vincentarelbundock.github.io/countrycode/",
+            "licence": "GPL-3",
+            "licence_url": "https://github.com/vincentarelbundock/countrycode/blob/main/r/LICENSE",
+            "citation": ("Arel-Bundock, Vincent, Nils Enevoldsen, and CJ Yetman, (2018). "
+                         "countrycode: An R package to convert country names and country codes. "
+                         "Journal of Open Source Software, 3(28), 848, "
+                         "https://doi.org/10.21105/joss.00848"),
+        },
+    ),
 )
 
 logger = logging.getLogger(__name__)

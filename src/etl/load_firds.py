@@ -61,6 +61,19 @@ DESCRIPTION = DataDescription(
     answers=(
         "Which venue an instrument trades on, and under which ISIN",
     ),
+    use=("Reference data of financial instruments traded in the EU: ISINs, issuers and trading "
+         "venues. ESMA's FIRDS files are read daily into the graph."),
+    references=(
+        {
+            "name": "Financial Instruments Reference Data System (FIRDS)",
+            "publisher": "European Securities and Markets Authority (ESMA)",
+            "url": ("https://registers.esma.europa.eu/publication/searchRegister?core=esma_regist"
+                    "ers_firds"),
+            "licence": ("ESMA registers legal notice: reproduction authorised provided the source"
+                        " is acknowledged, and a transformation is stated"),
+            "licence_url": "https://registers.esma.europa.eu/publication/legalNoticePage",
+        },
+    ),
 )
 
 

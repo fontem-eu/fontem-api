@@ -62,6 +62,18 @@ DESCRIPTION = DataDescription(
     answers=(
         "What category of goods or services a contract covers",
     ),
+    use=("Names what each public contract buys. The CPV codelist is read from the Publications "
+         "Office's eForms SDK and loaded into the graph when it changes."),
+    references=(
+        {
+            "name": "Common Procurement Vocabulary (CPV 2008)",
+            "publisher": "Publications Office of the European Union",
+            "maintainer": ("Directorate-General for Internal Market, Industry, Entrepreneurship "
+                           "and SMEs (DG GROW)"),
+            "url": ("https://op.europa.eu/en/web/eu-vocabularies/dataset/-/resource?uri=http://pu"
+                    "blications.europa.eu/resource/dataset/cpv"),
+        },
+    ),
 )
 
 

@@ -48,6 +48,20 @@ DESCRIPTION = DataDescription(
     answers=(
         "How a company scores on climate disclosure",
     ),
+    use=("Companies' climate disclosure scores, on company profiles. CDP's open data portal "
+         "dataset is read quarterly into the graph."),
+    references=(
+        {
+            "name": "CDP Open Data Portal: Company scores",
+            "publisher": "CDP Worldwide",
+            "url": "https://data.cdp.net/",
+            "licence": "CDP Open Data Portal Terms of Use and License",
+            "licence_url": ("https://cdn.cdp.net/cdp-production/comfy/cms/files/files/000/009/099"
+                            "/original/CDP_Open_Data_Portal_Terms_of_Use_and_License_JE_WIP__1203"
+                            "24.pdf"),
+            "citation": "CDP",
+        },
+    ),
 )
 
 
