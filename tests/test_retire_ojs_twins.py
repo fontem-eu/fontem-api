@@ -8,21 +8,21 @@ from src.etl.retire_ojs_twins import IRI, retire, skip_reason
 OJS = "2019/S 200-484950"
 
 
-def _row(nid=OJS, homes=1, contract_key=OJS, notices=1, held=True):
-    return {"nid": nid, "homes": homes, "contract_key": contract_key,
-            "notices": notices, "held": held}
+def _row(nid=OJS, contract_key=OJS, notices=None, held=True):
+    return {"nid": nid, "contract_key": contract_key,
+            "notices": [nid] if notices is None else notices, "held": held}
 
 
 def test_a_reference_with_its_twin_and_nothing_else_is_retired():
     assert skip_reason(_row(), held=True) is None
+    # What replaying the 2011-2013 backfill events builds: no key, no notice.
+    assert skip_reason(_row(contract_key=None, notices=[]), held=True) is None
 
 
 def test_anything_off_the_expected_shape_is_left_alone():
     assert skip_reason(_row(), held=False) == "no_twin"
-    assert skip_reason(_row(homes=0, contract_key=None, notices=0), held=True) == "no_contract"
-    assert skip_reason(_row(homes=2), held=True) == "several_contracts"
     assert skip_reason(_row(contract_key="484950-2019"), held=True) == "contract_keyed_otherwise"
-    assert skip_reason(_row(notices=2), held=True) == "contract_has_other_notices"
+    assert skip_reason(_row(notices=[OJS, "M1"]), held=True) == "contract_has_other_notices"
     assert skip_reason(_row(nid="484950-2019"), held=True) == "not_a_reference"
 
 

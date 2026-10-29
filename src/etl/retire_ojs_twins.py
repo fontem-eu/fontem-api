@@ -7,21 +7,22 @@ which is how the loader names them since. Each became a contract, both are
 current, and every total counted both: on prod 1,598,904 of the 1,598,916
 reference-keyed contracts had such a twin (2026-10-29).
 
-This job emits one RetireContractNotice per reference whose notice has
+This job emits one RetireContractNotice per reference-keyed contract of
 the expected shape, on the IRI the backfill used, so a replay of the log
 ends without it. The sinks remove the notice and its contract, and leave
-the publication-number twin, buyers and suppliers. A notice is retired
+the publication-number twin, buyers and suppliers. A contract is retired
 only when
 
 - its twin is held: a :Notice, or a contract's current notice, under the
   publication number (the graph sink checks this again);
-- it belongs to exactly one contract, keyed by the reference too;
-- that contract has no other notice.
+- it is keyed by the reference, or by nothing (what replaying the
+  2011-2013 backfill events builds: no key and no :Notice);
+- no notice but the reference itself belongs to it.
 
 Anything else is counted by reason and left alone; ``--dry-run`` reports
 the counts and lands nothing.
 
-The scan pages by notice id within each year's reference prefix and never
+The scan pages by contract id within each year's reference prefix and never
 depends on the sinks having applied what it emitted, so a re-run emits
 again only what is still in the graph (a second retirement of a notice
 already gone changes nothing).
@@ -56,17 +57,12 @@ IRI = "http://data.fontem.eu/id/Contract/{}"
 YEARS = tuple(range(2011, 2025))
 
 _PAGE = """
-MATCH (n:Notice)
-WHERE n.ted_notice_id STARTS WITH $prefix AND n.ted_notice_id > $after
-WITH n ORDER BY n.ted_notice_id LIMIT $limit
-OPTIONAL MATCH (n)-[:NOTICE_OF]->(home:Contract)
-WITH n, collect(home) AS homes
-WITH n, homes, CASE WHEN size(homes) = 1 THEN homes[0] END AS ct
-RETURN n.ted_notice_id AS nid,
-       size(homes) AS homes,
-       ct.contract_key AS contract_key,
-       CASE WHEN ct IS NULL THEN 0
-            ELSE COUNT { MATCH (:Notice)-[:NOTICE_OF]->(ct) } END AS notices
+MATCH (c:Contract)
+WHERE c.ted_notice_id STARTS WITH $prefix AND c.ted_notice_id > $after
+WITH c ORDER BY c.ted_notice_id LIMIT $limit
+OPTIONAL MATCH (n:Notice)-[:NOTICE_OF]->(c)
+RETURN c.ted_notice_id AS nid, c.contract_key AS contract_key,
+       collect(n.ted_notice_id) AS notices
 ORDER BY nid
 """
 
@@ -84,11 +80,9 @@ def skip_reason(row: dict, held: bool) -> str | None:
         return "not_a_reference"
     if not held:
         return "no_twin"
-    if row["homes"] != 1:
-        return "no_contract" if row["homes"] == 0 else "several_contracts"
-    if row["contract_key"] != row["nid"]:
+    if row["contract_key"] not in (None, row["nid"]):
         return "contract_keyed_otherwise"
-    if row["notices"] != 1:
+    if any(notice != row["nid"] for notice in row["notices"]):
         return "contract_has_other_notices"
     return None
 
