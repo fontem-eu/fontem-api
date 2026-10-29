@@ -135,3 +135,8 @@ def test_sitemap_limits_cover_every_ranked_kind():
     from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
     for kind in ("company", "authority", "eu_cohesion", "contract"):
         assert sitemap_lists.PER_COUNTRY[kind] > 0
+
+
+def test_sitemap_lists_skip_contract_ids_the_page_route_cannot_address():
+    from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
+    assert "strpos(entity_id, '/') = 0" in sitemap_lists._REBUILD  # pylint: disable=protected-access

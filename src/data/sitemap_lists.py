@@ -73,6 +73,9 @@ WITH picked AS (
   FROM search.entity_lex
   WHERE entity_type = 'contract' AND country = ANY(%(countries)s)
     AND value_eur IS NOT NULL
+    -- Pre-2014 OJ S references ("2017/S 153-317645") cannot be addressed
+    -- by the page route, whose id is one path segment; don't advertise them.
+    AND strpos(entity_id, '/') = 0
 ), lobbyists AS (
   SELECT entity_type, ''::text AS country, entity_id,
          row_number() OVER (ORDER BY importance DESC, entity_id) AS pos
