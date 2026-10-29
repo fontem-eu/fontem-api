@@ -60,6 +60,7 @@ def test_the_war_in_ukraine_has_its_episode_and_supporting_government(conflicts)
                            ("PRK", "A", False): [2024, 2025]}
     assert {p["country"]: p["gwno"] for p in war["participants"]} == {
         "RUS": 365, "UKR": 369, "PRK": 731}
+    assert war["side_b_names"] == ["Government of Ukraine"] * 4
 
 
 def test_a_supporting_government_is_a_participant_in_its_years(conflicts):

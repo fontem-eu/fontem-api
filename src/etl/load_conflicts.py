@@ -292,7 +292,8 @@ def _conflict(cid: int, years: list[dict], crosswalk: Crosswalk, stats: dict) ->
         region=last["region"] or None,
         start_date=years[0]["start_date"] or None,
         start_precision=_int(years[0]["start_prec"]),
-        years={int(r["year"]): (int(r["intensity_level"]), int(r["type_of_conflict"]))
+        years={int(r["year"]): (int(r["intensity_level"]), int(r["type_of_conflict"]),
+                                r["side_a"], r["side_b"])
                for r in years},
         episodes=_episodes(years),
         participants=_participants(years, crosswalk, stats),

@@ -75,6 +75,26 @@ def test_a_government_that_joined_later_is_dated_by_its_year():
     assert event["years"] == [2024, 2025]
 
 
+def test_an_event_names_the_sides_of_the_years_the_country_took_part():
+    """UCDP 230 (Yemen) is one episode from 2008 with a different armed
+    group on side B by 2025; Yemen's event, dated 2008, names 2008's."""
+    row = _ukraine_war(
+        id=230, side_a="Government of Yemen (North Yemen)",
+        side_b="Forces of the Presidential Leadership Council",
+        years=[2008, 2025], intensity=[2, 2], types=[3, 3],
+        side_a_names=["Government of Yemen (North Yemen)"] * 2,
+        side_b_names=["Ansarallah", "Forces of the Presidential Leadership Council"],
+        starts=["2008-07-16"], start_precisions=[1], ends=[""],
+        party="Government of Yemen (North Yemen)", role_years=[2008, 2025])
+    events = ev.conflict_events([row])
+    assert [(e["date"], e["side_b"]) for e in events] == [("2008-07-16", "Ansarallah")]
+
+
+def test_a_conflict_without_yearly_names_uses_the_newest_years():
+    events = ev.conflict_events([_ukraine_war()])
+    assert events[0]["side_b"] == "Government of Ukraine"
+
+
 def test_a_territorial_change_names_the_other_side():
     events = ev.change_events([{"role": "LOST_BY", "t": {
         "change_id": 890, "year": 2014, "month": 3, "procedure": 1,

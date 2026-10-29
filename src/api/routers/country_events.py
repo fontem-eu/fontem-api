@@ -76,6 +76,7 @@ _CONFLICTS = (
     "c.location AS location, c.territory_name AS territory, "
     "c.incompatibility AS incompatibility, c.years AS years, "
     "c.intensity_levels AS intensity, c.conflict_types AS types, "
+    "c.side_a_names AS side_a_names, c.side_b_names AS side_b_names, "
     "c.episode_starts AS starts, c.episode_start_precisions AS start_precisions, "
     "c.episode_ends AS ends, c.version AS version, "
     "type(r) AS role, r.name AS party, r.years AS role_years")
@@ -109,12 +110,24 @@ def _episode_years(years: list[int], start: str, end: str) -> list[int]:
     return [y for y in years if first <= y <= last]
 
 
+def _sides(row: dict) -> dict[int, tuple[str, str]]:
+    """Each year's primary parties; the newest year's for a conflict loaded
+    before the loader carried them."""
+    names = list(zip(row.get("side_a_names") or [], row.get("side_b_names") or []))
+    if len(names) != len(row["years"]):
+        names = [(row["side_a"], row["side_b"])] * len(row["years"])
+    return dict(zip(row["years"], names))
+
+
 def conflict_events(rows: list[dict]) -> list[dict[str, Any]]:
-    """One event per conflict episode and role the country had in it."""
+    """One event per conflict episode and role the country had in it, its
+    sides named as of the country's first year in it: side B of a long
+    intrastate episode is whoever fought that year."""
     events = []
     for row in rows:
         side, primary = _ROLES[row["role"]]
         kind = dict(zip(row["years"], zip(row["intensity"], row["types"])))
+        sides = _sides(row)
         for start, precision, end in zip(row["starts"], row["start_precisions"], row["ends"]):
             episode = _episode_years(row["years"], start, end)
             taking_part = sorted(set(episode) & set(row["role_years"]))
@@ -127,7 +140,7 @@ def conflict_events(rows: list[dict]) -> list[dict[str, Any]]:
                 "precision": precision if from_start else None,
                 "end_date": end or None,
                 "conflict_id": row["id"],
-                "side_a": row["side_a"], "side_b": row["side_b"],
+                "side_a": sides[taking_part[0]][0], "side_b": sides[taking_part[0]][1],
                 "location": row["location"], "territory": row["territory"],
                 "incompatibility": row["incompatibility"],
                 "side": side, "primary": primary, "party": row["party"],
