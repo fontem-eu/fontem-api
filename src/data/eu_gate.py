@@ -7,9 +7,18 @@ countries on Eurostat's coverage (incl. Kosovo), the European
 micro-states, and the UK (config toggle; drop ``GB`` from
 ``EU_GATE_COUNTRIES`` to exclude).
 
-Verified search crawlers are exempt so the platform stays indexable:
-exemption is by source IP against the engines' published ranges
-(vendor/crawler_ranges/), never by User-Agent.
+Verified crawlers are exempt so the platform stays visible to search
+engines and to the LLMs that read the web for people (owner decision
+2026-10-29: "make ourselves visible"). Verification is never by
+User-Agent alone, which anyone can type:
+
+* by source IP against the ranges the operators publish
+  (``CRAWLER_SOURCES``; vendored under vendor/crawler_ranges/ and
+  refreshed from the operators in the background);
+* for Common Crawl, whose range list was unreachable when this was
+  written, by forward-confirmed reverse DNS — the PTR must sit under
+  the operator's domain AND resolve back to the same address. The
+  User-Agent only decides whether that lookup is worth making.
 
 Fail-open by design: unknown IP, missing header or an unreadable
 GeoIP database admits the request — an mmdb hiccup must degrade to
@@ -19,10 +28,18 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
+import socket
 import threading
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from src.data import geo_ip
+
+log = logging.getLogger(__name__)
 
 _RANGES_DIR = os.environ.get(
     "CRAWLER_RANGES_DIR", os.path.join("vendor", "crawler_ranges"))
@@ -38,36 +55,120 @@ _CANDIDATES = "AL BA GE MD ME MK RS TR UA XK"
 # UK: deliberate inclusion (owner-flagged toggle)
 _DEFAULT_COUNTRIES = f"{_EU27} {_EFTA_MICRO} {_CANDIDATES} GB"
 
+_GOOGLE = "https://developers.google.com/static/search/apis/ipranges"
+
+#: Published crawler ranges, all in Google's ``{"prefixes": [{"ipv4Prefix"
+#: | "ipv6Prefix": cidr}]}`` shape. The key is the vendored file's name;
+#: a ``None`` URL is a list that has no machine-readable source and is
+#: maintained by hand (see vendor/crawler_ranges/README.md).
+CRAWLER_SOURCES: dict[str, str | None] = {
+    "googlebot": f"{_GOOGLE}/googlebot.json",
+    "google-special-crawlers": f"{_GOOGLE}/special-crawlers.json",
+    "google-user-triggered-fetchers": f"{_GOOGLE}/user-triggered-fetchers.json",
+    "google-user-triggered-fetchers-google":
+        f"{_GOOGLE}/user-triggered-fetchers-google.json",
+    "bingbot": "https://www.bing.com/toolbox/bingbot.json",
+    "openai-gptbot": "https://openai.com/gptbot.json",
+    "openai-searchbot": "https://openai.com/searchbot.json",
+    "openai-chatgpt-user": "https://openai.com/chatgpt-user.json",
+    "perplexitybot": "https://www.perplexity.com/perplexitybot.json",
+    "perplexity-user": "https://www.perplexity.com/perplexity-user.json",
+    "applebot": "https://search.developer.apple.com/applebot.json",
+    "duckduckbot": "https://duckduckgo.com/duckduckbot.json",
+    # Claude's web fetch / web search / MCP calls. Documented as a page,
+    # not a JSON feed: https://docs.anthropic.com/en/api/ip-addresses
+    "anthropic": None,
+}
+
+#: Crawlers verified by forward-confirmed reverse DNS: a User-Agent token
+#: (lower case) and the PTR suffixes its operator documents.
+RDNS_CRAWLERS: dict[str, tuple[str, ...]] = {
+    "ccbot": (".crawl.commoncrawl.org",),
+}
+
+#: How often the published lists are re-read. 0 disables the refresh and
+#: leaves the vendored snapshot in force (tests; air-gapped runs).
+_REFRESH_S = float(os.environ.get("CRAWLER_RANGES_REFRESH_S", "43200"))
+_FETCH_TIMEOUT_S = 20.0
+_RDNS_TIMEOUT_S = 2.0
+_RDNS_TTL_S = 86400.0
+_RDNS_CACHE_MAX = 10_000
+
 
 def allowed_countries() -> frozenset[str]:
     raw = os.environ.get("EU_GATE_COUNTRIES", _DEFAULT_COUNTRIES)
     return frozenset(c.strip().upper() for c in raw.replace(",", " ").split())
 
 
-_networks: list | None = None  # pylint: disable=invalid-name  # cache slot
-_networks_lock = threading.Lock()
+def _parse(data: dict) -> list:
+    nets = []
+    for prefix in data.get("prefixes", []):
+        cidr = prefix.get("ipv4Prefix") or prefix.get("ipv6Prefix")
+        if cidr:
+            nets.append(ipaddress.ip_network(cidr, strict=False))
+    return nets
 
 
-def _crawler_networks() -> list:
-    global _networks  # pylint: disable=global-statement
-    if _networks is not None:
-        return _networks
-    with _networks_lock:
-        if _networks is None:
-            nets = []
-            for fname in ("googlebot.json", "bingbot.json"):
-                try:
-                    with open(os.path.join(_RANGES_DIR, fname),
-                              encoding="utf-8") as fh:
-                        data = json.load(fh)
-                    for prefix in data.get("prefixes", []):
-                        cidr = (prefix.get("ipv4Prefix")
-                                or prefix.get("ipv6Prefix"))
-                        if cidr:
-                            nets.append(ipaddress.ip_network(cidr))
-                except (OSError, ValueError):
-                    continue  # a missing list narrows the exemption, only
-            _networks = nets
+def _load_vendored(name: str) -> list:
+    try:
+        with open(os.path.join(_RANGES_DIR, f"{name}.json"), encoding="utf-8") as fh:
+            return _parse(json.load(fh))
+    except (OSError, ValueError):
+        return []  # a missing list narrows the exemption, only
+
+
+def _fetch(url: str) -> list:
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; dargle-eu-gate/1.0; +https://dargle.eu)"})
+    # Fixed https URLs from CRAWLER_SOURCES, never caller input.
+    with urllib.request.urlopen(req, timeout=_FETCH_TIMEOUT_S) as res:  # nosec B310
+        return _parse(json.load(res))
+
+
+_lock = threading.Lock()
+_by_source: dict[str, list] | None = None  # pylint: disable=invalid-name  # cache slot
+_networks: tuple = ()  # pylint: disable=invalid-name  # flattened view of _by_source
+_refreshed_at = 0.0  # pylint: disable=invalid-name
+_refreshing = False  # pylint: disable=invalid-name
+
+
+def _refresh() -> None:
+    """Re-read every published list; keep the previous copy of any that fails."""
+    global _networks, _refreshed_at, _refreshing  # pylint: disable=global-statement
+    try:
+        fresh = dict(_by_source or {})
+        for name, url in CRAWLER_SOURCES.items():
+            if not url:
+                continue
+            try:
+                nets = _fetch(url)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                log.warning("eu-gate: %s ranges not refreshed: %s", name, exc)
+                continue
+            if nets:
+                fresh[name] = nets
+        with _lock:
+            _by_source.update(fresh)
+            _networks = tuple(n for nets in _by_source.values() for n in nets)
+    finally:
+        _refreshed_at = time.monotonic()
+        _refreshing = False
+
+
+def _crawler_networks() -> tuple:
+    global _by_source, _networks, _refreshed_at, _refreshing  # pylint: disable=global-statement
+    if _by_source is None:
+        with _lock:
+            if _by_source is None:
+                _by_source = {name: _load_vendored(name) for name in CRAWLER_SOURCES}
+                _networks = tuple(n for nets in _by_source.values() for n in nets)
+                # The snapshot counts as fresh for one interval, so a pod that
+                # starts does not hit a dozen hosts before serving anything.
+                _refreshed_at = time.monotonic()
+    stale = time.monotonic() - _refreshed_at > _REFRESH_S
+    if _REFRESH_S > 0 and stale and not _refreshing:
+        _refreshing = True
+        threading.Thread(target=_refresh, name="eu-gate-ranges", daemon=True).start()
     return _networks
 
 
@@ -79,13 +180,51 @@ def is_verified_crawler(ip: str) -> bool:
     return any(addr in net for net in _crawler_networks())
 
 
-def is_allowed(ip: str | None) -> bool:
-    """Gate decision for one client IP. None/unknown fails open."""
+_rdns_cache: dict[str, tuple[bool, float]] = {}
+_rdns_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="eu-gate-rdns")
+
+
+def _forward_confirmed(ip: str, suffixes: tuple[str, ...]) -> bool:
+    host = socket.gethostbyaddr(ip)[0].lower().rstrip(".")
+    if not host.endswith(suffixes):
+        return False
+    return ip in {info[4][0] for info in socket.getaddrinfo(host, None)}
+
+
+def is_rdns_verified_crawler(ip: str, user_agent: str | None) -> bool:
+    """Forward-confirmed reverse DNS for crawlers without a range list.
+
+    The User-Agent only picks which domain to expect; a spoofed one costs
+    a lookup and fails it. Answers are cached per address for a day,
+    misses included, so a crawler's burst costs one lookup.
+    """
+    ua = (user_agent or "").lower()
+    suffixes = next((s for token, s in RDNS_CRAWLERS.items() if token in ua), None)
+    if not suffixes:
+        return False
+    now = time.monotonic()
+    hit = _rdns_cache.get(ip)
+    if hit and now - hit[1] < _RDNS_TTL_S:
+        return hit[0]
+    try:
+        ok = _rdns_pool.submit(_forward_confirmed, ip, suffixes).result(_RDNS_TIMEOUT_S)
+    except (OSError, FutureTimeout):
+        ok = False
+    if len(_rdns_cache) >= _RDNS_CACHE_MAX:
+        _rdns_cache.clear()
+    _rdns_cache[ip] = (ok, now)
+    return ok
+
+
+def is_allowed(ip: str | None, user_agent: str | None = None) -> bool:
+    """Gate decision for one client IP. None/unknown fails open.
+
+    Country first: almost every request is European, and the mmdb lookup
+    is one read where the crawler lists are a few thousand prefixes.
+    """
     if not ip:
         return True
-    if is_verified_crawler(ip):
-        return True
     country = geo_ip.country_for(ip)
-    if country is None:
+    if country is None or country in allowed_countries():
         return True
-    return country in allowed_countries()
+    return is_verified_crawler(ip) or is_rdns_verified_crawler(ip, user_agent)

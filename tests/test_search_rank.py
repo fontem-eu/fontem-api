@@ -104,3 +104,39 @@ def test_main_waits_for_the_backfill_before_ranking(monkeypatch):
     assert sr.main([]) == 0
     assert not called
     assert "backfill in progress" in sr.LAST_SUMMARY
+
+
+def test_main_picks_the_sitemap_lists_after_the_ranks(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    order = []
+    monkeypatch.setattr(sr, "backfill", lambda *a: True)
+    monkeypatch.setattr(sr, "prewarm", lambda *a: order.append("prewarm") or 0)
+    monkeypatch.setattr(sr, "ranks", lambda *a: order.append("ranks") or {
+        "entities_with_links": 1, "clusters": 1, "rows_changed": 1, "duration_s": 1})
+    monkeypatch.setattr(sr, "sitemaps", lambda *a: order.append("sitemaps") or {
+        "entries": {"company": 2, "contract": 3}, "duration_s": 1})
+    assert sr.main([]) == 0
+    assert order == ["ranks", "prewarm", "sitemaps"]
+    assert "sitemaps: 5 pages" in sr.LAST_SUMMARY
+
+
+def test_sitemaps_only_leaves_the_ranks_alone(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    monkeypatch.setattr(sr, "ranks", lambda *a: pytest.fail("ranks ran"))
+    monkeypatch.setattr(sr, "backfill", lambda *a: pytest.fail("backfill ran"))
+    monkeypatch.setattr(sr, "sitemaps", lambda *a: {"entries": {"company": 2}, "duration_s": 1})
+    assert sr.main(["--sitemaps-only"]) == 0
+    assert sr.LAST_SUMMARY.startswith("sitemaps:")
+
+
+def test_sitemap_limits_cover_every_ranked_kind():
+    # A kind in the SQL without a limit would compare pos to NULL and
+    # silently publish nothing of it.
+    from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
+    for kind in ("company", "authority", "eu_cohesion", "contract"):
+        assert sitemap_lists.PER_COUNTRY[kind] > 0
+
+
+def test_sitemap_lists_skip_contract_ids_the_page_route_cannot_address():
+    from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
+    assert "strpos(entity_id, '/') = 0" in sitemap_lists._REBUILD  # pylint: disable=protected-access

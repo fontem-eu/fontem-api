@@ -29,6 +29,10 @@ Nightly, in two steps (deployment-etl/templates/cronjob-search-rank.yaml):
    only the rows whose rank changed. ``lex_state['ranks']`` records when;
    /search/health reports its age and Uptime Kuma alerts past 30 hours.
 
+3. **Sitemaps.** With the ranks fresh, the entity pages each sitemap shard
+   advertises are picked in one pass into ``search.sitemap_entry``
+   (src/data/sitemap_lists.py); ``lex_state['sitemaps']`` records when.
+
 Reads the graph read-only, in pages of nodes ordered by their key, each
 page one short transaction (prod's transaction timeout is 90 s).
 
@@ -36,6 +40,7 @@ Usage:
     python -m src.etl.search_rank                  # backfill if needed, then ranks
     python -m src.etl.search_rank --backfill-only
     python -m src.etl.search_rank --ranks-only
+    python -m src.etl.search_rank --sitemaps-only
 """
 from __future__ import annotations
 
@@ -52,6 +57,8 @@ from typing import Iterable, Iterator
 
 import psycopg
 from neo4j import GraphDatabase, READ_ACCESS
+
+from src.data import sitemap_lists
 
 logger = logging.getLogger(__name__)
 
@@ -489,11 +496,28 @@ def ranks(dsn: str, page: int) -> dict:
     return state
 
 
+def sitemaps(dsn: str) -> dict:
+    """Re-pick the sitemap lists from the current ranks; returns the state."""
+    started = time.monotonic()
+    with psycopg.connect(dsn) as conn:
+        counts = sitemap_lists.rebuild(conn)
+        state = {
+            "computed_at": _now_iso(),
+            "entries": counts,
+            "duration_s": round(time.monotonic() - started, 1),
+        }
+        _set_state(conn, "sitemaps", state)
+        conn.commit()
+    return state
+
+
 def main(argv: list[str] | None = None) -> int:
     global LAST_SUMMARY  # pylint: disable=global-statement
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--backfill-only", action="store_true")
     parser.add_argument("--ranks-only", action="store_true")
+    parser.add_argument("--sitemaps-only", action="store_true",
+                        help="re-pick the sitemap lists from the ranks already stored")
     parser.add_argument("--chunk-blocks", type=int, default=20_000,
                         help="big-table blocks copied per backfill transaction")
     parser.add_argument("--max-backfill-minutes", type=float, default=120.0,
@@ -504,6 +528,12 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(message)s")
     dsn = _dsn()
+
+    if args.sitemaps_only:
+        state = sitemaps(dsn)
+        LAST_SUMMARY = f"sitemaps: {state['entries']} in {state['duration_s']} s"
+        logger.info(LAST_SUMMARY)
+        return 0
 
     done = True
     if not args.ranks_only:
@@ -523,6 +553,10 @@ def main(argv: list[str] | None = None) -> int:
     LAST_SUMMARY = (f"ranks: {state['entities_with_links']} linked entities, "
                     f"{state['clusters']} clusters, {state['rows_changed']} rows changed "
                     f"in {state['duration_s']} s")
+    # After the prewarm: the one pass reads the whole thin table, which is
+    # cheap only while it is cached.
+    picked = sitemaps(dsn)
+    LAST_SUMMARY += f"; sitemaps: {sum(picked['entries'].values())} pages"
     logger.info(LAST_SUMMARY)
     return 0
 
