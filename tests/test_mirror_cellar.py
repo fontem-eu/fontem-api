@@ -4,6 +4,8 @@ import gzip
 import json
 from datetime import date
 
+import httpx
+
 from src.etl.legislative import mirror_cellar as mc
 
 
@@ -148,3 +150,17 @@ def test_failed_export_keeps_the_previous_artifact(tmp_path):
     except RuntimeError:
         pass
     assert mc.verified_artifact(tmp_path, "2026-10")["triples"] == 1
+
+
+def test_a_transient_406_is_asked_again(monkeypatch):
+    """CELLAR answered one CONSTRUCT 406 in prod and 200 when asked again."""
+    answers = iter([httpx.Response(406), httpx.Response(200, text="<a> <b> <c> .")])
+    monkeypatch.setattr(mc.time, "sleep", lambda _s: None)
+
+    class _Client:
+        def post(self, *_a, **_k):
+            r = next(answers)
+            r.request = httpx.Request("POST", mc.CELLAR_SPARQL)
+            return r
+
+    assert mc._cellar_post(_Client(), {"query": "q"}, {}).status_code == 200  # pylint: disable=protected-access

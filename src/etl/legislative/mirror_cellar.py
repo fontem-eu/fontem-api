@@ -94,6 +94,12 @@ WHERE {{ VALUES ?w {{ {values} }}
     ]
 
 
+#: CELLAR answers that pass if asked again. 406 among them: a June 2026
+#: CONSTRUCT answered 406 Unacceptable once in prod (2026-10-29) and 200 when
+#: the same window was exported again minutes later.
+_TRANSIENT = (406, 429, 502, 503, 504)
+
+
 def _cellar_post(client: httpx.Client, data: dict, headers: dict) -> httpx.Response:
     """POST to CELLAR with retry on throttling/transient failures.
 
@@ -106,7 +112,7 @@ def _cellar_post(client: httpx.Client, data: dict, headers: dict) -> httpx.Respo
     for attempt in range(5):
         try:
             r = client.post(CELLAR_SPARQL, data=data, headers=headers)
-            if r.status_code in (429, 502, 503, 504) and attempt < 4:
+            if r.status_code in _TRANSIENT and attempt < 4:
                 logger.warning("CELLAR %d — backoff %.0fs (attempt %d/5)",
                                r.status_code, delay, attempt + 1)
                 time.sleep(delay)
@@ -300,6 +306,10 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
     parser.add_argument("--skip-load", action="store_true",
                         help="export artifacts only")
     args = parser.parse_args(argv)
+    # Here, not under __main__: the cron runs this through _run_wrapper,
+    # and a backfill without its per-window lines cannot be followed.
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
     start, end = _resolve_range(parser, args)
     refresh = args.refresh or args.recent
     out_dir = Path(args.out)
@@ -349,5 +359,4 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     raise SystemExit(main())
