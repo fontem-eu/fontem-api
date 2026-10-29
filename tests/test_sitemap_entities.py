@@ -69,8 +69,8 @@ def test_companies_shard_lists_one_url_per_company():
         r = c.get("/sitemap-companies-DEU.xml")
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("application/xml")
-        assert "<loc>https://fontem.eu/company/a1</loc>" in r.text
-        assert "<loc>https://fontem.eu/company/b2</loc>" in r.text
+        assert "<loc>https://dargle.eu/company/a1</loc>" in r.text
+        assert "<loc>https://dargle.eu/company/b2</loc>" in r.text
         assert r.text.count("<url>") == 2
     finally:
         cleanup_dishka()
@@ -141,5 +141,79 @@ def test_the_read_runs_in_a_bounded_read_transaction():
     try:
         c.get("/sitemap-companies-DEU.xml")
         assert spy["tx_config"]["timeout"] == se._QUERY_TIMEOUT_S
+    finally:
+        cleanup_dishka()
+
+
+def _with_lists(monkeypatch, lists):
+    """Stand in for search.sitemap_entry: {(entity_type, country): ids}."""
+    monkeypatch.setattr(se.sitemap_lists, "read",
+                        lambda entity_type, country="": lists.get((entity_type, country)))
+
+
+def test_urls_name_the_public_host():
+    """The index is served from dargle.eu, and a sitemap may only list URLs
+    on its own host: fontem.eu URLs here were dropped by every crawler."""
+    assert se._CANONICAL_URL == "https://dargle.eu"
+
+
+def test_companies_are_the_listed_ones_then_the_ranked_ones(monkeypatch):
+    _with_lists(monkeypatch, {("company", "DEU"): ["b2", "c3"]})
+    c = _client(["a1", "b2"])
+    try:
+        body = c.get("/sitemap-companies-DEU.xml").text
+        locs = [line.split("<loc>")[1].split("</loc>")[0]
+                for line in body.splitlines() if "<loc>" in line]
+        assert locs == ["https://dargle.eu/company/a1", "https://dargle.eu/company/b2",
+                        "https://dargle.eu/company/c3"]
+    finally:
+        cleanup_dishka()
+
+
+def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
+    _with_lists(monkeypatch, {("authority", "MLT"): ["m1"]})
+    spy = {}
+    c = _client(["graph-pick"], spy)
+    try:
+        body = c.get("/sitemap-authorities-MLT.xml").text
+        assert "/authority/m1</loc>" in body and "graph-pick" not in body
+        assert "parameters" not in spy  # the graph was not asked
+    finally:
+        cleanup_dishka()
+
+
+def test_contract_ids_are_one_encoded_path_segment(monkeypatch):
+    _with_lists(monkeypatch, {("contract", "FRA"): ["2017/S 153-317645", "481931-2023"]})
+    c = _client([])
+    try:
+        body = c.get("/sitemap-contracts-FRA.xml").text
+        assert "<loc>https://dargle.eu/contract/2017%2FS%20153-317645</loc>" in body
+        assert "<loc>https://dargle.eu/contract/481931-2023</loc>" in body
+    finally:
+        cleanup_dishka()
+
+
+def test_grant_and_lobbyist_shards(monkeypatch):
+    _with_lists(monkeypatch, {("eu_cohesion", "CZE"): ["Q7389050"],
+                              ("eu_lobbying", ""): ["000075850398-74"]})
+    c = _client([])
+    try:
+        assert "/grant/Q7389050</loc>" in c.get("/sitemap-grants-CZE.xml").text
+        assert "/lobbyist/000075850398-74</loc>" in c.get("/sitemap-lobbyists.xml").text
+        assert c.get("/sitemap-grants-USA.xml").status_code == 404
+        assert c.get("/sitemap-contracts-ZZZ.xml").status_code == 404
+    finally:
+        cleanup_dishka()
+
+
+def test_an_unreadable_list_degrades_to_an_empty_shard(monkeypatch):
+    def down(*a, **k):
+        raise OSError("search database unreachable")
+
+    monkeypatch.setattr(se.sitemap_lists, "read", down)
+    c = _client([])
+    try:
+        r = c.get("/sitemap-contracts-DEU.xml")
+        assert r.status_code == 200 and r.text.count("<url>") == 0
     finally:
         cleanup_dishka()

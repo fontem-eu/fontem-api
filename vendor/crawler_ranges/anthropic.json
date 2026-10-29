@@ -1,0 +1,7 @@
+{
+  "creationTime": "2026-10-29T00:00:00.000000",
+  "source": "https://docs.anthropic.com/en/api/ip-addresses (Outbound IP addresses: MCP connector, web search and web fetch)",
+  "prefixes": [
+    {"ipv4Prefix": "160.79.104.0/21"}
+  ]
+}
