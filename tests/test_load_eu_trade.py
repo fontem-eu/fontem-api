@@ -257,6 +257,7 @@ class FakeLog:
 class FakeGraph:
     def __init__(self, flows=None, countries=None, hs=None, nuts=(), linked=()):
         self._flows = flows or {}
+        self.held_totals = {}
         self.countries = countries or {}
         self.hs = hs or {}
         self.nuts = set(nuts)
@@ -265,6 +266,10 @@ class FakeGraph:
 
     def flows(self, year, reporter):
         return {k: v for k, v in self._flows.items()
+                if k.startswith(f"{reporter}-") and k.endswith(f"-{year}")}
+
+    def totals(self, year, reporter):
+        return {k: v for k, v in self.held_totals.items()
                 if k.startswith(f"{reporter}-") and k.endswith(f"-{year}")}
 
     def watermark(self):
@@ -291,14 +296,22 @@ def _table():
     return m.year_table({1: jan})
 
 
+def _flow_events(log):
+    return [e for e in log.events if e[0] == "UpsertTradeFlow"]
+
+
+def _total_events(log):
+    return [e for e in log.events if e[0] == "UpsertTradeTotal"]
+
+
 def test_first_load_emits_every_flow_as_a_valid_event():
     log = FakeLog()
     result = m.emit_year(log, FakeGraph(), _table(), 2026)
     assert (result.flows, result.emitted, result.zeroed) == (2, 2, 0)
-    iris = sorted(e[1] for e in log.events)
+    iris = sorted(e[1] for e in _flow_events(log))
     assert iris == ["http://data.fontem.eu/id/TradeFlow/HUN-NOR-2711-import-2026",
                     "http://data.fontem.eu/id/TradeFlow/HUN-RUS-2709-import-2026"]
-    crude = next(e[3] for e in log.events if e[3]["product"] == "2709")
+    crude = next(e[3] for e in _flow_events(log) if e[3]["product"] == "2709")
     assert crude["monthly_value_eur"] == [10.0] + [0.0] * 11
     assert crude["value_eur"] == 10.0 and crude["source"] == "eurostat-comext"
     assert all(e[2] == "eu_trade" for e in log.events)
@@ -309,14 +322,14 @@ def test_flows_the_graph_already_holds_are_not_re_emitted():
     log = FakeLog()
     result = m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
     assert result.emitted == 1
-    assert [e[3]["product"] for e in log.events] == ["2711"]
+    assert [e[3]["product"] for e in _flow_events(log)] == ["2711"]
 
 
 def test_a_revised_month_re_emits_the_flow():
     held = {"HUN-RUS-2709-import-2026": ([9.0] + [0.0] * 11, [100] + [0] * 11)}
     log = FakeLog()
     m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
-    assert {e[3]["product"] for e in log.events} == {"2709", "2711"}
+    assert {e[3]["product"] for e in _flow_events(log)} == {"2709", "2711"}
 
 
 def test_a_flow_the_source_dropped_is_zeroed_once():
@@ -325,13 +338,70 @@ def test_a_flow_the_source_dropped_is_zeroed_once():
     log = FakeLog()
     result = m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
     assert result.zeroed == 1  # 8472 is already zero: nothing to say
-    zero = next(e[3] for e in log.events if e[3]["product"] == "8471")
+    zero = next(e[3] for e in _flow_events(log) if e[3]["product"] == "8471")
     assert zero["value_eur"] == 0 and zero["flow"] == "export"
 
 
 def test_dry_run_compares_but_emits_nothing():
     result = m.emit_year(None, FakeGraph(), _table(), 2026)
     assert result.emitted == 2
+
+
+def _two_products_table():
+    """Hungary's January: crude and diesel from Russia, gas from Norway."""
+    jan = m.aggregate_month(_csv(_with_totals([
+        ("HU", "RU", "27090090", 1, 1, 10.0, 100),
+        ("HU", "RU", "27101943", 1, 1, 4.25, 3),
+        ("HU", "NO", "27112100", 1, 1, 5.0, 50),
+    ]), "202601"), "2026-01")
+    return m.year_table({1: jan})
+
+
+def test_totals_sum_a_pairs_products_and_ride_with_its_flows():
+    log = FakeLog()
+    result = m.emit_year(log, FakeGraph(), _two_products_table(), 2026)
+    assert (result.totals, result.totals_emitted) == (2, 2)
+    totals = {e[1].rsplit("/", 1)[1]: e[3] for e in _total_events(log)}
+    assert set(totals) == {"HUN-RUS-import-2026", "HUN-NOR-import-2026"}
+    russia = totals["HUN-RUS-import-2026"]
+    assert russia["monthly_value_eur"] == [14.25] + [0.0] * 11
+    assert russia["value_eur"] == 14.25 and russia["quantity_kg"] == 103
+    assert "product" not in russia and russia["source"] == "eurostat-comext"
+    # Every euro of the flows is in a total, and the reporter's flows and
+    # totals commit together.
+    flows = _flow_events(log)
+    assert (sum(e[3]["value_eur"] for e in flows)
+            == sum(t["value_eur"] for t in totals.values()))
+    assert log.batches == 1
+
+
+def test_totals_the_graph_holds_are_kept_and_dropped_ones_zeroed():
+    held = {"HUN-RUS-import-2026": ([14.25] + [0.0] * 11, [103] + [0] * 11),
+            "HUN-CHN-export-2026": ([2.0] + [0.0] * 11, [1] + [0] * 11)}
+    graph = FakeGraph()
+    graph.held_totals = held
+    log = FakeLog()
+    result = m.emit_year(log, graph, _two_products_table(), 2026)
+    assert result.totals_emitted == 2
+    by_id = {e[1].rsplit("/", 1)[1]: e[3] for e in _total_events(log)}
+    assert set(by_id) == {"HUN-NOR-import-2026", "HUN-CHN-export-2026"}
+    assert by_id["HUN-CHN-export-2026"]["value_eur"] == 0
+
+
+def test_totals_only_backfills_totals_without_reading_the_flows():
+    class NoFlows(FakeGraph):
+        def flows(self, year, reporter):
+            raise AssertionError("the flows are not read for a totals backfill")
+
+    log = FakeLog()
+    result = m.emit_year(log, NoFlows(), _two_products_table(), 2026, totals_only=True)
+    assert (result.emitted, result.totals_emitted) == (0, 2)
+    assert not _flow_events(log) and len(_total_events(log)) == 2
+
+
+def test_totals_only_is_a_flag_of_the_cli():
+    assert m._parse_args(["--years", "2014", "--totals-only"]).totals_only
+    assert not m._parse_args([]).totals_only
 
 
 def test_unchanged_tolerates_float_noise_but_not_a_cent():

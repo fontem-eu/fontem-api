@@ -23,6 +23,12 @@ them to the four-digit heading, where crude oil (2709), refined products
 ~0.95M non-zero cells; a year folds them into ~2.6M nodes instead of
 ~12M, which is what keeps the graph sized for its other tenants.
 
+Next to the flows, one ``UpsertTradeTotal`` per (reporter, partner, flow,
+year) sums them over every product, from the same rows: a country's page
+and timeline read a few hundred totals a year instead of every heading
+(Germany has ~190,000 flows a year). Totals are diffed and zeroed like
+the flows, in the same transaction per reporter.
+
 Rows Eurostat publishes as chapter-level buckets for confidential or
 unallocated trade ('27XX': "trade of chapter 27, not elsewhere
 specified") are kept as headings of their own, so the headings of a
@@ -60,6 +66,7 @@ Usage:
     python -m src.etl.load_eu_trade --since 2002-01  # narrow the window
     python -m src.etl.load_eu_trade --years 2024     # rebuild a year regardless
     python -m src.etl.load_eu_trade --dry-run        # read and compare, emit nothing
+    python -m src.etl.load_eu_trade --years 2024 --totals-only  # a year's totals alone
 """
 
 from __future__ import annotations
@@ -88,6 +95,8 @@ from neo4j import GraphDatabase
 
 from src.etl._http import with_headers
 from src.etl._http_retry import call_with_retry, get_with_retry
+from src.etl.comext_codes import (FORMER_EUROSTAT, FORMER_LABELS, RETIRED_ISO2, iso2,
+                                  to_eurostat_code, to_graph_code)
 from src.etl.comext_labels import clean_country_label, current_cn_label, fetch_codelist
 from src.etl.data_description import DataDescription
 from src.services.location_service import LocationService
@@ -100,7 +109,7 @@ DESCRIPTION = DataDescription(
         "What each EU country imports from and exports to every other "
         "country, product by product and month by month."
     ),
-    entities=("TradeFlow", "Country", "HsCode"),
+    entities=("TradeFlow", "TradeTotal", "Country", "HsCode"),
     coverage=(
         "The 27 EU member states as reporters and every partner country, "
         "inside and outside the EU. Goods at four-digit HS heading level "
@@ -165,21 +174,6 @@ EU27 = frozenset(
     "AUT BEL BGR CYP CZE DEU DNK EST ESP FIN FRA GRC HRV HUN IRL ITA LTU LUX "
     "LVA MLT NLD POL PRT ROU SWE SVN SVK".split()
 )
-#: Comext's own code for a country that has an ISO one: Serbia is XS.
-EUROSTAT_ISO2 = {"XS": "RS"}
-#: Codes Comext used for a while before a country got its own: Montenegro
-#: XM (2008, beside ME), East Timor TP (to 2002), West Bank and Gaza XP (to
-#: 2001). Folded into today's country; the API answers for today's code.
-RETIRED_ISO2 = {"XM": "ME", "TP": "TL", "XP": "PS"}
-#: Countries that no longer exist, by their ISO 3166-3 alpha-3. CS is
-#: Czechoslovakia until it split (1993) and Serbia and Montenegro from 2003,
-#: so it is decided by the year (see to_graph_code).
-FORMER = {"SU": "SUN", "DD": "DDR", "YU": "YUG", "AN": "ANT", "YD": "YMD"}
-#: The graph code back to Comext's, for the API and the codelist.
-_FORMER_EUROSTAT = ({graph: eurostat for eurostat, graph in FORMER.items()}
-                    | {"CSK": "CS", "SCG": "CS"})
-#: Comext's CS label carries both countries.
-_FORMER_LABELS = {"CSK": "Czechoslovakia", "SCG": "Serbia and Montenegro"}
 #: Where a country's ISO alpha-2 is not its NUTS code (Greece EL; the UK
 #: has no NUTS-2024 node, but UK is its older code).
 NUTS_CODE = {"GR": "EL", "GB": "UK"}
@@ -216,37 +210,6 @@ LAST_SUMMARY: str | None = None
 
 class TotalsMismatch(RuntimeError):
     """A bulk file whose product rows do not add up to its TOTAL rows."""
-
-
-def _iso2(alpha3: str) -> str:
-    """ISO alpha-2 of an alpha-3 code: 'GRC' → 'GR', not the NUTS alias
-    'EL' LocationService prefers."""
-    alpha2 = LocationService.alpha3_to_alpha2(alpha3) or alpha3
-    return {"EL": "GR", "UK": "GB"}.get(alpha2, alpha2)
-
-
-def to_graph_code(eurostat: str, year: int) -> str:
-    """Eurostat's alpha-2 in ``year`` → the graph's alpha-3 ('RU' → 'RUS',
-    Kosovo 'XK' → 'XKX', Serbia 'XS' → 'SRB', the Soviet Union 'SU' →
-    'SUN'). Partner codes with no country (QS stores and provisions, XC
-    Ceuta, ...) keep their two letters."""
-    if eurostat == "CS":
-        return "CSK" if year < 1993 else "SCG"
-    if eurostat in FORMER:
-        return FORMER[eurostat]
-    alpha2 = EUROSTAT_ISO2.get(eurostat) or RETIRED_ISO2.get(eurostat, eurostat)
-    return LocationService.alpha2_to_alpha3(alpha2) or eurostat
-
-
-def to_eurostat_code(code: str) -> str:
-    """The inverse, for the API and the codelists: 'GRC' → 'GR', 'SRB' → 'XS',
-    'CSK' → 'CS'."""
-    if len(code) == 2:
-        return code
-    if code in _FORMER_EUROSTAT:
-        return _FORMER_EUROSTAT[code]
-    alpha2 = _iso2(code)
-    return {iso: ours for ours, iso in EUROSTAT_ISO2.items()}.get(alpha2, alpha2)
 
 
 # ── Listing ───────────────────────────────────────────────────────────
@@ -476,6 +439,15 @@ def year_table(months: dict[int, pd.DataFrame]) -> pd.DataFrame:
     return table
 
 
+def total_table(table: pd.DataFrame) -> pd.DataFrame:
+    """A ``year_table`` summed over every product: one row per reporter,
+    partner and flow. From the flows' own rows, so a total always equals
+    its flows; Eurostat's TOTAL line can differ by a few percent a pair."""
+    months = [f"{c}{m}" for c in "vq" for m in MONTHS]
+    return table.groupby(["reporter", "partner", "flow"], sort=True,
+                         observed=True, as_index=False)[months].sum()
+
+
 # ── Graph state ───────────────────────────────────────────────────────
 
 
@@ -483,6 +455,11 @@ def flow_id(reporter: str, partner: str, product: str, flow: str,
             year: int) -> str:
     """Matches the sink's ``trade_flow_id``: ``HUN-RUS-2709-import-2025``."""
     return f"{reporter}-{partner}-{product}-{flow}-{year}"
+
+
+def total_id(reporter: str, partner: str, flow: str, year: int) -> str:
+    """Matches the sink's ``trade_total_id``: ``DEU-RUS-export-2014``."""
+    return f"{reporter}-{partner}-{flow}-{year}"
 
 
 class Graph:
@@ -512,8 +489,12 @@ class Graph:
                 id=WATERMARK_ID, stamps=json.dumps(stamps, sort_keys=True),
                 latest=latest)
 
+    def _months_by_id(self, cypher: str, **params) -> dict[str, tuple]:
+        return {r["id"]: (list(r["v"] or []), list(r["q"] or []))
+                for r in self._rows(cypher, **params)}
+
     def flows(self, year: int, reporter: str) -> dict[str, tuple]:
-        rows = self._rows(
+        return self._months_by_id(
             # The (reporter, year) index: the reporter's alone reads every
             # year it has to keep one (fontem-neo4j-sink #233).
             "MATCH (f:TradeFlow) USING INDEX f:TradeFlow(reporter, year) "
@@ -521,7 +502,16 @@ class Graph:
             "RETURN f.flow_id AS id, f.monthly_value_eur AS v, "
             "f.monthly_quantity_kg AS q",
             reporter=reporter, year=year)
-        return {r["id"]: (list(r["v"] or []), list(r["q"] or [])) for r in rows}
+
+    def totals(self, year: int, reporter: str) -> dict[str, tuple]:
+        return self._months_by_id(
+            # A reporter has some 20,000 totals over every year
+            # (fontem-neo4j-sink #236 indexes reporter).
+            "MATCH (t:TradeTotal) USING INDEX t:TradeTotal(reporter) "
+            "WHERE t.reporter = $reporter AND t.year = $year "
+            "RETURN t.total_id AS id, t.monthly_value_eur AS v, "
+            "t.monthly_quantity_kg AS q",
+            reporter=reporter, year=year)
 
     def labels(self, label: str) -> dict[str, str | None]:
         if label not in ("Country", "HsCode"):
@@ -565,14 +555,14 @@ class Taxonomy:
     def country_events(self, codes: set[str]) -> list[dict]:
         out = []
         for code in sorted(codes):
-            label = _FORMER_LABELS.get(code) or clean_country_label(
+            label = FORMER_LABELS.get(code) or clean_country_label(
                 self.countries.get(to_eurostat_code(code), code))
             if self.in_graph_countries.get(code, "\0") == label:
                 continue
             description = None
             if code in EU27:
                 description = "EU member state"
-            elif code in _FORMER_EUROSTAT:
+            elif code in FORMER_EUROSTAT:
                 description = ("Former country, in the trade data of the "
                                "years it existed")
             elif len(code) == 2 and code.startswith("Q"):
@@ -602,7 +592,7 @@ class Taxonomy:
     @staticmethod
     def nuts_code(code: str) -> str:
         """The NUTS level-0 code of a country: 'GRC' → 'EL', 'SRB' → 'RS'."""
-        alpha2 = _iso2(code)
+        alpha2 = iso2(code)
         return NUTS_CODE.get(alpha2, alpha2)
 
     def nuts_links_for(self, codes: set[str], relabelled: set[str]) -> list[str]:
@@ -656,6 +646,13 @@ class YearResult:
     flows: int = 0
     emitted: int = 0
     zeroed: int = 0
+    totals: int = 0
+    totals_emitted: int = 0
+
+
+def _months(row) -> tuple[list[float], list[int]]:
+    return ([round(float(getattr(row, f"v{m}")), 2) for m in MONTHS],
+            [int(getattr(row, f"q{m}")) for m in MONTHS])
 
 
 def _reporter_payloads(rows: pd.DataFrame, reporter: str, year: int,
@@ -664,8 +661,7 @@ def _reporter_payloads(rows: pd.DataFrame, reporter: str, year: int,
     matched), then zeros for whatever ``existing`` has left over."""
     payloads = []
     for row in rows.itertuples(index=False):
-        values = [round(float(getattr(row, f"v{m}")), 2) for m in MONTHS]
-        qty = [int(getattr(row, f"q{m}")) for m in MONTHS]
+        values, qty = _months(row)
         result.flows += 1
         prev = existing.pop(flow_id(reporter, row.partner, row.product,
                                     row.flow, year), None)
@@ -681,6 +677,28 @@ def _reporter_payloads(rows: pd.DataFrame, reporter: str, year: int,
     return payloads
 
 
+def _total_payloads(rows: pd.DataFrame, reporter: str, year: int,
+                    existing: dict[str, tuple], result: YearResult) -> list[dict]:
+    """``_reporter_payloads`` for the reporter's totals."""
+    payloads = []
+    for row in rows.itertuples(index=False):
+        values, qty = _months(row)
+        result.totals += 1
+        if not unchanged(existing.pop(total_id(reporter, row.partner, row.flow, year), None),
+                         values, qty):
+            payloads.append(builders.upsert_trade_total(
+                reporter=reporter, partner=row.partner, flow=row.flow, year=year,
+                monthly_value_eur=values, monthly_quantity_kg=qty, source=SOURCE))
+    for tid, (old_v, old_q) in existing.items():
+        if any(old_v) or any(old_q):
+            rep, partner, flow, _ = tid.split("-")
+            payloads.append(builders.upsert_trade_total(
+                reporter=rep, partner=partner, flow=flow, year=year,
+                monthly_value_eur=[0.0] * 12, monthly_quantity_kg=[0] * 12,
+                source=SOURCE))
+    return payloads
+
+
 def _zeroed(fid: str) -> dict:
     """A flow the source no longer has: the year re-stated as zeros. The
     sink ignores deletes, and zero is what the source now says."""
@@ -691,27 +709,40 @@ def _zeroed(fid: str) -> dict:
         monthly_quantity_kg=[0] * 12, source=SOURCE)
 
 
-def emit_year(log: EventLog | None, graph: Graph | None, table: pd.DataFrame,
-              year: int, *, full: bool = False) -> YearResult:
-    """Emit, reporter by reporter, every flow of ``table`` the graph does
-    not already hold, and zeros for any it holds that the source dropped.
+def _emit_batch(log: EventLog, year: int, flows: list[dict], sums: list[dict]) -> None:
+    """One reporter's flows and totals, in one transaction."""
+    with log.batch(uuid.uuid4(), producer=PRODUCER, chunk=1000) as emit:
+        for p in flows:
+            fid = flow_id(p["reporter"], p["partner"], p["product"], p["flow"], year)
+            emit.upsert("UpsertTradeFlow", domain=DOMAIN, payload=p,
+                        iri=f"{ID}/TradeFlow/{fid}")
+        for p in sums:
+            tid = total_id(p["reporter"], p["partner"], p["flow"], year)
+            emit.upsert("UpsertTradeTotal", domain=DOMAIN, payload=p,
+                        iri=f"{ID}/TradeTotal/{tid}")
 
-    ``log`` None is a dry run. ``graph`` None (or ``full``) skips the
-    comparison and emits every flow. One transaction per reporter keeps
-    each batch near 100k rows."""
+
+def emit_year(log: EventLog | None, graph: Graph | None, table: pd.DataFrame,
+              year: int, *, totals_only: bool = False) -> YearResult:
+    """Emit, reporter by reporter, every flow and total of ``table`` the
+    graph does not already hold, and zeros for any it holds that the
+    source dropped.
+
+    ``log`` None is a dry run. ``graph`` None skips the comparison and
+    emits everything (``--full``). ``totals_only`` leaves the flows
+    alone, unread: it backfills the totals of years loaded before them.
+    One transaction per reporter keeps each batch near 100k rows."""
     result = YearResult(year=year)
+    totals = total_table(table)
     for reporter, rows in table.groupby("reporter", sort=True, observed=True):
-        existing = {} if (graph is None or full) else graph.flows(year, reporter)
-        payloads = _reporter_payloads(rows, reporter, year, existing, result)
-        result.emitted += len(payloads)
-        if log is None or not payloads:
-            continue
-        with log.batch(uuid.uuid4(), producer=PRODUCER, chunk=1000) as emit:
-            for p in payloads:
-                fid = flow_id(p["reporter"], p["partner"], p["product"],
-                              p["flow"], year)
-                emit.upsert("UpsertTradeFlow", domain=DOMAIN, payload=p,
-                            iri=f"{ID}/TradeFlow/{fid}")
+        flows = [] if totals_only else _reporter_payloads(
+            rows, reporter, year, graph.flows(year, reporter) if graph else {}, result)
+        sums = _total_payloads(totals[totals["reporter"] == reporter], reporter, year,
+                               graph.totals(year, reporter) if graph else {}, result)
+        result.emitted += len(flows)
+        result.totals_emitted += len(sums)
+        if log is not None and flows + sums:
+            _emit_batch(log, year, flows, sums)
     return result
 
 
@@ -796,6 +827,8 @@ def _parse_args(argv):
                         help="Comma-separated years to rebuild even if unchanged")
     parser.add_argument("--full", action="store_true",
                         help="Emit every flow instead of only those the graph lacks")
+    parser.add_argument("--totals-only", action="store_true",
+                        help="Emit only the totals of the years rebuilt, leaving their flows")
     parser.add_argument("--dry-run", action="store_true",
                         help="Read and compare; emit nothing, move no watermark")
     parser.add_argument("--verify", type=int, default=24,
@@ -845,7 +878,8 @@ class _Run:
     stamps: dict[str, str]
     taxonomy: Taxonomy | None = None
     totals: dict[str, int] = field(default_factory=lambda: dict.fromkeys(
-        ("emitted", "zeroed", "countries", "hs_codes", "checked", "mismatches"), 0))
+        ("emitted", "zeroed", "totals", "countries", "hs_codes", "checked",
+         "mismatches"), 0))
 
     def sync_year(self, year: int, periods: list[str], workdir: Path) -> None:
         """Rebuild one year, emit what changed, check it, move the watermark."""
@@ -856,11 +890,14 @@ class _Run:
                                 set(table["product"]))
             self.totals["countries"] += tax["countries"]
             self.totals["hs_codes"] += tax["hs_codes"]
-        result = emit_year(self.log, self.graph, table, year, full=self.args.full)
+        result = emit_year(self.log, None if self.args.full else self.graph, table,
+                           year, totals_only=self.args.totals_only)
         self.totals["emitted"] += result.emitted
         self.totals["zeroed"] += result.zeroed
-        logger.info("%d: %d flows, %d emitted (%d zeroed)", year,
-                    result.flows, result.emitted, result.zeroed)
+        self.totals["totals"] += result.totals_emitted
+        logger.info("%d: %d flows, %d emitted (%d zeroed); %d totals, %d emitted",
+                    year, result.flows, result.emitted, result.zeroed,
+                    result.totals, result.totals_emitted)
         checked, bad = verify_against_api(table, year, int(periods[-1][5:]),
                                           self.args.verify)
         self.totals["checked"] += checked
