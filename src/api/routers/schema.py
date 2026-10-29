@@ -76,6 +76,13 @@ CONVENTIONS = (
     "heading as a string ('2709' crude oil, '2711' petroleum gas; its first "
     "two digits are the chapter), flow is 'import' or 'export' in lower "
     "case, year is an integer.",
+    # Summing a member state's flows over every product reads up to
+    # 190,000 of them a year; the totals are that sum, stored.
+    "For trade over every product, read (TradeTotal) instead: one per "
+    "reporter x partner x flow x year, the same properties and "
+    "REPORTED_BY / WITH_PARTNER edges as TradeFlow but no product, and "
+    "the sum of its flows. 'Germany's imports from Russia in 2014' is one "
+    "TradeTotal; a member state's whole year is a few hundred.",
     "TradeFlow value_eur and quantity_kg are the year's totals; "
     "monthly_value_eur and monthly_quantity_kg are 12-number arrays, index "
     "0 = January, which sum() rejects: total the annual field, or UNWIND "

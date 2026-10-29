@@ -20,11 +20,16 @@ the mirror. A mirror counts today's 27 members only, so leaving the EU
 does not show up as a fall in a partner's trade with it. Before 1999 it is
 the members of those years among them: ten until 1994, thirteen until 1998.
 
+A question over every product reads :TradeTotal, one node per reporter,
+partner, flow and year that the loader sums from the flows: Germany's
+profile is some 20,000 totals over 39 years where it was 7 million flows
+and eight seconds. A product filter, or rows by product, still reads the
+flows.
+
 Queries name their index. With a product filter the planner preferred the
 product index (every reporter's crude oil, every year) over the country's
 own: 2.7 s for Germany's fuel imports against 0.4 s with the hint. A
-query for one year names the (country, year) index, so 39 years of
-history cost what one does.
+query of the flows for one year names the (country, year) index.
 Answers change once a month, when Eurostat publishes; they are cached.
 """
 from __future__ import annotations
@@ -123,8 +128,7 @@ class TradeFilter:  # pylint: disable=too-few-public-methods
         code, reporter = country["code"], country["reporter"]
         self.reporter = reporter
         side, other = ("reporter", "partner") if reporter else ("partner", "reporter")
-        self.hint = (f"USING INDEX f:TradeFlow({side}, year)" if year is not None
-                     else f"USING INDEX f:TradeFlow({side})")
+        self.side, self.year, self.product = side, year, product
         self.counterpart = f"f.{other}"
         conds = [f"f.{side} = $code"]
         self.params: dict[str, Any] = {"code": code}
@@ -145,6 +149,14 @@ class TradeFilter:  # pylint: disable=too-few-public-methods
             self.params["product"] = product
         self.where = " AND ".join(conds)
 
+    def match(self, by: GroupBy | None = None) -> str:
+        """The MATCH with its index: the totals, unless the question
+        filters on a product or wants rows by product."""
+        if self.product is None and by in (None, "partner"):
+            return f"MATCH (f:TradeTotal) USING INDEX f:TradeTotal({self.side})"
+        index = self.side if self.year is None else f"{self.side}, year"
+        return f"MATCH (f:TradeFlow) USING INDEX f:TradeFlow({index})"
+
     def flow_of(self, stored: str) -> str:
         """A stored flow in this country's terms."""
         return stored if self.reporter else _MIRROR[stored]
@@ -163,7 +175,7 @@ def grouped_query(flt: TradeFilter, by: GroupBy) -> str:
     value sums: twelve aggregates rather than collecting every array."""
     months = ", ".join(f"v{i}" for i in range(12))
     return (
-        f"MATCH (f:TradeFlow) {flt.hint} WHERE {flt.where} "
+        f"{flt.match(by)} WHERE {flt.where} "
         f"WITH {flt.group_key(by)} AS k, sum(f.value_eur) AS v, "
         f"sum(f.quantity_kg) AS q, {_month_sums('monthly_value_eur', 'v')} "
         f"RETURN k, v, q, [{months}] AS months ORDER BY v DESC"
@@ -175,7 +187,7 @@ def series_query(flt: TradeFilter) -> str:
     vals = ", ".join(f"v{i}" for i in range(12))
     qtys = ", ".join(f"q{i}" for i in range(12))
     return (
-        f"MATCH (f:TradeFlow) {flt.hint} WHERE {flt.where} "
+        f"{flt.match()} WHERE {flt.where} "
         f"WITH f.year AS y, {_month_sums('monthly_value_eur', 'v')}, "
         f"{_month_sums('monthly_quantity_kg', 'q')} "
         f"RETURN y, [{vals}] AS v, [{qtys}] AS q ORDER BY y"
@@ -289,7 +301,7 @@ def country_profile(code: str, *, neo4j: FromDishka[Neo4jClient]) -> dict[str, A
             latest = _latest_period(session)
             flt = TradeFilter(country)
             rows = session.run(
-                f"MATCH (f:TradeFlow) {flt.hint} WHERE {flt.where} "
+                f"{flt.match()} WHERE {flt.where} "
                 "RETURN f.year AS y, f.flow AS fl, sum(f.value_eur) AS v, "
                 "sum(f.quantity_kg) AS q ORDER BY y", **flt.params).data()
         years: dict[int, dict[str, Any]] = {}

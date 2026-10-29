@@ -119,7 +119,7 @@ def api():
 def test_a_member_state_is_read_from_its_own_declarations():
     flt = c.TradeFilter({**COUNTRIES["DEU"], "reporter": True}, "import", year=2025,
                         counterpart="CHN", product="27")
-    assert flt.hint == "USING INDEX f:TradeFlow(reporter, year)"
+    assert flt.match() == "MATCH (f:TradeFlow) USING INDEX f:TradeFlow(reporter, year)"
     assert flt.params == {"code": "DEU", "flow": "import", "year": 2025,
                           "counterpart": "CHN", "product": "27"}
     assert "f.partner = $counterpart" in flt.where
@@ -130,7 +130,8 @@ def test_another_country_is_the_mirror_of_what_members_declared():
     """Russia's exports are what members say they imported from it."""
     flt = c.TradeFilter({**COUNTRIES["RUS"], "reporter": False}, "export", year=2025,
                         counterpart="HUN")
-    assert flt.hint == "USING INDEX f:TradeFlow(partner, year)"
+    assert flt.match("product") == ("MATCH (f:TradeFlow) "
+                                     "USING INDEX f:TradeFlow(partner, year)")
     assert flt.params["flow"] == "import"
     assert "f.reporter = $counterpart" in flt.where
     assert flt.flow_of("import") == "export"
@@ -142,7 +143,20 @@ def test_a_mirror_counts_todays_members_only():
     flt = c.TradeFilter({**COUNTRIES["RUS"], "reporter": False}, "export")
     assert "f.reporter IN $members" in flt.where
     assert "GBR" not in flt.params["members"] and len(flt.params["members"]) == 27
-    assert flt.hint == "USING INDEX f:TradeFlow(partner)"  # every year: no year index
+    assert flt.match() == "MATCH (f:TradeTotal) USING INDEX f:TradeTotal(partner)"
+
+
+def test_a_question_over_every_product_reads_the_totals():
+    """A year of Germany is ~190,000 flows and ~500 totals: anything that
+    does not filter or group on a product reads the totals."""
+    deu = {**COUNTRIES["DEU"], "reporter": True}
+    assert c.TradeFilter(deu, "import").match() == (
+        "MATCH (f:TradeTotal) USING INDEX f:TradeTotal(reporter)")
+    assert c.TradeFilter(deu, "import", year=2025, counterpart="RUS").match("partner") == (
+        "MATCH (f:TradeTotal) USING INDEX f:TradeTotal(reporter)")
+    # Rows by heading or chapter, or a product filter, need the flows.
+    assert "TradeFlow(reporter, year)" in c.TradeFilter(deu, "import", year=2025).match("chapter")
+    assert "TradeFlow(reporter)" in c.TradeFilter(deu, "import", product="2709").match()
 
 
 def test_months_published_and_the_latest_full_year():
@@ -210,7 +224,7 @@ def test_profile_of_a_mirror_country_swaps_the_flows(api):
     d = api(session).get("/countries/RUS").json()
     assert d["perspective"] == "partner"
     assert d["years"][0]["exports_eur"] == 25.0 and "imports_eur" not in d["years"][0]
-    assert any("TradeFlow(partner)" in q for q, _ in session.queries)
+    assert any("TradeTotal(partner)" in q for q, _ in session.queries)
 
 
 def test_the_uk_is_a_mirror_although_it_reported_until_2020(api):
@@ -222,7 +236,7 @@ def test_the_uk_is_a_mirror_although_it_reported_until_2020(api):
     assert d["perspective"] == "partner"
     assert [y["year"] for y in d["years"]] == [1994, 2025]
     assert all("GBR" not in p.get("members", ["GBR"])
-               for q, p in session.queries if "TradeFlow" in q and "f.year AS y" in q)
+               for q, p in session.queries if "TradeTotal" in q and "f.year AS y" in q)
 
 
 def test_trade_table_defaults_to_the_latest_full_year(api):
@@ -239,6 +253,9 @@ def test_trade_table_defaults_to_the_latest_full_year(api):
     assert d["rows"][0]["prev_value_eur"] == 180.0
     assert d["rows"][1]["prev_value_eur"] is None
     assert len(d["rows"][0]["monthly_value_eur"]) == 12
+    # Partners over every product, this year and last: the totals.
+    grouped = [q for q, _ in session.queries if "AS months" in q]
+    assert len(grouped) == 2 and all("MATCH (f:TradeTotal)" in q for q in grouped)
 
 
 def test_trade_by_product_for_a_mirror_country_labels_headings(api):
@@ -251,6 +268,7 @@ def test_trade_by_product_for_a_mirror_country_labels_headings(api):
     query, params = next((q, p) for q, p in session.queries if "AS months" in q)
     assert params["flow"] == "import" and params["product"] == "27"
     assert "WITH f.product AS k" in query
+    assert "MATCH (f:TradeFlow) USING INDEX f:TradeFlow(partner, year)" in query
 
 
 def test_unknown_country_is_404_and_a_bad_product_422(api):
@@ -267,6 +285,16 @@ def test_series_runs_across_years(api):
         "flow": "import", "partner": "RUS", "product": "2709"}).json()
     assert d["series"][0] == {"period": "2026-01", "value_eur": 55.8, "quantity_kg": 1}
     assert len(d["series"]) == 8
+    assert any("MATCH (f:TradeFlow) USING INDEX f:TradeFlow(reporter)" in q
+               for q, _ in session.queries)
+
+
+def test_a_member_states_whole_timeline_reads_its_totals(api):
+    session = _Session(series=[{"y": 2026, "v": _months(40.0), "q": [1] * 12}])
+    d = api(session).get("/countries/DEU/trade/series", params={"flow": "export"}).json()
+    assert d["series"][0]["value_eur"] == 40.0
+    query = next(q for q, _ in session.queries if "AS q ORDER BY y" in q)
+    assert query.startswith("MATCH (f:TradeTotal) USING INDEX f:TradeTotal(reporter) ")
 
 
 def test_list_marks_member_states(api):
