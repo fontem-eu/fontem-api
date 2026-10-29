@@ -24,8 +24,10 @@ an interstate year or a year of war (1,000 battle-related deaths or
 more). A day of sanctions acts is prominent when it established the
 regime or amended one of its basic acts by Council regulation, which is
 how the EU changes the measures themselves; implementing acts (listings),
-renewals and corrections are not. Every territorial change is prominent:
-there are few.
+renewals and corrections are not. A territorial change is prominent when
+the data set codes it a conquest, annexation, secession or unification,
+fought over, or an independence; a cession without fighting (most are
+border adjustments of a few km²) is for the list.
 
 A conflict's event is dated by the episode's start, UCDP's date for when
 it reached 25 battle-related deaths in a year, when the country took part
@@ -157,6 +159,12 @@ def conflict_events(rows: list[dict]) -> list[dict[str, Any]]:
 # ── Territorial changes ───────────────────────────────────────────────
 
 
+#: COW procedures a chart marks: conquest, annexation, secession,
+#: unification. Cession (3) and mandated territory (6) only when fought over
+#: or an independence.
+_MARKED_PROCEDURES = {1, 2, 4, 5}
+
+
 def change_events(rows: list[dict]) -> list[dict[str, Any]]:
     events = []
     for row in rows:
@@ -174,7 +182,8 @@ def change_events(rows: list[dict]) -> list[dict[str, Any]]:
             "area_km2": t.get("area_km2"), "population": t.get("population"),
             "independence": t.get("independence"),
             "military_conflict": t.get("military_conflict"),
-            "prominent": True,
+            "prominent": bool(t.get("procedure") in _MARKED_PROCEDURES
+                              or t.get("military_conflict") or t.get("independence")),
             "source": "cow", "version": t.get("version"),
         })
     return events

@@ -104,6 +104,7 @@ def test_a_territorial_change_names_the_other_side():
     assert len(events) == 1
     event = events[0]
     assert event["date"] == "2014-03" and event["role"] == "loser"
+    assert event["prominent"] is True                    # a conquest
     assert (event["other"], event["other_name"]) == ("RUS", "Russia")
     undated = ev.change_events([{"role": "GAINED_BY", "t": {
         "change_id": 1, "year": 1992, "gainer": "SVN", "version": "6"}}])
@@ -251,3 +252,16 @@ def test_a_country_with_no_events_has_an_empty_list(api):
 
 def test_the_code_must_be_alpha_3(api):
     assert api(_Session()).get("/countries/R1/events").status_code == 422
+
+
+def test_a_border_cession_is_listed_but_not_marked():
+    """COW records Russia ceding 18 km² to China in 1996: a cession without
+    fighting is a list item; one fought over, or an independence, is not."""
+    def change(**t):
+        return {"role": "LOST_BY", "t": {"change_id": 1, "year": 1996, "month": 4,
+                                         "version": "6", **t}}
+    events = ev.change_events([
+        change(procedure=3, area_km2=18.0, military_conflict=False, independence=False),
+        change(procedure=3, military_conflict=True, independence=False),
+        change(procedure=None, military_conflict=False, independence=True)])
+    assert [e["prominent"] for e in events] == [False, True, True]
