@@ -1,0 +1,39 @@
+{{- /*
+  Armed conflicts (UCDP/PRIO Armed Conflict Dataset) and territorial
+  changes (Correlates of War Territorial Change) for country timelines
+  (src/etl/load_conflicts.py), one job per source so each has its own
+  etl_run record and its own freshness monitor in Uptime Kuma.
+
+  Monthly. UCDP releases once a year; the run loads the newest release its
+  downloads page links, so a new one is in within a month. COW v6 is pinned
+  by checksum: a run that stops means the file changed upstream. Each run
+  re-emits its records (~300 conflicts, ~840 changes), each replacing its
+  record whole. Seconds of work.
+
+  Gated on .Values.conflicts.enabled, with its own image pin, so the jobs
+  can be switched on in an environment only once that environment's Neo4j
+  sink renders UpsertArmedConflict and UpsertTerritorialChange — the sink
+  skips event types it does not know and moves its offset past them.
+*/}}
+{{- $conflicts := default (dict) .Values.conflicts }}
+{{- if $conflicts.enabled }}
+{{- range $job := list
+      (dict "name" "etl-ucdp-conflicts" "source" "ucdp" "schedule" "20 9 3 * *")
+      (dict "name" "etl-cow-territorial-changes" "source" "cow" "schedule" "40 9 3 * *") }}
+---
+{{ include "edgar-gmr-etl.cronjob" (dict
+      "name"            $job.name
+      "schedule"        $job.schedule
+      "module"          "src.etl.load_conflicts"
+      "args"            (list "--source" $job.source)
+      "version"         $conflicts.version
+      "deadlineSeconds" 1800
+      "cpuRequest"      "100m"
+      "cpuLimit"        "500m"
+      "memRequest"      "256Mi"
+      "memLimit"        "512Mi"
+      "extraEnv"        (list)
+      "Values"          $.Values
+      "Release"         $.Release) }}
+{{- end }}
+{{- end }}
