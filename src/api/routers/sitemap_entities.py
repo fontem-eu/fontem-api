@@ -38,6 +38,7 @@ from fastapi import APIRouter, HTTPException, Response
 from neo4j import READ_ACCESS
 
 from src.data import sitemap_lists
+from src.data.contract_ids import url_id
 from src.data.graph.neo4j_client import Neo4jClient
 
 router = APIRouter(tags=["sitemap"])
@@ -99,8 +100,11 @@ def _urlset(paths: list[str], changefreq: str) -> str:
 
 
 def _path(prefix: str, entity_id: str) -> str:
-    # Contract ids carry slashes and spaces ("2017/S 153-317645"); the
-    # page route takes the id as one encoded segment.
+    # The page route takes the id as one encoded segment. An OJ S
+    # reference ("2017/S 153-317645") is addressed by its publication
+    # number instead; see contract_ids.
+    if prefix == "/contract":
+        entity_id = url_id(entity_id)
     return f"{prefix}/{quote(entity_id, safe='')}"
 
 
