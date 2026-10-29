@@ -607,8 +607,9 @@ def test_get_contract_detail_resolves_a_superseded_notice_id():
     })
     out = src.get_contract_detail("superseded")
     cypher = session.run.call_args.args[0]
-    assert session.run.call_args.kwargs["nid"] == "superseded"
-    assert "MATCH (:Notice {ted_notice_id: $nid})-[:NOTICE_OF]->(ct:Contract)" in cypher
+    assert session.run.call_args.kwargs["nids"] == ["superseded"]
+    assert ("MATCH (n:Notice)-[:NOTICE_OF]->(ct:Contract) "
+            "WHERE n.ted_notice_id IN $nids") in cypher
     assert out["ted_notice_id"] == "current"
 
 

@@ -182,12 +182,13 @@ def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
         cleanup_dishka()
 
 
-def test_contract_ids_are_one_encoded_path_segment(monkeypatch):
+def test_contract_ids_are_one_path_segment(monkeypatch):
     _with_lists(monkeypatch, {("contract", "FRA"): ["2017/S 153-317645", "481931-2023"]})
     c = _client([])
     try:
         body = c.get("/sitemap-contracts-FRA.xml").text
-        assert "<loc>https://dargle.eu/contract/2017%2FS%20153-317645</loc>" in body
+        # The OJ S reference is addressed by its publication number.
+        assert "<loc>https://dargle.eu/contract/317645-2017</loc>" in body
         assert "<loc>https://dargle.eu/contract/481931-2023</loc>" in body
     finally:
         cleanup_dishka()

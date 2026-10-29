@@ -16,6 +16,7 @@ from ...analysis.contract_data_source import ContractDataSource
 from ...api.lang import authority_name_expr, contract_title_expr, title_original_expr
 from ...api.register_texts import goals_in_language, petition_texts
 from ...services.ted_lookup import detail_url_for
+from ..contract_ids import oj_s_references
 from .identity import identity_class
 from ._value_quality import (
     canonical_count,
@@ -76,6 +77,21 @@ UNNAMED_BENEFICIARY_NAMES = ("nan", "", "n/a", "none", "null", "-")
 #: two-letter prefix.
 KOHESIO_PROJECT_URL = "https://kohesio.ec.europa.eu/{lang}/projects/{qid}"
 _KOHESIO_QID = re.compile(r"Q\d+")
+
+# One contract by any notice id in $nids: its current one on the :Contract,
+# or a superseded one through its :Notice. Both are index seeks.
+_CONTRACT_DETAIL = (
+    "CALL { "
+    "  MATCH (ct:Contract) WHERE ct.ted_notice_id IN $nids RETURN ct "
+    "  UNION "
+    "  MATCH (n:Notice)-[:NOTICE_OF]->(ct:Contract) WHERE n.ted_notice_id IN $nids RETURN ct "
+    "} "
+    "WITH ct LIMIT 1 "
+    "MATCH (a:Authority)-[:AWARDED]->(ct) "
+    "OPTIONAL MATCH (ct)-[:AWARDED_TO]->(c:Company) "
+    "OPTIONAL MATCH (ct)-[:CATEGORIZED_AS]->(cpv:CPV) "
+    "RETURN ct, a, c, cpv"
+)
 
 
 def framework_ted_url(framework_id: str | None) -> str | None:
@@ -665,20 +681,11 @@ class GraphContractSource(ContractDataSource):
         pointer to where the real award was published.
         """
         with self._neo4j.session() as session:
-            row = session.run(
-                "CALL { "
-                "  MATCH (ct:Contract {ted_notice_id: $nid}) RETURN ct "
-                "  UNION "
-                "  MATCH (:Notice {ted_notice_id: $nid})"
-                "-[:NOTICE_OF]->(ct:Contract) RETURN ct "
-                "} "
-                "WITH ct LIMIT 1 "
-                "MATCH (a:Authority)-[:AWARDED]->(ct) "
-                "OPTIONAL MATCH (ct)-[:AWARDED_TO]->(c:Company) "
-                "OPTIONAL MATCH (ct)-[:CATEGORIZED_AS]->(cpv:CPV) "
-                "RETURN ct, a, c, cpv",
-                nid=notice_id,
-            ).single()
+            row = session.run(_CONTRACT_DETAIL, nids=[notice_id]).single()
+            if not row and (refs := oj_s_references(notice_id)):
+                # A publication number whose contract is stored only under
+                # its OJ S reference; see contract_ids.
+                row = session.run(_CONTRACT_DETAIL, nids=refs).single()
             if not row:
                 return None
             framework = self._framework_block(row["ct"], session, lang)
