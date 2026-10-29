@@ -258,7 +258,11 @@ def _all_clean_cypher(_q):
             # A total a publisher states is checked inside a band, so it
             # needs a value of its own: EU-27 crude from Russia, 2021, kt.
             "crude_kt": 114_356,
-            "latest": date.today().strftime("%Y-%m")}
+            "latest": date.today().strftime("%Y-%m"),
+            # COW v6 has exactly 842 changes; UCDP's newest year and the
+            # Sanctions Map read date are checked for age.
+            "changes": 842, "newest_year": date.today().year,
+            "retrieved": date.today().isoformat()}
 
 
 def _all_clean_sql(_q):

@@ -34,9 +34,21 @@ codelist (Arel-Bundock, Enevoldsen and Yetman 2018), pinned to a commit:
 
 Armed groups are named in each conflict's sides but are not countries.
 
+A country the events name that the graph does not hold yet (Monaco is in
+no trade data: Eurostat counts it with France) is created first, as an
+UpsertTaxonomyCode labelled with the codelist's English name, in a batch
+of its own ahead of the events. Otherwise the sink would stub it from an
+edge, keyed by code alone, and the taxonomy node a later loader writes
+would be a second Monaco.
+
+Each source runs as its own cron job, so each has its own run record and
+freshness monitor: etl-ucdp-conflicts (--source ucdp) and
+etl-cow-territorial-changes (--source cow).
+
 Usage:
-    python -m src.etl.load_conflicts                 # newest UCDP release + COW
-    python -m src.etl.load_conflicts --dry-run       # parse and report, emit nothing
+    python -m src.etl.load_conflicts --source ucdp   # newest UCDP release
+    python -m src.etl.load_conflicts --source cow    # COW Territorial Change v6
+    python -m src.etl.load_conflicts --dry-run       # both, parse and report only
 """
 from __future__ import annotations
 
@@ -45,6 +57,7 @@ import csv
 import hashlib
 import io
 import logging
+import os
 import re
 import sys
 import uuid
@@ -54,6 +67,7 @@ from dataclasses import dataclass
 
 from fontem_event_schemas import builders
 from fontem_events import EventLog
+from neo4j import GraphDatabase
 
 from src.etl._http_retry import get_with_retry
 from src.etl.data_description import DataDescription
@@ -173,12 +187,15 @@ class Crosswalk:
     by_cow: dict[int, str]
     cow_names: dict[int, str]
     by_gw: dict[int, str]
+    names: dict[str, str]
 
     @classmethod
     def from_csv(cls, text: str) -> "Crosswalk":
-        patterns, by_cow, cow_names, by_gw = [], {}, {}, {}
+        patterns, by_cow, cow_names, by_gw, names = [], {}, {}, {}, {}
         for row in csv.DictReader(io.StringIO(text)):
             iso = row.get("iso3c") or ""
+            if iso and row.get("country.name.en"):
+                names[iso] = row["country.name.en"]
             if row.get("country.name.en.regex"):
                 patterns.append((re.compile(row["country.name.en.regex"], re.I), iso))
             if row.get("cown"):
@@ -188,7 +205,7 @@ class Crosswalk:
                     by_cow[code] = iso
             if row.get("gwn") and iso:
                 by_gw[int(row["gwn"])] = iso
-        return cls(patterns, by_cow, cow_names, by_gw)
+        return cls(patterns, by_cow, cow_names, by_gw, names)
 
     def government(self, name: str) -> str | None:
         """Alpha-3 of a UCDP government, by its current name; None unless
@@ -338,8 +355,43 @@ def change_payloads(rows: list[dict], crosswalk: Crosswalk) -> list[dict]:
 # ── Run ───────────────────────────────────────────────────────────────
 
 
-def emit(log: EventLog, conflicts: list[dict], changes: list[dict]) -> None:
-    """Both datasets in one batch: each event replaces its record whole."""
+SOURCES = ("ucdp", "cow")
+
+
+def referenced_countries(conflicts: list[dict], changes: list[dict]) -> set[str]:
+    """Every alpha-3 an event links to."""
+    codes = {p["country"] for c in conflicts for p in c["participants"]}
+    codes |= {c[side] for c in changes for side in ("gainer", "loser") if c.get(side)}
+    return codes
+
+
+def graph_countries(driver) -> set[str]:
+    """Country codes the graph holds as real nodes, stubs left out: a stub
+    is keyed by code alone and a taxonomy upsert would not land on it."""
+    with driver.session() as session:
+        return {r["code"] for r in session.run(
+            "MATCH (c:Country) WHERE c._stub IS NULL RETURN c.code AS code")}
+
+
+def country_events(codes: set[str], crosswalk: Crosswalk) -> list[dict]:
+    """UpsertTaxonomyCode for countries the graph lacks, labelled with the
+    codelist's English name."""
+    return [builders.upsert_taxonomy_code(
+                system="country", code=code, label=crosswalk.names.get(code, code),
+                label_lang="en", level=0)
+            for code in sorted(codes)]
+
+
+def emit(log: EventLog, countries: list[dict], conflicts: list[dict],
+         changes: list[dict]) -> None:
+    """The missing countries in a batch of their own, so their nodes exist
+    before an edge looks for them; then the events, each replacing its
+    record whole."""
+    if countries:
+        with log.batch(uuid.uuid4(), producer=PRODUCER) as out:
+            for p in countries:
+                out.upsert("UpsertTaxonomyCode", domain=DOMAIN, payload=p,
+                           iri=f"{ID}/Country/{p['code']}")
     with log.batch(uuid.uuid4(), producer=PRODUCER, chunk=500) as out:
         for p in conflicts:
             out.upsert("UpsertArmedConflict", domain=DOMAIN, payload=p,
@@ -349,40 +401,64 @@ def emit(log: EventLog, conflicts: list[dict], changes: list[dict]) -> None:
                        iri=f"{ID}/TerritorialChange/{p['change_id']}")
 
 
-def load() -> tuple[list[dict], list[dict], dict]:
-    """Fetch and parse both datasets; return the payloads and a summary."""
+@dataclass
+class Loaded:
+    """What a run fetched and parsed."""
+    crosswalk: Crosswalk
+    conflicts: list[dict]
+    changes: list[dict]
+    stats: dict
+
+
+def load(sources=SOURCES) -> Loaded:
+    """Fetch and parse the named sources; return the payloads and a summary."""
     crosswalk = Crosswalk.from_csv(_verified(
         _get(CODELIST_URL), CODELIST_SHA256, CODELIST_URL).decode("utf-8"))
-    acd_url = newest_acd(_get(UCDP_DOWNLOADS).decode("utf-8", "replace"))
-    conflicts, stats = conflict_payloads(_csv_rows(_get(acd_url), ".csv"), crosswalk)
-    tc = _verified(_get(COW_TC_URL), COW_TC_SHA256, COW_TC_URL)
-    changes = change_payloads(_csv_rows(tc, "tc2018.csv"), crosswalk)
-    stats.update(acd=acd_url, changes=len(changes),
-                 changes_without_country=sum(
-                     1 for c in changes if not (c.get("gainer") or c.get("loser"))))
-    return conflicts, changes, stats
+    conflicts, changes, stats = [], [], {}
+    if "ucdp" in sources:
+        acd_url = newest_acd(_get(UCDP_DOWNLOADS).decode("utf-8", "replace"))
+        conflicts, stats = conflict_payloads(_csv_rows(_get(acd_url), ".csv"), crosswalk)
+        stats["acd"] = acd_url
+        logger.info("UCDP %s: %d conflicts, %d government roles; unresolved "
+                    "governments: %s", acd_url, stats["conflicts"],
+                    stats["governments"], stats["unresolved"] or "none")
+    if "cow" in sources:
+        tc = _verified(_get(COW_TC_URL), COW_TC_SHA256, COW_TC_URL)
+        changes = change_payloads(_csv_rows(tc, "tc2018.csv"), crosswalk)
+        stats.update(changes=len(changes), changes_without_country=sum(
+            1 for c in changes if not (c.get("gainer") or c.get("loser"))))
+        logger.info("COW: %d territorial changes, %d with no ISO country on "
+                    "either side", stats["changes"], stats["changes_without_country"])
+    return Loaded(crosswalk, conflicts, changes, stats)
 
 
 def main(argv=None) -> int:
     """CLI entry point; returns the process exit code."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    parser.add_argument("--source", choices=SOURCES, action="append",
+                        help="load this source only (repeatable); default both")
     parser.add_argument("--dry-run", action="store_true",
                         help="fetch and parse, report, emit nothing")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    conflicts, changes, stats = load()
-    logger.info("UCDP %s: %d conflicts, %d government roles; unresolved governments: %s",
-                stats["acd"], stats["conflicts"], stats["governments"],
-                stats["unresolved"] or "none")
-    logger.info("COW: %d territorial changes, %d with no ISO country on either side",
-                stats["changes"], stats["changes_without_country"])
-    if not args.dry_run:
-        log = EventLog.from_env()
-        try:
-            emit(log, conflicts, changes)
-        finally:
-            log.close()
+    run = load(tuple(args.source or SOURCES))
+    if args.dry_run:
+        return 0
+    driver = GraphDatabase.driver(
+        os.environ["NEO4J_URI"],
+        auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
+    try:
+        missing = referenced_countries(run.conflicts, run.changes) - graph_countries(driver)
+    finally:
+        driver.close()
+    if missing:
+        logger.info("countries new to the graph: %s", ", ".join(sorted(missing)))
+    log = EventLog.from_env()
+    try:
+        emit(log, country_events(missing, run.crosswalk), run.conflicts, run.changes)
+    finally:
+        log.close()
     return 0
 
 

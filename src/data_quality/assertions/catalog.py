@@ -132,6 +132,28 @@ def month_within_days(key: str, max_days: int, label: str) -> Evaluator:
     return _ev
 
 
+def year_within(key: str, max_years: int, label: str) -> Evaluator:
+    """OK when the year row[key] is at most max_years before this one."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        year = row.get(key)
+        if year is None:
+            return False, f"{label}: nothing loaded yet"
+        age = date.today().year - int(year)
+        return age <= max_years, f"{label}: {year}, {age} years back (limit {max_years})"
+    return _ev
+
+
+def date_within_days(key: str, max_days: int, label: str) -> Evaluator:
+    """OK when the date row[key] (YYYY-MM-DD) is at most max_days ago."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        day = row.get(key)
+        if not day:
+            return False, f"{label}: nothing loaded yet"
+        age = (date.today() - date.fromisoformat(str(day)[:10])).days
+        return age <= max_days, f"{label}: {day}, {age} days old (limit {max_days})"
+    return _ev
+
+
 def max_ratio(limit: float, label: str) -> Evaluator:
     """OK when row['hits']/row['total'] <= limit. Empty population passes.
 
@@ -292,6 +314,13 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # Daily; a run also fails once the newest Eurostat month it holds is
     # over 100 days old, so this covers stale data as well as a broken job.
     "etl-eu-trade": 72,
+    # Monthly (on the 3rd); a month and a week of slack. UCDP releases
+    # yearly and COW v6 is fixed, so a successful run is the signal that
+    # the source still answers with what was pinned.
+    "etl-ucdp-conflicts": 840,
+    "etl-cow-territorial-changes": 840,
+    # Daily, after the CELLAR mirror and the legal-act spine.
+    "etl-sanctions-regimes": 48,
 }
 
 
@@ -2069,6 +2098,139 @@ ASSERTIONS: list[Assertion] = [
         "Eurostat publishes a month about seven weeks after it ends, so the "
         "newest month is normally 45-80 days old. Past 100, a release was "
         "missed — by Eurostat or by the loader.",
+    ),
+
+    # ---- Armed conflicts (UCDP/PRIO ACD, load_conflicts --source ucdp) ------
+    # A few hundred nodes: full scans are cheap here.
+    Assertion(
+        "values.armed_conflict_lists_aligned", VALUES,
+        "Each :ArmedConflict's per-year and per-episode lists line up", BLOCK,
+        "cypher",
+        "MATCH (c:ArmedConflict) RETURN count(c) AS total, count(CASE WHEN "
+        "  size(c.intensity_levels) <> size(c.years) "
+        "  OR size(c.conflict_types) <> size(c.years) "
+        "  OR (c.side_b_names IS NOT NULL AND (size(c.side_b_names) <> size(c.years) "
+        "      OR size(c.side_a_names) <> size(c.years))) "
+        "  OR size(c.episode_ends) <> size(c.episode_starts) "
+        "  OR size(c.episode_start_precisions) <> size(c.episode_starts) "
+        "THEN 1 END) AS violations",
+        zero_violations("conflicts with misaligned lists", "total"),
+        "The events endpoint reads a year's intensity, type and parties, and an "
+        "episode's end, by position. A list out of step dates or names an event "
+        "wrongly without failing anywhere.",
+    ),
+    Assertion(
+        "refs.armed_conflict_roles_within_its_years", REFS,
+        "A government's years in a conflict are years of that conflict", BLOCK,
+        "cypher",
+        "MATCH (c:ArmedConflict)-[r:ON_SIDE_A|ON_SIDE_B|SUPPORTS_SIDE_A|SUPPORTS_SIDE_B]"
+        "->(:Country) WHERE any(y IN r.years WHERE NOT y IN c.years) "
+        "RETURN count(r) AS violations",
+        zero_violations("role edges with years outside their conflict"),
+        "Both come from the same UCDP rows. A role year the conflict lacks means "
+        "a role edge survived from an older release that the newer one revised: "
+        "the sink only MERGEs edges.",
+    ),
+    Assertion(
+        "golden.ucdp_russia_ukraine_war", GOLDEN,
+        "UCDP 13243: Russia and Ukraine are its primary sides, the episode from "
+        "2022-02-24", BLOCK, "cypher",
+        "OPTIONAL MATCH (c:ArmedConflict {conflict_id: 13243}) "
+        "RETURN CASE WHEN c IS NOT NULL AND '2022-02-24' IN c.episode_starts "
+        "AND EXISTS { (c)-[:ON_SIDE_A]->(:Country {code: 'RUS'}) } "
+        "AND EXISTS { (c)-[:ON_SIDE_B]->(:Country {code: 'UKR'}) } "
+        "THEN 1 ELSE 0 END AS found",
+        at_least("found", 1, "Russia-Ukraine war as UCDP codes it"),
+        "UCDP/PRIO ACD 26.1 codes the interstate conflict with Government of "
+        "Russia (Soviet Union) on side A and Government of Ukraine on side B, its "
+        "current episode starting 2022-02-24. A miss means a government stopped "
+        "resolving to its country, or the episodes were lost.",
+    ),
+    Assertion(
+        "golden.ucdp_russia_supported_south_ossetia_2008", GOLDEN,
+        "UCDP 393: Russia is a secondary party on side B in 2008", BLOCK, "cypher",
+        "OPTIONAL MATCH (c:ArmedConflict {conflict_id: 393})-[r:SUPPORTS_SIDE_B]->"
+        "(:Country {code: 'RUS'}) RETURN count(r) AS found",
+        at_least("found", 1, "Russia supporting South Ossetia, 2008"),
+        "The supporting governments are what puts a war on a country that is "
+        "not a primary party (Georgia v South Ossetia, 2008). A miss means the "
+        "secondary sides stopped loading.",
+    ),
+    Assertion(
+        "coverage.armed_conflicts_loaded", COVERAGE,
+        "The UCDP release is loaded (>=290 conflicts)", WARN, "cypher",
+        "MATCH (c:ArmedConflict) RETURN count(c) AS found",
+        at_least("found", 290, "UCDP conflicts"),
+        "Release 26.1 has 303 conflicts since 1946, and a release adds to the "
+        "list; far fewer means a partial load.",
+    ),
+    Assertion(
+        "coverage.ucdp_release_recent", COVERAGE,
+        "UCDP's newest conflict year is at most two years back", WARN, "cypher",
+        "MATCH (c:ArmedConflict) RETURN max(c.years[-1]) AS newest_year",
+        year_within("newest_year", 2, "UCDP newest year"),
+        "UCDP releases a year's data the June after it ends, so the newest year "
+        "is one year back from June and two before it. Three means a release "
+        "was missed, by UCDP or by the monthly job.",
+    ),
+
+    # ---- Territorial changes (COW Territorial Change v6, --source cow) -----
+    Assertion(
+        "coverage.territorial_changes_loaded", COVERAGE,
+        "All 842 changes of COW Territorial Change v6 are loaded", WARN, "cypher",
+        "MATCH (t:TerritorialChange) RETURN count(t) AS changes",
+        in_band("changes", 842, 842, "COW v6 changes"),
+        "The file is pinned by checksum and has 842 changes; any other count is "
+        "a partial load, or a new version loaded without updating this.",
+    ),
+    Assertion(
+        "golden.cow_crimea_2014", GOLDEN,
+        "COW change 890: Russia gains Crimea from Ukraine, March 2014", BLOCK,
+        "cypher",
+        "OPTIONAL MATCH (t:TerritorialChange {change_id: 890}) "
+        "RETURN CASE WHEN t IS NOT NULL AND t.year = 2014 AND t.month = 3 "
+        "AND EXISTS { (t)-[:GAINED_BY]->(:Country {code: 'RUS'}) } "
+        "AND EXISTS { (t)-[:LOST_BY]->(:Country {code: 'UKR'}) } "
+        "THEN 1 ELSE 0 END AS found",
+        at_least("found", 1, "COW 890"),
+        "COW v6 records change 890 as 2014-03, gainer 365 (Russia), loser 369 "
+        "(Ukraine). A miss means the COW-code crosswalk or the dates broke.",
+    ),
+
+    # ---- EU sanctions regimes (Sanctions Map + CELLAR, sanctions_regimes) ---
+    Assertion(
+        "coverage.sanctions_regimes_with_acts", COVERAGE,
+        "At least 50 EU sanctions regimes have their basic acts", WARN, "cypher",
+        "MATCH (r:SanctionsRegime) WHERE EXISTS { (r)-[:ESTABLISHED_BY]->() } "
+        "RETURN count(r) AS found",
+        at_least("found", 50, "regimes with basic acts"),
+        "The Sanctions Map listed 55 regimes on 2026-10-29, 54 with an act in the "
+        "mirror. Fewer means the map's links stopped resolving, or the mirror "
+        "lost acts.",
+    ),
+    Assertion(
+        "golden.sanctions_russia_regime", GOLDEN,
+        "Russia's 2014 regime: founded by Regulation 833/2014, amended by "
+        "2022/879", BLOCK, "cypher",
+        "OPTIONAL MATCH (r:SanctionsRegime {regime_id: 26})-[:CONCERNS]->"
+        "(:Country {code: 'RUS'}) "
+        "RETURN CASE WHEN r IS NOT NULL "
+        "AND EXISTS { (r)-[:ESTABLISHED_BY]->(:LegalAct {celex: '32014R0833'}) } "
+        "AND EXISTS { (:LegalAct {celex: '32022R0879'})-[:AMENDS]->"
+        "(:LegalAct {celex: '32014R0833'}) } THEN 1 ELSE 0 END AS found",
+        at_least("found", 1, "Russia regime 26 and its 6th package"),
+        "The Sanctions Map's regime 26 concerns Russia and links the consolidated "
+        "Regulation 833/2014; CELLAR links Regulation 2022/879 to it as an "
+        "amendment. A miss breaks every sanctions mark on Russia's page.",
+    ),
+    Assertion(
+        "coverage.sanctions_regimes_read_recently", COVERAGE,
+        "The sanctions regimes were read from the Sanctions Map in the last 3 days",
+        WARN, "cypher",
+        "MATCH (r:SanctionsRegime) RETURN max(r.retrieved) AS retrieved",
+        date_within_days("retrieved", 3, "Sanctions Map read"),
+        "The projection runs daily and stamps each regime with the day it read "
+        "the map. Older means the job has stopped.",
     ),
 ]
 

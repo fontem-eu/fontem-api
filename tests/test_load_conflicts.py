@@ -150,7 +150,8 @@ def test_a_pinned_file_that_changed_is_refused(monkeypatch):
         lc.load()
 
 
-def test_load_reads_the_three_sources(monkeypatch):
+def _sources(monkeypatch):
+    """Serve the fixtures as the four URLs; return the URLs fetched."""
     codelist = (FIXTURES / "codelist.csv").read_bytes()
     acd = io.BytesIO()
     with zipfile.ZipFile(acd, "w") as zf:
@@ -158,15 +159,40 @@ def test_load_reads_the_three_sources(monkeypatch):
     tc = io.BytesIO()
     with zipfile.ZipFile(tc, "w") as zf:
         zf.writestr("tc2018.csv", (FIXTURES / "tc.csv").read_bytes())
-    acd_url = "https://ucdp.uu.se/downloads/ucdpprio/ucdp-prio-acd-261-csv.zip"
-    files = {lc.CODELIST_URL: codelist, lc.UCDP_DOWNLOADS: f'<a href="{acd_url}">'.encode(),
-             acd_url: acd.getvalue(), lc.COW_TC_URL: tc.getvalue()}
-    monkeypatch.setattr(lc, "_get", files.__getitem__)
+    files = {lc.CODELIST_URL: codelist, lc.UCDP_DOWNLOADS: f'<a href="{ACD_URL}">'.encode(),
+             ACD_URL: acd.getvalue(), lc.COW_TC_URL: tc.getvalue()}
+    fetched = []
+
+    def get(url):
+        fetched.append(url)
+        return files[url]
+    monkeypatch.setattr(lc, "_get", get)
     monkeypatch.setattr(lc, "CODELIST_SHA256", hashlib.sha256(codelist).hexdigest())
     monkeypatch.setattr(lc, "COW_TC_SHA256", hashlib.sha256(tc.getvalue()).hexdigest())
-    conflicts, changes, stats = lc.load()
-    assert len(conflicts) == 5 and len(changes) == 2
-    assert stats["acd"] == acd_url and stats["changes_without_country"] == 0
+    return fetched
+
+
+ACD_URL = "https://ucdp.uu.se/downloads/ucdpprio/ucdp-prio-acd-261-csv.zip"
+
+
+def test_load_reads_the_three_sources(monkeypatch):
+    _sources(monkeypatch)
+    run = lc.load()
+    assert len(run.conflicts) == 5 and len(run.changes) == 2
+    assert run.stats["acd"] == ACD_URL and run.stats["changes_without_country"] == 0
+
+
+def test_each_source_runs_alone(monkeypatch):
+    """etl-ucdp-conflicts and etl-cow-territorial-changes are separate jobs
+    with their own run records: one source's job never fetches the other."""
+    fetched = _sources(monkeypatch)
+    run = lc.load(("cow",))
+    assert not run.conflicts and len(run.changes) == 2
+    assert ACD_URL not in fetched and lc.UCDP_DOWNLOADS not in fetched
+    fetched.clear()
+    run = lc.load(("ucdp",))
+    assert len(run.conflicts) == 5 and not run.changes
+    assert lc.COW_TC_URL not in fetched
 
 
 class _Batch:
@@ -187,18 +213,80 @@ class _Log:
     def __init__(self):
         self.events, self.producers = [], []
 
-    def batch(self, batch_id, *, producer, chunk):
+    def batch(self, batch_id, *, producer, chunk=1):
         assert batch_id and chunk > 0
         self.producers.append(producer)
+        self.events.append(("--batch--", None, None, None))
         return _Batch(self.events)
+
+    def close(self):
+        pass
 
 
 def test_emit_keys_each_event_by_its_source_identifier(crosswalk):
     conflicts, _ = lc.conflict_payloads(_acd_rows(), crosswalk)
     log = _Log()
-    lc.emit(log, conflicts, list(_changes(crosswalk).values()))
+    lc.emit(log, [], conflicts, list(_changes(crosswalk).values()))
     assert log.producers == ["load_conflicts"]
     iris = {(t, iri) for t, _, iri, _ in log.events}
     assert ("UpsertArmedConflict", "http://data.fontem.eu/id/ArmedConflict/13243") in iris
     assert ("UpsertTerritorialChange", "http://data.fontem.eu/id/TerritorialChange/890") in iris
-    assert {d for _, d, _, _ in log.events} == {"conflicts"}
+    assert {d for t, d, _, _ in log.events if t != "--batch--"} == {"conflicts"}
+
+
+class _Driver:
+    """Answers graph_countries with fixed codes."""
+
+    def __init__(self, codes):
+        self.codes = codes
+
+    def session(self):
+        driver = self
+
+        class _S:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def run(self, query):
+                assert "_stub IS NULL" in query     # a stub is not a country yet
+                return [{"code": c} for c in driver.codes]
+        return _S()
+
+    def close(self):
+        pass
+
+
+def test_a_country_new_to_the_graph_is_created_before_the_events(monkeypatch):
+    """The fixture's 1991 change names Slovenia; a graph that lacks it gets
+    its Country, labelled from the codelist, in a batch ahead of the events,
+    so the edge lands on it instead of on a stub keyed by code alone."""
+    _sources(monkeypatch)
+    log = _Log()
+    monkeypatch.setattr(lc, "GraphDatabase", type("G", (), {
+        "driver": staticmethod(lambda *a, **k: _Driver({"RUS", "UKR"}))}))
+    monkeypatch.setattr(lc.EventLog, "from_env", staticmethod(lambda: log))
+    monkeypatch.setenv("NEO4J_URI", "bolt://test")
+    monkeypatch.setenv("NEO4J_PASSWORD", "x")
+    assert lc.main(["--source", "cow"]) == 0
+    kinds = [t for t, _, _, _ in log.events]
+    assert kinds == ["--batch--", "UpsertTaxonomyCode", "--batch--",
+                     "UpsertTerritorialChange", "UpsertTerritorialChange"]
+    taxonomy = log.events[1][3]
+    assert taxonomy == {"system": "country", "code": "SVN", "label": "Slovenia",
+                        "label_lang": "en", "level": 0}
+    assert log.events[1][2] == "http://data.fontem.eu/id/Country/SVN"
+
+
+def test_no_country_batch_when_the_graph_has_them_all(monkeypatch):
+    _sources(monkeypatch)
+    log = _Log()
+    monkeypatch.setattr(lc, "GraphDatabase", type("G", (), {
+        "driver": staticmethod(lambda *a, **k: _Driver({"RUS", "UKR", "SVN"}))}))
+    monkeypatch.setattr(lc.EventLog, "from_env", staticmethod(lambda: log))
+    monkeypatch.setenv("NEO4J_URI", "bolt://test")
+    monkeypatch.setenv("NEO4J_PASSWORD", "x")
+    assert lc.main(["--source", "cow"]) == 0
+    assert [t for t, _, _, _ in log.events][:2] == ["--batch--", "UpsertTerritorialChange"]
