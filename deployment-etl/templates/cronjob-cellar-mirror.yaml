@@ -13,6 +13,7 @@
       "cpuLimit"         "500m"
       "memRequest"       "256Mi"
       "memLimit"         "1Gi"
+      "version"          (default (dict) .Values.legislative).version
       "extraEnv"         $extra
       "needsEdgarDataRW" true
       "Values"           .Values

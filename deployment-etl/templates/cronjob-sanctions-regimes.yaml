@@ -1,0 +1,25 @@
+{{- /*
+  EU sanctions regimes (src/etl/legislative/sanctions_regimes.py): the
+  regimes of the EU Sanctions Map with the acts the CELLAR mirror links to
+  their basic acts, written to Neo4j for country timelines. Daily at 06:15,
+  after the mirror's delta (04:30) and the legal-act spine (05:45), on the
+  legislative image pin. Minutes of paced SPARQL.
+*/}}
+{{- if .Values.virtuoso.enabled }}
+{{- $extra := list }}
+{{- $extra = append $extra (dict "name" "VIRTUOSO_SPARQL_URL" "value" .Values.virtuoso.sparqlEndpoint) }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-sanctions-regimes"
+      "schedule"         "15 6 * * *"
+      "module"           "src.etl.legislative.sanctions_regimes"
+      "args"             (list)
+      "version"          (default (dict) .Values.legislative).version
+      "deadlineSeconds"  3600
+      "cpuRequest"       "100m"
+      "cpuLimit"         "500m"
+      "memRequest"       "256Mi"
+      "memLimit"         "512Mi"
+      "extraEnv"         $extra
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

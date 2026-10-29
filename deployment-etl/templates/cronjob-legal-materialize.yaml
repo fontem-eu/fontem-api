@@ -11,6 +11,7 @@
       "cpuLimit"         "1"
       "memRequest"       "256Mi"
       "memLimit"         "1Gi"
+      "version"          (default (dict) .Values.legislative).version
       "extraEnv"         $extra
       "Values"           .Values
       "Release"          .Release) -}}

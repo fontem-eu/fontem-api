@@ -82,6 +82,18 @@ euTrade:
   since: ""
   maxDataAgeDays: 100
 
+# Armed conflicts (UCDP) and territorial changes (COW) for country timelines,
+# monthly (cronjob-conflicts.yaml). Its own image pin, like euTrade; enable
+# only where the Neo4j sink renders UpsertArmedConflict.
+conflicts:
+  enabled: false
+  version: ""
+
+# Image pin for the CELLAR mirror, the legal-act materializer and the EU
+# sanctions regimes projection; empty follows `version`.
+legislative:
+  version: ""
+
 # FIRDS-specific knobs. See cronjob-firds.yaml for the wiring.
 #
 # proxyEnabled — wires the cronjob to use the per-node tinyproxy

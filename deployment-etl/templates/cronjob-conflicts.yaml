@@ -1,0 +1,30 @@
+{{- /*
+  Armed conflicts (UCDP/PRIO Armed Conflict Dataset) and territorial
+  changes (Correlates of War) for country timelines
+  (src/etl/load_conflicts.py). Monthly: UCDP releases once a year and the
+  run loads the newest release its downloads page links, so a new one is
+  in within a month; every run re-emits ~1,150 events, each replacing its
+  record whole. Seconds of work.
+
+  Gated on .Values.conflicts.enabled, with its own image pin, so the job
+  can be switched on in an environment only once that environment's Neo4j
+  sink renders UpsertArmedConflict and UpsertTerritorialChange — the sink
+  skips event types it does not know and moves its offset past them.
+*/}}
+{{- $conflicts := default (dict) .Values.conflicts }}
+{{- if $conflicts.enabled }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-conflicts"
+      "schedule"        "20 9 3 * *"
+      "module"          "src.etl.load_conflicts"
+      "args"            (list)
+      "version"         $conflicts.version
+      "deadlineSeconds" 1800
+      "cpuRequest"      "100m"
+      "cpuLimit"        "500m"
+      "memRequest"      "256Mi"
+      "memLimit"        "512Mi"
+      "extraEnv"        (list)
+      "Values"          .Values
+      "Release"         .Release) -}}
+{{- end }}

@@ -52,6 +52,7 @@ from src.api.routers.graph import router as graph_router
 from src.api.routers.geo import router as geo_router
 from src.api.routers.lobbyists import router as lobbyists_router
 from src.api.routers.countries import router as countries_router
+from src.api.routers.country_events import router as country_events_router
 from src.api.routers.country_wealth import router as country_wealth_router
 from src.api.routers.mentions import router as mentions_router
 from src.api.routers.euro_tracker import router as euro_tracker_router
@@ -170,6 +171,7 @@ app.include_router(lobbyists_router)
 # /countries/wealth for a country code.
 app.include_router(country_wealth_router)
 app.include_router(countries_router)
+app.include_router(country_events_router)
 app.include_router(mentions_router)
 app.include_router(euro_tracker_router)
 app.include_router(sparql_router)

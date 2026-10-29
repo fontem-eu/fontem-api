@@ -1,0 +1,245 @@
+{
+ "data": [
+  {
+   "id": 46,
+   "type": 1,
+   "specification": "Restrictive measures against the proliferation and use of chemical weapons",
+   "acronym": null,
+   "adopted_by": {
+    "data": {
+     "id": 1,
+     "title": "EU"
+    }
+   },
+   "country": {
+    "data": []
+   },
+   "legal_acts": {
+    "data": [
+     {
+      "id": 336,
+      "title": "Council Decision concerning restrictive measures against the proliferation and use of chemical weapons",
+      "number": "03.07.2026 consolidated basic legal act - (CFSP) 2018/1544",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02018D1544-20260703",
+      "type": {
+       "data": {
+        "id": 1,
+        "title": "EU Council Decision"
+       }
+      }
+     },
+     {
+      "id": 337,
+      "title": "Council Regulation concerning restrictive measures against the proliferation and use of chemical weapons",
+      "number": "03.07.2026 consolidated basic legal act - (EU) 2018/1542",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02018R1542-20260703",
+      "type": {
+       "data": {
+        "id": 2,
+        "title": "EU Council Regulation"
+       }
+      }
+     },
+     {
+      "id": 1789,
+      "title": "Council Implementing Regulation concerning restrictive measures against the proliferation and use of chemical weapons",
+      "number": "03.07.2026 - amendments not yet included in the consolidated legal act - 2026/1541",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601541",
+      "type": {
+       "data": {
+        "id": 4,
+        "title": "EU Council Implementing Regulation"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": 10,
+   "type": 0,
+   "specification": "Specific restrictive measures in relation to the events at the Tiananmen Square protests of 1989",
+   "acronym": null,
+   "adopted_by": {
+    "data": {
+     "id": 1,
+     "title": "EU"
+    }
+   },
+   "country": {
+    "data": {
+     "code": "CN",
+     "title": "China"
+    }
+   },
+   "legal_acts": {
+    "data": []
+   }
+  },
+  {
+   "id": 26,
+   "type": 0,
+   "specification": "Restrictive measures in view of Russia's actions destabilising the situation in Ukraine (sectoral restrictive measures)",
+   "acronym": "Economic",
+   "adopted_by": {
+    "data": {
+     "id": 1,
+     "title": "EU"
+    }
+   },
+   "country": {
+    "data": {
+     "code": "RU",
+     "title": "Russia"
+    }
+   },
+   "legal_acts": {
+    "data": [
+     {
+      "id": 48,
+      "title": "Council Decision concerning restrictive measures in view of Russia's actions destabilising the situation in Ukraine",
+      "number": "24.07.2026 consolidated basic legal act - (CFSP) 2014/512",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02014D0512-20260724&qid=1786537732417",
+      "type": {
+       "data": {
+        "id": 1,
+        "title": "EU Council Decision"
+       }
+      }
+     },
+     {
+      "id": 49,
+      "title": "Council Regulation concerning restrictive measures in view of Russia's actions destabilising the situation in Ukraine",
+      "number": "24.07.2026 consolidated basic legal act - (EU) No 833/2014",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02014R0833-20260724",
+      "type": {
+       "data": {
+        "id": 2,
+        "title": "EU Council Regulation"
+       }
+      }
+     },
+     {
+      "id": 1796,
+      "title": "Council Regulation concerning restrictive measures in view of Russia’s actions destabilising the situation in Ukraine",
+      "number": "11.08.2026 amendments not yet included in consolidated legal act - (EU) 2026/506",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32026R0506R%2803%29&qid=1786537732417",
+      "type": {
+       "data": {
+        "id": 8,
+        "title": "EC Council Regulation"
+       }
+      }
+     },
+     {
+      "id": 1799,
+      "title": "Council Decision concerning restrictive measures in view of Russia’s actions destabilising the situation in Ukraine",
+      "number": "31.07.2026 amendments not yet included in the consolidated legal act - (CFSP) 2026/1849",
+      "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32026D1849R%2801%29&qid=1786537732417",
+      "type": {
+       "data": {
+        "id": 9,
+        "title": "EC Council Decision"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": 33,
+   "type": 0,
+   "specification": "Misappropriation of state funds of Tunisia",
+   "acronym": "MSF",
+   "adopted_by": {
+    "data": {
+     "id": 1,
+     "title": "EU"
+    }
+   },
+   "country": {
+    "data": {
+     "code": "TN",
+     "title": "Tunisia"
+    }
+   },
+   "legal_acts": {
+    "data": [
+     {
+      "id": 535,
+      "title": "Council Regulation concerning restrictive measures directed against certain persons, entities and bodies in view of the situation in Tunisia",
+      "number": "31.01.2026 consolidated basic legal act - (EU) No 101/2011",
+      "url": "http://data.europa.eu/eli/reg/2011/101/2026-01-31",
+      "type": {
+       "data": {
+        "id": 2,
+        "title": "EU Council Regulation"
+       }
+      }
+     },
+     {
+      "id": 544,
+      "title": "Council Decision concerning restrictive measures directed against certain persons and entities in view of the situation in Tunisia",
+      "number": "31.01.2026 consolidated basic legal act - 2011/72/CFSP",
+      "url": "http://data.europa.eu/eli/dec/2011/72(1)/2026-01-31",
+      "type": {
+       "data": {
+        "id": 1,
+        "title": "EU Council Decision"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": 44,
+   "type": 0,
+   "specification": "Restrictive measures in view of the situation in Venezuela",
+   "acronym": null,
+   "adopted_by": {
+    "data": {
+     "id": 1,
+     "title": "EU"
+    }
+   },
+   "country": {
+    "data": {
+     "code": "VE",
+     "title": "Venezuela"
+    }
+   },
+   "legal_acts": {
+    "data": [
+     {
+      "id": 180,
+      "title": "Council Regulation concerning restrictive measures in view of the situation in Venezuela",
+      "number": "17.12.2025 consolidated basic legal act - (EU) 2017/2063",
+      "url": "http://data.europa.eu/eli/reg/2017/2063/2025-12-17",
+      "type": {
+       "data": {
+        "id": 2,
+        "title": "EU Council Regulation"
+       }
+      }
+     },
+     {
+      "id": 181,
+      "title": "Council Decision concerning restrictive measures in view of the situation in Venezuela",
+      "number": "17.12.2025 consolidated basic legal act - (CFSP) 2017/2074",
+      "url": "http://data.europa.eu/eli/dec/2017/2074/2025-12-17",
+      "type": {
+       "data": {
+        "id": 1,
+        "title": "EU Council Decision"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "meta": {
+  "version": "1"
+ }
+}

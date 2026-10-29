@@ -1,0 +1,17 @@
+country.name.en,country.name.en.regex,iso3c,gwn,cown,cow.name
+Croatia,croatia,HRV,344,344,Croatia
+Czechoslovakia,czechoslovakia,,315,315,Czechoslovakia
+Georgia,^(?!.*south).*georgia,GEO,372,372,Georgia
+North Korea,korea.*people|dprk|d.p.r.k|korea.+(?:d.p.r|dpr|north|dem.*rep.*)|(?:d.p.r|dpr|north|dem.*rep.*).+korea,PRK,731,731,North Korea
+Republic of Vietnam,^republic.of.viet.?nam|south.viet.?nam|viet.?nam.south,,817,817,Republic of Vietnam
+Russia,\brussia|soviet.?union|u\.?s\.?s\.?r|socialist.?republics,RUS,365,365,Russia
+Serbia,^(?!.*monte).*serbia,SRB,340,,
+Slovenia,slovenia,SVN,349,349,Slovenia
+Ukraine,ukrain,UKR,369,369,Ukraine
+Vietnam,^(?!south)(?!republic).*viet.?nam(?!.*south)|democratic.republic.of.vietnam|socialist.republic.of.viet.?nam|north.viet.?nam|viet.?nam.north,VNM,815,816,Vietnam
+Yemen,^(?!.*arab)(?!.*north)(?!.*sana)(?!.*peo)(?!.*dem)(?!.*south)(?!.*aden)(?!.*\bp\.?d\.?r).*yemen,YEM,,679,Yemen
+Yemen Arab Republic,^(?=.*arab).*yemen|^(?=.*north).*yemen|^(?=.*sana).*yemen,,678,678,Yemen Arab Republic
+Yugoslavia,yugoslavia,,345,345,Yugoslavia
+Congo - Kinshasa,\bd.m.*congo|congo.*\bd.m|congo.*\bd[\.]?r|\bd[\.]?r.*congo|belgian.?congo|congo.?free.?state|kinshasa|zaire|l.opoldville|drc|droc|rdc,COD,490,490,Democratic Republic of the Congo
+Rwanda,rwanda,RWA,517,517,Rwanda
+Uganda,uganda,UGA,500,500,Uganda
