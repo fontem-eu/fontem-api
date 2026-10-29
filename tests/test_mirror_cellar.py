@@ -78,8 +78,8 @@ def test_load_artifact_chunks_and_paces(tmp_path, monkeypatch):
 
 
 def test_recent_mode_windows(monkeypatch, tmp_path):
-    """--recent = previous + current month, computed at run time — the
-    daily cron needs no date templating."""
+    """--recent = the current month and the two before it, computed at run
+    time — the daily cron needs no date templating."""
 
     class _FixedDate(date):
         @classmethod
@@ -98,4 +98,53 @@ def test_recent_mode_windows(monkeypatch, tmp_path):
     monkeypatch.setattr(mc, "write_artifact", spy_write)
     rc = mc.main(["--recent", "--skip-load", "--out", str(tmp_path)])
     assert rc == 0
-    assert captured["tags"] == ["2026-06", "2026-07"]
+    assert captured["tags"] == ["2026-05", "2026-06", "2026-07"]
+
+
+def _run_twice(monkeypatch, tmp_path, argv):
+    """Export the same window twice, CELLAR holding one more work the
+    second time; return the triples each run's artifact holds."""
+    exports = iter([["<w1> <p> <o> ."], ["<w1> <p> <o> .", "<w2> <p> <o> ."]])
+    monkeypatch.setattr(mc, "fetch_window", lambda *a, **k: iter(next(exports)))
+    held = []
+    for _ in range(2):
+        assert mc.main(argv + ["--skip-load", "--out", str(tmp_path)]) == 0
+        held.append(mc.verified_artifact(tmp_path, "2026-10")["triples"])
+    return held
+
+
+def test_recent_mode_exports_a_month_again(monkeypatch, tmp_path):
+    """A work CELLAR registers after the month's first run reaches the
+    mirror: the delta does not stop at the artifact it already has."""
+
+    class _FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 10, 29)
+
+    monkeypatch.setattr(mc, "date", _FixedDate)
+    monkeypatch.setattr(mc, "RECENT_MONTHS", 1)
+    assert _run_twice(monkeypatch, tmp_path, ["--recent"]) == [1, 2]
+
+
+def test_walk_reuses_a_verified_artifact_unless_refreshed(monkeypatch, tmp_path):
+    """A retried walk leaves CELLAR alone; --refresh exports again."""
+    window = ["--from", "2026-10", "--to", "2026-10"]
+    assert _run_twice(monkeypatch, tmp_path, window) == [1, 1]
+    for f in tmp_path.iterdir():
+        f.unlink()
+    assert _run_twice(monkeypatch, tmp_path, window + ["--refresh"]) == [1, 2]
+
+
+def test_failed_export_keeps_the_previous_artifact(tmp_path):
+    mc.write_artifact(iter(["<w1> <p> <o> ."]), tmp_path, "2026-10")
+
+    def dies():
+        yield "<w9> <p> <o> ."
+        raise RuntimeError("CELLAR dropped the connection")
+
+    try:
+        mc.write_artifact(dies(), tmp_path, "2026-10")
+    except RuntimeError:
+        pass
+    assert mc.verified_artifact(tmp_path, "2026-10")["triples"] == 1

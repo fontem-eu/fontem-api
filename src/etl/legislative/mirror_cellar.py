@@ -42,6 +42,10 @@ CLOSURE_BATCH = 25
 LOAD_CHUNK_TRIPLES = 2000
 LOAD_CHUNK_BYTES = 1_500_000
 LOAD_PAUSE_S = 0.5
+# Months the daily delta exports again, the current one included. CELLAR
+# keeps registering works under a month's document date for weeks after
+# it ends: April 2026 held 948 works when May began and 1,230 by October.
+RECENT_MONTHS = 3
 
 
 def month_windows(start: date, end: date) -> list[tuple[str, str]]:
@@ -183,13 +187,17 @@ def write_artifact(lines, out_dir: Path, window_tag: str) -> dict:
     The artifact is the durable record; loading happens FROM it."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"cellar-cdm-{window_tag}.nt.gz"
+    # Written aside and moved into place, so an export that dies halfway
+    # leaves the previous artifact whole instead of a truncated one.
+    part = path.with_name(path.name + ".part")
     sha = hashlib.sha256()
     n = 0
-    with gzip.open(path, "wt", encoding="utf-8") as gz:
+    with gzip.open(part, "wt", encoding="utf-8") as gz:
         for line in lines:
             gz.write(line + "\n")
             sha.update(line.encode() + b"\n")
             n += 1
+    os.replace(part, path)
     manifest = {
         "source": CELLAR_SPARQL, "graph": MIRROR_GRAPH,
         "window": window_tag, "triples": n,
@@ -261,9 +269,11 @@ def load_artifact(client: httpx.Client, update_url: str, path: Path,
 
 def _resolve_range(parser, args) -> tuple[date, date]:
     if args.recent:
-        today = date.today()
-        prev = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
-        return prev, today.replace(day=1)
+        first = date.today().replace(day=1)
+        start = first
+        for _ in range(RECENT_MONTHS - 1):
+            start = (start - timedelta(days=1)).replace(day=1)
+        return start, first
     if not (args.date_from and args.date_to):
         parser.error("--from/--to required unless --recent")
     return (date(*[int(x) for x in args.date_from.split("-")], 1),
@@ -277,15 +287,21 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
     parser.add_argument("--to", dest="date_to",
                         help="window end (inclusive month), YYYY-MM")
     parser.add_argument("--recent", action="store_true",
-                        help="delta mode for the daily cron: previous + "
-                             "current month (idempotent re-export catches "
-                             "late publications and corrigenda)")
+                        help="delta mode for the daily cron: the current "
+                             "month and the two before it, exported again "
+                             "every run (implies --refresh) to catch late "
+                             "publications and corrigenda")
+    parser.add_argument("--refresh", action="store_true",
+                        help="export every window again even when a "
+                             "verified artifact exists; without it a walk "
+                             "reuses them, so a retry does not re-export")
     parser.add_argument("--out", default=os.environ.get(
         "LEGISLATIVE_DATA_DIR", "/edgar-data/legislative/cellar"))
     parser.add_argument("--skip-load", action="store_true",
                         help="export artifacts only")
     args = parser.parse_args(argv)
     start, end = _resolve_range(parser, args)
+    refresh = args.refresh or args.recent
     out_dir = Path(args.out)
 
     update_url = None
@@ -306,7 +322,11 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
                 os.environ["VIRTUOSO_DBA_PASSWORD"]))
         for win_start, win_end in month_windows(start, end):
             tag = win_start[:7]
-            manifest = verified_artifact(out_dir, tag)
+            # A verified artifact spares CELLAR a re-export when a walk is
+            # retried. The delta must not reuse one: the artifact a month
+            # got on its first day would stand for the whole month, which
+            # froze October 2026 at 9 of its 703 works.
+            manifest = None if refresh else verified_artifact(out_dir, tag)
             if manifest is not None:
                 logger.info("window %s: verified artifact exists — "
                             "skipping CELLAR export", tag)
