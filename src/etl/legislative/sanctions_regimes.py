@@ -45,8 +45,56 @@ from urllib.parse import unquote
 import httpx
 from neo4j import GraphDatabase
 
+from src.etl.data_description import DataDescription
 from src.etl.legislative.materialize_legal_acts import MIRROR_GRAPH, doc_type, sparql
 from src.services.location_service import LocationService
+
+DESCRIPTION = DataDescription(
+    producer="sanctions_regimes",
+    label="EU Sanctions Regimes",
+    theme="influence",
+    summary=("The EU's sanctions regimes, the country each concerns, and every "
+             "legal act that set up or changed one."),
+    entities=("SanctionsRegime", "LegalAct", "Country"),
+    coverage=(
+        "The regimes the EU Sanctions Map lists as in force, with the "
+        "country each concerns, joined to every act CELLAR links to their "
+        "founding acts: amendments, implementing acts (listings), renewals "
+        "and corrections. Regimes lifted before the map was read are not "
+        "included."
+    ),
+    upstream="European Commission (EU Sanctions Map); Publications Office (CELLAR)",
+    update_freq="daily",
+    answers=(
+        "When the EU adopted each package of sanctions on Russia",
+        "Which EU sanctions regimes concern a country",
+    ),
+    use=(
+        "The EU sanctions marked on country timelines, grouped by regime and "
+        "day, each act linked to EUR-Lex. The map's regimes are read daily "
+        "and joined to their acts in the CELLAR mirror, written straight "
+        "into the graph."
+    ),
+    references=(
+        {
+            "name": "EU Sanctions Map",
+            "publisher": ("European Commission (DG FISMA); created by the Estonian Presidency "
+                          "of the Council of the EU in 2017"),
+            "url": "https://www.sanctionsmap.eu/",
+            "licence": ("European Commission reuse notice (Decision 2011/833/EU), as catalogued"
+                        " on data.europa.eu"),
+            "licence_url": "https://eur-lex.europa.eu/eli/dec/2011/833/oj",
+        },
+        {
+            "name": "CELLAR SPARQL endpoint (EU law and publications, EUR-Lex)",
+            "publisher": "Publications Office of the European Union",
+            "url": "https://publications.europa.eu/webapi/rdf/sparql",
+            "licence": ("EUR-Lex metadata dedicated to the public domain (CC0 1.0); legal "
+                        "documents reusable under Commission Decision 2011/833/EU"),
+            "licence_url": "https://eur-lex.europa.eu/content/legal-notice/legal-notice.html",
+        },
+    ),
+)
 
 logger = logging.getLogger(__name__)
 

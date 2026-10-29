@@ -66,6 +66,20 @@ DESCRIPTION = DataDescription(
         "Which EU-funded projects ran in a region, and who benefited",
         "How much EU cohesion funding an organisation received",
     ),
+    use=("EU cohesion-funded projects and their beneficiaries, matched to companies and regions. "
+         "Kohesio's per-country project files are read monthly into the graph."),
+    references=(
+        {
+            "name": "Kohesio",
+            "publisher": ("European Commission, Directorate-General for Regional and Urban Policy"
+                          " (DG REGIO)"),
+            "maintainer": ("Kohesio Team; the project data comes from the Member States' managing"
+                           " authorities"),
+            "url": "https://kohesio.ec.europa.eu/",
+            "licence": "European Commission legal notice: CC BY 4.0 unless otherwise indicated",
+            "licence_url": "https://commission.europa.eu/legal-notice_en",
+        },
+    ),
 )
 
 

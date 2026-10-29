@@ -94,6 +94,20 @@ DESCRIPTION = DataDescription(
         "What a public authority bought and from whom",
         "How often a tender attracted only one bidder",
     ),
+    use=("Every public contract notice and award: buyers, suppliers, values converted to euro, "
+         "procedures and lots. Read daily from TED's monthly notice packages and per-notice XML, "
+         "through the event log into the graph. The base of the procurement pages, briefings and "
+         "supplier profiles."),
+    references=(
+        {
+            "name": "TED – Tenders Electronic Daily (eForms notices)",
+            "publisher": "Publications Office of the European Union",
+            "url": "https://ted.europa.eu/",
+            "licence": ("Procurement notices freely reusable for commercial or non-commercial "
+                        "purposes (Commission Decision 2011/833/EU)"),
+            "licence_url": "https://ted.europa.eu/en/legal-notice#copyright",
+        },
+    ),
 )
 
 

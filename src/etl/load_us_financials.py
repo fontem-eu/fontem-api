@@ -57,6 +57,19 @@ DESCRIPTION = DataDescription(
     answers=(
         "Revenue, assets or profit for a US company by year",
     ),
+    use=("Reported annual financials of US listed companies, for company profiles. SEC EDGAR's "
+         "XBRL company facts are fetched to storage and loaded weekly into the graph."),
+    references=(
+        {
+            "name": "SEC EDGAR XBRL companyfacts API",
+            "publisher": "U.S. Securities and Exchange Commission (SEC)",
+            "url": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+            "licence": ("Public information; may be copied or further distributed without the "
+                        "SEC's permission"),
+            "licence_url": "https://www.sec.gov/about/privacy-information",
+            "citation": "Please consider appropriate citation to the SEC as the source.",
+        },
+    ),
 )
 
 

@@ -24,6 +24,46 @@ from pathlib import Path
 
 import httpx
 
+from src.etl.data_description import DataDescription
+
+DESCRIPTION = DataDescription(
+    producer="mirror_cellar",
+    label="EU Legislation (EUR-Lex)",
+    theme="influence",
+    summary=("The EU's legal acts: regulations, directives and decisions, with "
+             "their dates and the acts they amend."),
+    entities=("LegalAct",),
+    coverage=(
+        "The metadata of every EU legal act in the Publications Office's "
+        "CELLAR repository, in its own ontology: dates of adoption and "
+        "entry into force, the acts each one amends, implements or renews, "
+        "subject and author. Texts are not mirrored, only their metadata."
+    ),
+    upstream="Publications Office of the European Union (CELLAR, EUR-Lex)",
+    update_freq="daily",
+    answers=(
+        "Which acts amended a given EU regulation, and when",
+        "Which EU act answered a citizens' initiative",
+    ),
+    use=(
+        "The legal acts behind petitions and sanctions: which act answered a "
+        "citizens' initiative, which acts make up a sanctions regime. The "
+        "metadata is exported daily from CELLAR's SPARQL endpoint into our "
+        "triple store and projected into the graph."
+    ),
+    references=(
+        {
+            "name": "CELLAR SPARQL endpoint (EU law and publications, EUR-Lex)",
+            "publisher": "Publications Office of the European Union",
+            "maintainer": "op-cellar-helpdesk@publications.europa.eu",
+            "url": "https://publications.europa.eu/webapi/rdf/sparql",
+            "licence": ("EUR-Lex metadata dedicated to the public domain (CC0 1.0); legal "
+                        "documents reusable under Commission Decision 2011/833/EU"),
+            "licence_url": "https://eur-lex.europa.eu/content/legal-notice/legal-notice.html",
+        },
+    ),
+)
+
 logger = logging.getLogger(__name__)
 
 CELLAR_SPARQL = os.environ.get(

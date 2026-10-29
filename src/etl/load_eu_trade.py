@@ -142,6 +142,22 @@ DESCRIPTION = DataDescription(
         "What Germany exports to China, by product",
         "How EU imports of a product from one country changed after 2022",
     ),
+    use=("What each EU country imports from and exports to every other country, by product and "
+         "month since 1988: the country pages and their timelines. Eurostat's bulk files are "
+         "checked daily and a new release is loaded through the event log into the graph."),
+    references=(
+        {
+            "name": "EU trade since 1988 by HS2-4-6 and CN8 (DS-045409), Comext",
+            "publisher": "Eurostat",
+            "maintainer": "Eurostat, Trade in goods unit",
+            "url": "https://ec.europa.eu/eurostat/web/international-trade-in-goods/database",
+            "licence": ("Eurostat copyright notice: reuse authorised provided the source is "
+                        "acknowledged (with exceptions for the commercial reuse of some partner "
+                        "data)"),
+            "licence_url": "https://ec.europa.eu/eurostat/help/copyright-notice",
+            "citation": "Source: Eurostat, DS-045409",
+        },
+    ),
 )
 
 logger = logging.getLogger(__name__)

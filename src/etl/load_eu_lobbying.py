@@ -83,6 +83,18 @@ DESCRIPTION = DataDescription(
         "Who lobbies Brussels on a given interest, and what they declare spending",
         "Whether a company that wins public contracts also lobbies",
     ),
+    use=("Who lobbies the EU institutions, their interests and declared spend, matched to "
+         "companies. The register's full XML export is read weekly into the graph."),
+    references=(
+        {
+            "name": "Transparency Register",
+            "publisher": "European Parliament, Council of the EU and European Commission",
+            "maintainer": "Transparency Register secretariat",
+            "url": "https://transparency-register.europa.eu/",
+            "licence": "European Commission reuse notice (Decision 2011/833/EU)",
+            "licence_url": "https://european-union.europa.eu/legal-notice_en",
+        },
+    ),
 )
 
 

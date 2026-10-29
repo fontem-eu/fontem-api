@@ -68,6 +68,18 @@ DESCRIPTION = DataDescription(
     answers=(
         "Which citizens' initiatives reached the Commission, and how many signatures they gathered",
     ),
+    use=("European Citizens' Initiatives, their signatures and outcomes, linked to the "
+         "Commission's answer in EU law. The register's API is read daily into the graph."),
+    references=(
+        {
+            "name": "European Citizens' Initiative register",
+            "publisher": "European Commission",
+            "maintainer": "Secretariat-General of the European Commission",
+            "url": "https://citizens-initiative.europa.eu/",
+            "licence": "europa.eu legal notice: CC BY 4.0 unless otherwise indicated",
+            "licence_url": "https://european-union.europa.eu/legal-notice_en",
+        },
+    ),
 )
 
 

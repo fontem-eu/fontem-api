@@ -53,6 +53,18 @@ DESCRIPTION = DataDescription(
     answers=(
         "Which region a place belongs to, and what sits inside a region",
     ),
+    use=("Places buyers, projects and statistics in their region. The NUTS 2024 hierarchy is "
+         "loaded into the graph from Eurostat's classification file."),
+    references=(
+        {
+            "name": "NUTS – Nomenclature of territorial units for statistics (NUTS 2024)",
+            "publisher": "Eurostat",
+            "url": "https://ec.europa.eu/eurostat/web/nuts",
+            "licence": ("Eurostat copyright notice: reuse authorised provided the source is "
+                        "acknowledged"),
+            "licence_url": "https://ec.europa.eu/eurostat/help/copyright-notice",
+        },
+    ),
 )
 
 

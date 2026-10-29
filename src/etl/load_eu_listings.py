@@ -59,6 +59,20 @@ DESCRIPTION = DataDescription(
     answers=(
         "Financials for an EU listed company",
     ),
+    use=("EU listed companies and the financials in their annual reports, for company profiles. "
+         "ESEF filings are fetched from filings.xbrl.org to storage and loaded weekly into the "
+         "graph."),
+    references=(
+        {
+            "name": "filings.xbrl.org (ESEF annual financial reports)",
+            "publisher": "XBRL International",
+            "maintainer": ("filings@xbrl.org; filings come from each country's Officially "
+                           "Appointed Mechanism"),
+            "url": "https://filings.xbrl.org/",
+            "licence": "No restrictions on how the data can be used",
+            "licence_url": "https://filings.xbrl.org/docs/about",
+        },
+    ),
 )
 
 
