@@ -44,7 +44,7 @@ DESCRIPTION = DataDescription(
     ),
     coverage="Companies that disclose to CDP; non-disclosers are absent rather than scored badly.",
     upstream="CDP Open Data Portal",
-    update_freq="yearly",
+    update_freq="yearly, checked quarterly",
     answers=(
         "How a company scores on climate disclosure",
     ),

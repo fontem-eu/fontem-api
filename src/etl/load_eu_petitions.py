@@ -64,7 +64,7 @@ DESCRIPTION = DataDescription(
     ),
     coverage="The official ECI register.",
     upstream="ECI register",
-    update_freq="weekly",
+    update_freq="daily",
     answers=(
         "Which citizens' initiatives reached the Commission, and how many signatures they gathered",
     ),

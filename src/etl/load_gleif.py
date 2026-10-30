@@ -48,7 +48,7 @@ DESCRIPTION = DataDescription(
     ),
     coverage="Only entities that hold an LEI. Small firms without one are absent.",
     upstream="GLEIF Level 1",
-    update_freq="daily",
+    update_freq="weekly",
     answers=(
         "The registered name, country and status of a company",
         "Whether two similarly named companies are the same legal entity",

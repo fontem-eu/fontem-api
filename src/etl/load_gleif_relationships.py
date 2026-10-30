@@ -45,7 +45,7 @@ DESCRIPTION = DataDescription(
         "control is not captured."
     ),
     upstream="GLEIF Level 2",
-    update_freq="daily",
+    update_freq="weekly",
     answers=(
         "Who owns a company, and what it owns",
         "Whether two companies share a corporate parent",
