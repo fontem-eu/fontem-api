@@ -23,7 +23,7 @@ loguru
 # Revisit when prometheus-fastapi-instrumentator ships _IncludedRouter
 # support, then the upper bounds can lift.
 fastapi<0.144
-starlette<1.9
+starlette<1.10
 uvicorn[standard]
 httpx
 dishka>=1.3
