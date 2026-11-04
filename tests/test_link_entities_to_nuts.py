@@ -3,6 +3,8 @@ from unittest.mock import MagicMock
 
 from src.etl.link_entities_to_nuts import (
     ENTITY_LABELS,
+    POSTCODE_BATCH_SIZE,
+    POSTCODE_FETCH_PAGE,
     _MERGE_COUNTRY_EDGES,
     _MERGE_POSTCODE_EDGES,
     _resolve_postcode_rows,
@@ -25,15 +27,19 @@ class _CountTracker:
     label1_country_Δ, label2_country_Δ, ...]`` in run-order.
     """
 
-    def __init__(self, edges_per_pass, fetch_pages=None):
+    def __init__(self, edges_per_pass, fetch_pages=None, nodes=1):
         self._edges = list(edges_per_pass)
         self._fetch_pages = list(fetch_pages or [])
+        self._nodes = nodes
         self._total = 0
         self._next_pass_delta = None
 
     def run(self, query, *_args, **_kwargs):
         result = MagicMock()
-        if query.lstrip().startswith("MATCH (:"):
+        if "RETURN count(e)" in query:
+            # _COUNT_NODES_TEMPLATE — how far the postcode pass walks.
+            result.single.return_value = {"n": self._nodes}
+        elif query.lstrip().startswith("MATCH (:"):
             # _COUNT_LABEL_TEMPLATE — before/after edge count.
             if self._next_pass_delta is None:
                 # BEFORE — snapshot total, queue the pass's delta.
@@ -55,9 +61,9 @@ class _CountTracker:
         return result
 
 
-def _mock_driver(edges_per_pass, fetch_pages=None):
+def _mock_driver(edges_per_pass, fetch_pages=None, nodes=1):
     driver = MagicMock()
-    tracker = _CountTracker(edges_per_pass, fetch_pages)
+    tracker = _CountTracker(edges_per_pass, fetch_pages, nodes)
     session = MagicMock()
     session.run.side_effect = tracker.run
     driver.session.return_value.__enter__ = MagicMock(return_value=session)
@@ -203,19 +209,75 @@ def test_link_label_postcode_skips_merge_when_no_resolved_rows():
     assert merge_calls == []
 
 
-def test_link_label_postcode_uses_separate_read_and_write_sessions():
-    """Driver.session() must be called multiple times so the read cursor
-    streams instead of materialising when writes interleave (avoids
-    the 3M-row OOMKilled the single-session shape would cause).
-    """
+def _fetches(session):
+    return [c for c in session.run.call_args_list
+            if "RETURN elementId(e)" in c.args[0]]
+
+
+def test_link_label_postcode_walks_the_label_in_bounded_reads():
+    """Prod kills any transaction at 90 s, and one read over Company (5M)
+    takes longer than that, so no read may be larger than a page."""
+    driver, session, _ = _mock_driver(
+        edges_per_pass=[0], nodes=2 * POSTCODE_FETCH_PAGE + 1,
+    )
+    link_label_postcode(driver, "Company", {})
+    assert [(c.kwargs["skip"], c.kwargs["limit"]) for c in _fetches(session)] == [
+        (0, POSTCODE_FETCH_PAGE),
+        (POSTCODE_FETCH_PAGE, POSTCODE_FETCH_PAGE),
+        (2 * POSTCODE_FETCH_PAGE, POSTCODE_FETCH_PAGE),
+    ]
+
+
+def test_link_label_postcode_keeps_going_past_a_page_with_no_candidates():
+    """Most of a page can be non-candidates, or all of it: an empty page is
+    not the end of the label."""
+    pcode = {("NL", "3204XD"): "NL366"}
+    driver, session, _ = _mock_driver(
+        edges_per_pass=[1],
+        fetch_pages=[[], [{"eid": "n1", "a3": "NLD", "pc": "3204 XD"}]],
+        nodes=POSTCODE_FETCH_PAGE + 1,
+    )
+    assert link_label_postcode(driver, "Company", pcode) == 1
+    merges = [c for c in session.run.call_args_list if "UNWIND" in c.args[0]]
+    assert [c.kwargs["rows"] for c in merges] == [[{"eid": "n1", "nuts3": "NL366"}]]
+
+
+def test_link_label_postcode_writes_only_after_the_read_has_closed():
+    """A write inside the read's lifetime keeps that read's transaction open
+    for as long as the writes take, which is how it reached the timeout."""
+    open_sessions = []
+    open_during_writes = []
     pcode = {("NL", "3204XD"): "NL366"}
     page = [{"eid": "n1", "a3": "NLD", "pc": "3204 XD"}]
-    driver, _session, _ = _mock_driver(
-        edges_per_pass=[1], fetch_pages=[page],
-    )
+    tracker = _CountTracker([1], [page])
+
+    def _run(query, **kwargs):
+        if "UNWIND" in query:
+            open_during_writes.append(len(open_sessions))
+        return tracker.run(query, **kwargs)
+
+    def _session():
+        ctx = MagicMock()
+        ctx.__enter__ = lambda _: open_sessions.append(1) or MagicMock(run=_run)
+        ctx.__exit__ = lambda *_: open_sessions.pop() and False
+        return ctx
+
+    driver = MagicMock()
+    driver.session.side_effect = _session
     link_label_postcode(driver, "Company", pcode)
-    # count-before, read+write block, count-after → at least 3 sessions.
-    assert driver.session.call_count >= 3
+    # Only the write's own session is open while it writes.
+    assert open_during_writes == [1]
+
+
+def test_link_label_postcode_splits_a_page_into_write_batches():
+    """One page can resolve to more rows than one write should carry."""
+    pcode = {("NL", f"{i:04d}"): "NL366" for i in range(POSTCODE_BATCH_SIZE + 1)}
+    page = [{"eid": f"n{i}", "a3": "NLD", "pc": f"{i:04d}"}
+            for i in range(POSTCODE_BATCH_SIZE + 1)]
+    driver, session, _ = _mock_driver(edges_per_pass=[0], fetch_pages=[page])
+    link_label_postcode(driver, "Company", pcode)
+    merges = [c for c in session.run.call_args_list if "UNWIND" in c.args[0]]
+    assert [len(c.kwargs["rows"]) for c in merges] == [POSTCODE_BATCH_SIZE, 1]
 
 
 # ── run() two-pass orchestration ──────────────────────────────────────
