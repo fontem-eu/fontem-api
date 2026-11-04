@@ -35,6 +35,11 @@ class TestCompute:
     def test_an_empty_graph_yields_no_rows(self):
         assert job.compute(_session([])) == []
 
+    def test_the_read_may_outlast_the_servers_default_timeout(self):
+        session = _session()
+        job.compute(session)
+        assert session.run.call_args.args[0].timeout == job.READ_TIMEOUT_S
+
 
 class TestSummarise:
     def test_separates_the_groups_big_enough_to_be_evidence(self):

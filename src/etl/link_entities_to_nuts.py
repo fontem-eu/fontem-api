@@ -39,21 +39,31 @@ ENTITY_LABELS = ("Company", "Authority", "Lobbyist")
 # latency on every Company.
 POSTCODE_BATCH_SIZE = 10_000
 
-# Page size for streaming candidate rows out of Neo4j. Same logic as the
-# write batch — the bolt protocol streams cursor results so we don't keep
-# the full result set resident.
+# How many nodes of a label one read looks at. A walk of Company (5M) is ~100
+# pages at ~2 s each on prod, against db.transaction.timeout of 90 s.
 POSTCODE_FETCH_PAGE = 50_000
 
-# Pulls candidates that have a postcode + country and aren't already pinned
-# to a NUTS-3 region. The not-already-linked check uses a non-existence
-# pattern instead of LIMIT/SKIP so a partial previous run resumes cleanly.
+# One window of the label, filtered after the window, in its own transaction.
+# The cost of a page is its size however few candidates it holds, and a page
+# with none is not the end: most candidates never resolve (non-EU postcodes)
+# and stay candidates, so "fetch until empty" would not terminate.
+#
+# SKIP rather than a keyset because the only ordering Neo4j gives away cheaply
+# here is the label scan's own: ORDER BY id(e) sorts the whole label for every
+# page, which is the same timeout again (measured). Nodes added during a run
+# can shift a window by a row; the MERGE is idempotent and the not-yet-linked
+# filter picks up anything missed on the next run.
 _FETCH_POSTCODE_CANDIDATES = """
 MATCH (e:{label})
+WITH e SKIP $skip LIMIT $limit
+WITH e
 WHERE e.postal_code IS NOT NULL
   AND e.country IS NOT NULL
   AND NOT (e)-[:LOCATED_IN]->(:NUTSRegion {{level: 3}})
 RETURN elementId(e) AS eid, e.country AS a3, e.postal_code AS pc
 """
+
+_COUNT_NODES_TEMPLATE = "MATCH (e:{label}) RETURN count(e) AS n"
 
 # UNWIND batch write: pre-resolved (entity_eid, nuts3_code) pairs MERGE
 # LOCATED_IN edges into the matching :NUTSRegion. The MATCH on the NUTSRegion
@@ -140,19 +150,28 @@ def _resolve_postcode_rows(
     return out
 
 
-def link_label_postcode(  # pylint: disable=too-many-locals
+def _merge_postcode_rows(driver, rows: list[dict]) -> None:
+    """Write resolved rows, one transaction per batch."""
+    for start in range(0, len(rows), POSTCODE_BATCH_SIZE):
+        with driver.session() as write_sess:
+            write_sess.run(
+                _MERGE_POSTCODE_EDGES,
+                rows=rows[start:start + POSTCODE_BATCH_SIZE],
+            ).consume()
+
+
+def link_label_postcode(
     driver,
     label: str,
     pcode_lookup: dict[tuple[str, str], str],
 ) -> int:
     """Postcode → NUTS-3 pass for one label.
 
-    Uses TWO sessions: one for the read cursor that streams candidates,
-    one for the UNWIND writes. Running a write on the same session that
-    has an open read result forces the driver to fully materialise the
-    read into memory before the write begins — fatal at 3M+ rows
-    (~1.5 GB Python heap, OOMKilled with a 2 GiB cronjob limit). Two
-    sessions keep the read cursor genuinely streaming.
+    Walks the label one bounded read at a time, and writes what a page
+    resolved to only after that read has closed. One read held open across
+    the whole label and its writes is what this replaced: at prod scale it
+    outlived db.transaction.timeout (90 s), so the job died on every run
+    that started on a cold page cache, which is every scheduled one.
 
     Returns the number of MERGEd edges (after − before diff, since
     UNWIND-MERGE summaries don't separate ``created`` from ``matched``
@@ -163,30 +182,19 @@ def link_label_postcode(  # pylint: disable=too-many-locals
 
     with driver.session() as count_sess:
         before = count_sess.run(count_query).single()["n"]
+        nodes = count_sess.run(
+            _COUNT_NODES_TEMPLATE.format(label=label),
+        ).single()["n"]
 
-    batch: list[dict] = []
     written = 0
-    with driver.session() as read_sess, driver.session() as write_sess:
-        candidates_iter = iter(read_sess.run(fetch_query))
-        while True:
-            page = []
-            for _ in range(POSTCODE_FETCH_PAGE):
-                rec = next(candidates_iter, None)
-                if rec is None:
-                    break
-                page.append(rec)
-            if not page:
-                break
-            resolved = _resolve_postcode_rows(page, pcode_lookup)
-            for row in resolved:
-                batch.append(row)
-                if len(batch) >= POSTCODE_BATCH_SIZE:
-                    write_sess.run(_MERGE_POSTCODE_EDGES, rows=batch).consume()
-                    written += len(batch)
-                    batch = []
-        if batch:
-            write_sess.run(_MERGE_POSTCODE_EDGES, rows=batch).consume()
-            written += len(batch)
+    for skip in range(0, nodes, POSTCODE_FETCH_PAGE):
+        with driver.session() as read_sess:
+            page = list(read_sess.run(
+                fetch_query, skip=skip, limit=POSTCODE_FETCH_PAGE,
+            ))
+        resolved = _resolve_postcode_rows(page, pcode_lookup)
+        _merge_postcode_rows(driver, resolved)
+        written += len(resolved)
 
     with driver.session() as count_sess:
         after = count_sess.run(count_query).single()["n"]
@@ -259,9 +267,9 @@ def run(driver, pcode_lookup: dict[tuple[str, str], str] | None = None) -> dict:
     t0 = time.time()
     postcode_counts: dict[str, int] = {}
     country_counts: dict[str, int] = {}
-    # Both passes own their sessions per call (one read + one write each)
-    # to keep the bolt cursor genuinely streaming and to drive batches
-    # sequentially without the in-Cypher CALL-IN-TRANSACTIONS deadlock.
+    # Both passes own their sessions per page (one read, then its writes) so
+    # no transaction spans a page, and to drive batches sequentially without
+    # the in-Cypher CALL-IN-TRANSACTIONS deadlock.
     for label in ENTITY_LABELS:
         logger.info("Linking %s nodes via postcode (NUTS-3) ...", label)
         postcode_counts[label] = link_label_postcode(

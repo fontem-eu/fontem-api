@@ -420,9 +420,12 @@ jobs:
             /tmp/gitops
           cd /tmp/gitops
           sed -i 's/version: ".*"/version: "'"$TAG"'"/' testing/fontem-api.yaml
+          # The ETL is this same image, so it moves with it. Anchored: only the
+          # top-level version, in a file with other keys named version.
+          sed -i 's/^version: ".*"/version: "'"$TAG"'"/' shared/fontem-api-etl.yaml
           git config user.name "Fontem CI"
           git config user.email "ci@void42.internal"
-          git add testing/fontem-api.yaml
+          git add testing/fontem-api.yaml shared/fontem-api-etl.yaml
           if git diff --cached --quiet; then
             echo "No version change; skipping commit"
             exit 0
