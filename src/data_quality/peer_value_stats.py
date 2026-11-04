@@ -23,7 +23,7 @@ import os
 from dataclasses import dataclass
 
 import psycopg
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, Query
 
 from src.etl.cleaning.lookups import InMemoryPeerStats, PeerBand
 
@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 
 TABLE = "dq.peer_value_stats"
 MIN_GROUP_SIZE = 30
+
+# Percentiles over 3.3M contracts can't be paged, and on a cold page cache they
+# outlast prod's 90 s transaction limit: the first attempt failed most days and
+# the retry passed on the warmed cache. A timeout set here overrides that limit.
+READ_TIMEOUT_S = 600
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS dq;
@@ -95,7 +100,7 @@ def compute(session) -> list[PeerRow]:
             p10=float(rec["p10"]), median=float(rec["median"]),
             p90=float(rec["p90"]), p99=float(rec["p99"]),
         )
-        for rec in session.run(CYPHER)
+        for rec in session.run(Query(CYPHER, timeout=READ_TIMEOUT_S))
     ]
 
 
