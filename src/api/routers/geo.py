@@ -34,20 +34,34 @@ from src.api.agent_tools import agent_tool
 router = APIRouter(prefix="/geo", tags=["geo"])
 
 _EU_GATE_DENY_HTML = """<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><title>Dargle — regional availability</title>
-<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;
-min-height:100vh;margin:0;background:#0e1116;color:#e6e8eb}
-main{max-width:32rem;padding:2rem;text-align:center}
-h1{font-size:1.3rem}p{color:#9aa4b2;line-height:1.6}</style></head><body>
-<main><h1>Dargle is available from the European statistical space</h1>
-<p>This platform serves the EU, EEA/EFTA, enlargement countries and the
-UK. If you believe you are seeing this in error, your network may be
-routing traffic from outside the region.</p></main></body></html>"""
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dargle is open to visitors in Europe</title>
+<style>
+:root{--paper:#faf3e6;--ink:#3e2b1f;--muted:#6b5442;--lapis:#1d4e9e;--umber:#7a4a28}
+@media (prefers-color-scheme:dark){:root{--paper:#1f1827;--ink:#efe7da;--muted:#b9ac9c;
+--lapis:#8fb0ea;--umber:#d0a27c}}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;
+min-height:100vh;margin:0;padding:1.5rem;box-sizing:border-box;background:var(--paper);color:var(--ink)}
+main{max-width:34rem}
+.w{font-size:1.75rem;font-weight:800;letter-spacing:-.015em;margin:0 0 1.25rem;color:var(--lapis)}
+.w span{color:var(--umber)}
+h1{font-size:1.25rem;margin:0 0 .75rem}p{line-height:1.6;margin:0 0 .85rem}
+.n{color:var(--muted);font-size:.85rem;margin-top:1.5rem}
+</style></head><body><main>
+<p class="w" aria-label="Dargle">D<span>ARG</span>LE</p>
+<h1>Dargle is open to visitors in Europe</h1>
+<p>It serves the EU, the EEA and EFTA countries, the EU enlargement countries and the
+UK. Your connection appears to come from somewhere else.</p>
+<p>If you are in one of those places, a VPN or a company network may be routing your
+traffic through another country. Turning the VPN off usually solves it.</p>
+<p class="n">Dargle is an independent citizen initiative, not affiliated with the
+European Union.</p>
+</main></body></html>"""
 
 
 @router.get("/eu-gate", include_in_schema=False)
 def eu_gate(request: Request) -> Response:
-    """Traefik forwardAuth target gating the public fontem.eu ingress.
+    """Traefik forwardAuth target gating the public dargle.eu ingress.
 
     204 admits the request; the 403 body is served to the visitor
     verbatim by Traefik. Decision logic (and its fail-open stance)
@@ -58,8 +72,16 @@ def eu_gate(request: Request) -> Response:
         request.headers.get("x-real-ip"),
         request.client.host if request.client else None,
     )
-    if eu_gate_policy.is_allowed(ip, request.headers.get("user-agent")):
+    user_agent = request.headers.get("user-agent")
+    if eu_gate_policy.is_allowed(ip, user_agent):
         return Response(status_code=204)
+    if eu_gate_policy.is_link_preview(
+            request.headers.get("x-forwarded-method"),
+            request.headers.get("x-forwarded-uri"),
+            user_agent):
+        # Traefik copies this onto the request (authResponseHeaders), and
+        # fontem-web answers it with the page's card and nothing else.
+        return Response(status_code=204, headers={"X-Dargle-Preview": "1"})
     return Response(content=_EU_GATE_DENY_HTML, status_code=403,
                     media_type="text/html")
 
