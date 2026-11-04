@@ -5,7 +5,9 @@ import json
 import os
 
 import pytest
+from starlette.requests import Request
 
+from src.api.routers import geo
 from src.data import eu_gate, geo_ip
 
 
@@ -160,3 +162,79 @@ def test_refresh_replaces_a_list_and_keeps_the_ones_that_fail(monkeypatch):
 
 def ip_network_contains(net, ip):
     return eu_gate.ipaddress.ip_address(ip) in net
+
+
+PREVIEW_UAS = (
+    "LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)",
+    "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+    "Twitterbot/1.0",
+    "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+    "Slack-ImgProxy (+https://api.slack.com/robots)",
+    "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
+    "TelegramBot (like TwitterBot)",
+    "WhatsApp/2.23.20.0",
+    "Mozilla/5.0 (compatible; redditbot/1.0; +http://www.reddit.com/feedback)",
+    "http.rb/5.1.1 (Mastodon/4.3.0; +https://eupolicy.social/)",
+    "Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)",
+)
+
+
+@pytest.mark.parametrize("user_agent", PREVIEW_UAS)
+def test_preview_fetchers_are_recognised(user_agent):
+    assert eu_gate.is_link_preview("GET", "/company/abc?tab=graph", user_agent)
+    assert eu_gate.is_link_preview("HEAD", "/", user_agent)
+    assert eu_gate.is_link_preview("GET", "/og-card.png", user_agent)
+
+
+@pytest.mark.parametrize("user_agent", (
+    None, "", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "curl/8.5.0", "Slackbot 1.0",
+))
+def test_a_browser_is_not_a_preview_fetcher(user_agent):
+    assert not eu_gate.is_link_preview("GET", "/about", user_agent)
+
+
+@pytest.mark.parametrize("path", (
+    "/api/companies/abc", "/capi/stories", "/mcp", "/assets/app.js", "/media/fontem-devenv.mp4",
+    "/uploads/x.jpg", "/sparql", "/company/abc/../../api/x", "/spa.html", None,
+))
+def test_a_preview_fetcher_gets_pages_and_nothing_else(path):
+    assert not eu_gate.is_link_preview("GET", path, "Twitterbot/1.0")
+
+
+@pytest.mark.parametrize("method", ("POST", "PUT", "DELETE", "OPTIONS", None))
+def test_a_preview_fetcher_only_reads(method):
+    assert not eu_gate.is_link_preview(method, "/about", "Twitterbot/1.0")
+
+
+def _gate(monkeypatch, country="US", **headers):
+    """The gate's decision for a visitor at a public address in ``country``."""
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: country)
+    monkeypatch.setattr(eu_gate, "is_verified_crawler", lambda ip: False)
+    headers.setdefault("x_forwarded_for", "8.8.8.8")
+    return geo.eu_gate(Request({
+        "type": "http", "method": "GET", "path": "/geo/eu-gate", "client": ("10.42.0.1", 1),
+        "headers": [(k.replace("_", "-").encode(), v.encode()) for k, v in headers.items()],
+    }))
+
+
+def test_gate_marks_a_preview_so_the_web_can_reduce_it(monkeypatch):
+    response = _gate(monkeypatch, user_agent="Twitterbot/1.0",
+                     x_forwarded_method="GET", x_forwarded_uri="/company/abc")
+    assert response.status_code == 204
+    assert response.headers["x-dargle-preview"] == "1"
+
+
+def test_gate_still_refuses_a_person_outside_europe(monkeypatch):
+    response = _gate(monkeypatch, user_agent="Mozilla/5.0 Firefox/140.0",
+                     x_forwarded_method="GET", x_forwarded_uri="/company/abc")
+    assert response.status_code == 403
+    assert "x-dargle-preview" not in response.headers
+    assert b"open to visitors in Europe" in response.body
+
+
+def test_gate_does_not_mark_someone_it_admits_anyway(monkeypatch):
+    # A European fetcher is admitted on its address, and gets the page.
+    response = _gate(monkeypatch, country="FR", user_agent="Twitterbot/1.0",
+                     x_forwarded_method="GET", x_forwarded_uri="/about")
+    assert response.status_code == 204
+    assert "x-dargle-preview" not in response.headers

@@ -1,7 +1,7 @@
-"""EU access gate: is this client IP allowed to browse fontem.eu?
+"""EU access gate: is this client IP allowed to browse dargle.eu?
 
 Backs ``GET /geo/eu-gate``, the Traefik forwardAuth target for the
-public fontem.eu ingress. Policy (owner decision 2026-07-25): the
+public dargle.eu ingress. Policy (owner decision 2026-07-25): the
 European statistical space — EU-27, EEA/EFTA, the enlargement
 countries on Eurostat's coverage (incl. Kosovo), the European
 micro-states, and the UK (config toggle; drop ``GB`` from
@@ -20,6 +20,14 @@ User-Agent alone, which anyone can type:
   the operator's domain AND resolve back to the same address. The
   User-Agent only decides whether that lookup is worth making.
 
+Link-preview fetchers are the one thing let in on a User-Agent alone, and
+only for a card (owner decision 2026-11-04: a link shared from Europe to
+Europeans has to show what it is). LinkedIn, X, Slack, Discord and the rest
+fetch from outside the gate and publish no list to verify against. So the
+request is marked, and fontem-web answers a marked request with the page's
+title, description and image and nothing else: typing one of those
+User-Agents gets a person a card, not the site. See ``is_link_preview``.
+
 Fail-open by design: unknown IP, missing header or an unreadable
 GeoIP database admits the request — an mmdb hiccup must degrade to
 "open", never take the site down (same philosophy as geo_ip).
@@ -30,6 +38,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -214,6 +223,42 @@ def is_rdns_verified_crawler(ip: str, user_agent: str | None) -> bool:
         _rdns_cache.clear()
     _rdns_cache[ip] = (ok, now)
     return ok
+
+
+#: The fetchers behind a shared link's preview. Slack-ImgProxy fetches the image
+#: and Slackbot-LinkExpanding the page; plain "Slackbot" is the API, so no.
+_PREVIEW_USER_AGENT = re.compile(
+    r"linkedinbot|facebookexternalhit|facebot|twitterbot"
+    r"|slackbot-linkexpanding|slack-imgproxy|discordbot|telegrambot|whatsapp"
+    r"|redditbot|mastodon|bluesky cardyb|microsoftpreview|skypeuripreview"
+    r"|embedly|iframely",
+    re.IGNORECASE,
+)
+
+#: Pages people share, and the card image. An allowlist, so the API, the
+#: assets, uploads and anything added later stay behind the gate by default.
+_PREVIEW_PATH = re.compile(
+    r"^/(?:"
+    r"|og-card\.png"
+    r"|about|countries|map|petitions|sources|data-quality|development"
+    r"|(?:country|company|authority|contract|grant|lobbyist|stories|answers|discussions)/[^/]+"
+    r"|stories/[^/]+/[^/]+"
+    r")/?$"
+)
+
+
+def is_link_preview(method: str | None, uri: str | None, user_agent: str | None) -> bool:
+    """Is this a preview fetcher reading a shareable page, by its own account?
+
+    The User-Agent proves nothing, which is why this admits a card and never
+    the page: the caller must mark the request so fontem-web reduces it. A
+    method or path outside the list is refused whatever the User-Agent says.
+    """
+    if (method or "").upper() not in ("GET", "HEAD"):
+        return False
+    if not user_agent or not _PREVIEW_USER_AGENT.search(user_agent):
+        return False
+    return bool(_PREVIEW_PATH.match((uri or "").split("?", 1)[0]))
 
 
 def is_allowed(ip: str | None, user_agent: str | None = None) -> bool:
