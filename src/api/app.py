@@ -54,6 +54,7 @@ from src.api.routers.lobbyists import router as lobbyists_router
 from src.api.routers.countries import router as countries_router
 from src.api.routers.country_events import router as country_events_router
 from src.api.routers.sources import router as sources_router
+from src.api.routers.country_finance import router as country_finance_router
 from src.api.routers.country_wealth import router as country_wealth_router
 from src.api.routers.mentions import router as mentions_router
 from src.api.routers.euro_tracker import router as euro_tracker_router
@@ -171,6 +172,7 @@ app.include_router(lobbyists_router)
 # Before countries_router: its /countries/{code} would otherwise take
 # /countries/wealth for a country code.
 app.include_router(country_wealth_router)
+app.include_router(country_finance_router)
 app.include_router(countries_router)
 app.include_router(country_events_router)
 app.include_router(sources_router)
