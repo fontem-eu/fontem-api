@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.stats_etl.db import Dataset
 from src.stats_etl.eurostat_source import DatasetMetadata, Observation
 from src.stats_etl.loader import EurostatLoader, SyncResult, _sync_retrying_deadlock, sync_many
@@ -572,3 +574,23 @@ def test_an_ecb_dataset_is_synced_by_the_ecb_client():
         (result,) = sync_many(["ecb_dwa"])
     assert result.status == "success"
     ecb.iter_observations.assert_called_once()
+
+
+@pytest.mark.parametrize("source,client", [("oecd", "OecdSource"),
+                                           ("taxobs", "TaxObsSource")])
+def test_oecd_and_tax_observatory_datasets_use_their_clients(source, client):
+    db = MagicMock()
+    db.get_dataset.return_value = Dataset(
+        code="x", label="", theme="t", source=source, source_url="",
+        nuts_levels=[0], dim_ids=[], dim_sizes=[], time_unit="year",
+        update_freq="1 year", enabled=True)
+    db.last_successful_run.return_value = (None, None)
+    src = MagicMock()
+    src.fetch_catalogue_updates.return_value = {}
+    src.fetch_metadata.return_value = _meta()
+    src.iter_observations.return_value = iter([])
+    with patch("src.stats_etl.loader.StatsDatabase", return_value=db), \
+            patch(f"src.stats_etl.loader.{client}", return_value=src):
+        (result,) = sync_many(["x"])
+    assert result.status == "success"
+    src.iter_observations.assert_called_once()

@@ -45,6 +45,7 @@ CONSISTENCY = "consistency"  # Neo4j <-> Virtuoso cross-store agreement (sampled
 GRAIN = "grain"          # Contract/Notice model integrity (label carries the grain)
 LINGUISTICS = "linguistics"  # translation + embedding enrichment (graph + search store)
 RESOLUTION = "resolution"    # consolidator /resolve service correctness (live probes)
+STATS = "stats"              # country datasets in the stats store (fontem_stats)
 
 Evaluator = Callable[[Mapping[str, Any]], "tuple[bool, str]"]
 
@@ -321,7 +322,57 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-cow-territorial-changes": 840,
     # Daily, after the CELLAR mirror and the legal-act spine.
     "etl-sanctions-regimes": 48,
+    # Weekly (Mondays) into the stats store; a day of slack. The sources
+    # publish yearly, so a successful run says the source still answers;
+    # stats.public_finance_current says whether what it holds is recent.
+    "etl-oecd-tax-revenue": 192,
+    "etl-tax-observatory": 192,
 }
+
+# The countries' alpha-3 code on :Country and their NUTS-0 code in the
+# stats store (src/stats_etl/countries.py), for the member states.
+_MEMBER_NUTS0 = (
+    ("AUT", "AT"), ("BEL", "BE"), ("BGR", "BG"), ("CYP", "CY"), ("CZE", "CZ"),
+    ("DEU", "DE"), ("DNK", "DK"), ("EST", "EE"), ("GRC", "EL"), ("ESP", "ES"),
+    ("FIN", "FI"), ("FRA", "FR"), ("HRV", "HR"), ("HUN", "HU"), ("IRL", "IE"),
+    ("ITA", "IT"), ("LTU", "LT"), ("LUX", "LU"), ("LVA", "LV"), ("MLT", "MT"),
+    ("NLD", "NL"), ("POL", "PL"), ("PRT", "PT"), ("ROU", "RO"), ("SWE", "SE"),
+    ("SVN", "SI"), ("SVK", "SK"),
+)
+_MEMBER_NUTS0_CYPHER = "[" + ", ".join(
+    f"['{a3}', '{n0}']" for a3, n0 in _MEMBER_NUTS0) + "]"
+
+# Public-finance datasets and the most years their newest value may lag
+# today: the usual publication delay plus a year, so the warning means a
+# release was missed, not that one is due. Eurostat's annual government
+# and national accounts reach year Y-1 in the autumn; the OECD edition
+# each December reaches Y-2; the Tax Observatory releases irregularly
+# (effective tax rates end in 2021 in the November 2024 version).
+PUBLIC_FINANCE_MAX_LAG_YEARS: dict[str, int] = {
+    "gov_10a_main": 2, "gov_10a_exp": 2, "gov_10a_taxag": 2,
+    "nama_10_gdp": 2, "nasa_10_f_bs": 2, "nama_10_nfa_bs": 2,
+    "prc_hicp_aind": 2,
+    "oecd_tax_revenue": 3,
+    "taxobs_offshore_wealth": 4, "taxobs_profit_shifting": 4,
+    "taxobs_effective_tax": 6,
+}
+
+
+def _public_finance_current_query() -> str:
+    rows = ", ".join(f"('{code}', {lag})"
+                     for code, lag in PUBLIC_FINANCE_MAX_LAG_YEARS.items())
+    return f"""
+    WITH expected(code, max_lag) AS (VALUES {rows})
+    SELECT count(*) AS violations,
+           coalesce(string_agg(
+               e.code || ' (' ||
+               coalesce(extract(year FROM s.time_max)::int::text, 'empty') ||
+               ')', ', ' ORDER BY e.code), '') AS detail
+    FROM expected e
+    LEFT JOIN fontem_stats.dataset_stats s ON s.dataset_code = e.code
+    WHERE s.time_max IS NULL
+       OR extract(year FROM s.time_max) < extract(year FROM now()) - e.max_lag
+    """
 
 
 def _cadence_freshness_query() -> str:
@@ -2231,6 +2282,87 @@ ASSERTIONS: list[Assertion] = [
         date_within_days("retrieved", 3, "Sanctions Map read"),
         "The projection runs daily and stamps each regime with the day it read "
         "the map. Older means the job has stopped.",
+    ),
+
+    # ---- Country statistics: public finance and wealth -------------------
+    # The stats store keys a country by its NUTS-0 code; the graph reaches
+    # it through (:Country)-[:HAS_NUTS_REGION]->(:Nuts {code}). These hold
+    # the two ends of that join and the values in between.
+    Assertion(
+        "refs.member_states_reach_nuts0", REFS,
+        "Every member state's :Country links its NUTS-0 code",
+        BLOCK, "cypher",
+        f"UNWIND {_MEMBER_NUTS0_CYPHER} AS pair "
+        "OPTIONAL MATCH (c:Country {code: pair[0]})-[:HAS_NUTS_REGION]->"
+        "(n:Nuts {code: pair[1]}) "
+        "WITH pair, n WHERE n IS NULL "
+        "RETURN count(pair) AS violations, "
+        "reduce(s = '', p IN collect(pair[0]) | s + p + ' ') AS detail",
+        zero_with_detail("member states without their NUTS-0 link"),
+        "Country statistics (WID, ECB, Eurostat, OECD, EU Tax Observatory) are "
+        "stored under the NUTS-0 code; a country page and the assistant reach "
+        "them from :Country through this edge. A missing one hides every "
+        "statistic for that country.",
+    ),
+    Assertion(
+        "stats.public_finance_on_nuts0", STATS,
+        "OECD and EU Tax Observatory rows are keyed by a NUTS-0 country code",
+        BLOCK, "stats",
+        "SELECT count(DISTINCT o.geo_code) AS violations, "
+        "coalesce(string_agg(DISTINCT o.geo_code, ', '), '') AS detail "
+        "FROM fontem_stats.observation o "
+        "WHERE o.dataset_code IN (SELECT code FROM fontem_stats.dataset "
+        "                         WHERE source IN ('oecd', 'taxobs')) "
+        "AND NOT EXISTS (SELECT 1 FROM fontem_stats.nuts_region n "
+        "                WHERE n.level = 0 AND n.code = o.geo_code)",
+        zero_with_detail("country codes off NUTS-0"),
+        "These sources publish alpha-3 codes, which the loaders turn into the "
+        "store's NUTS-0 code (Greece EL, Kosovo XK). A code outside NUTS-0 "
+        "reaches no :Country and shows on no map.",
+    ),
+    Assertion(
+        "stats.public_finance_values_in_range", STATS,
+        "Tax revenue shares, effective rates and offshore amounts are in range",
+        BLOCK, "stats",
+        "SELECT count(*) AS violations, "
+        "coalesce(string_agg(DISTINCT o.dataset_code || ':' || coalesce("
+        "o.dimensions->>'unit_measure', o.dimensions->>'indicator'), ', '), '') "
+        "AS detail "
+        "FROM fontem_stats.observation o "
+        "WHERE o.dataset_code IN ('oecd_tax_revenue', 'taxobs_effective_tax', "
+        "'taxobs_profit_shifting', 'taxobs_offshore_wealth') "
+        "AND NOT CASE "
+        " WHEN o.dataset_code = 'oecd_tax_revenue' THEN "
+        "  CASE o.dimensions->>'unit_measure' "
+        "   WHEN 'PT_B1GQ' THEN o.value BETWEEN -1 AND 70 "
+        "   WHEN 'PT_OTR_SECTOR' THEN o.value BETWEEN -1 AND 100.5 "
+        "   ELSE true END "
+        " WHEN o.dataset_code = 'taxobs_effective_tax' THEN "
+        "  CASE WHEN o.dimensions->>'indicator' IN ('Total_tax_NDP', 'Labor_tax_rate') "
+        "   THEN o.value BETWEEN 0 AND 1 ELSE o.value BETWEEN 0 AND 5 END "
+        " WHEN o.dataset_code = 'taxobs_profit_shifting' THEN "
+        "  CASE WHEN o.dimensions->>'indicator' IN ('corp_tax_lost', 'corp_tax_gain') "
+        "   THEN o.value BETWEEN -0.1 AND 1 ELSE o.value BETWEEN -1 AND 1000 END "
+        " ELSE o.value BETWEEN 0 AND 5000 "
+        "END",
+        zero_with_detail("values out of range"),
+        "Catches a unit slip, not an outlier. The 2026-11 data peaks at 50% of "
+        "GDP for total tax revenue, 0.66 for an effective labour tax rate, 0.76 "
+        "for the share of corporate tax lost and USD 3,026 bn offshore. A "
+        "percentage stored as a fraction (or millions as billions) lands "
+        "outside these bounds. Capital and corporate rates can pass 1 on a "
+        "small base (2.64 at most), so they get 5.",
+    ),
+    Assertion(
+        "stats.public_finance_current", STATS,
+        "Public-finance datasets hold a year within their publication lag",
+        WARN, "stats",
+        _public_finance_current_query(),
+        zero_with_detail("datasets empty or behind"),
+        "The newest year per dataset (dataset_stats.time_max) against "
+        "PUBLIC_FINANCE_MAX_LAG_YEARS. Empty means never loaded; behind means "
+        "a release came out and the sync did not take it, or the source "
+        "stopped publishing.",
     ),
 ]
 

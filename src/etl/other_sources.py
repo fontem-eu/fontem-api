@@ -26,9 +26,11 @@ OTHER_SOURCES: tuple[DataDescription, ...] = (
         summary="Population, economy, labour, health and other statistics for every EU region.",
         update_freq="daily or weekly check, by dataset",
         use=(
-            "The statistics behind Atlas maps and regional comparisons: 42 "
-            "Eurostat datasets, read through Eurostat's dissemination API into "
-            "the statistics database, each re-read when Eurostat updates it."
+            "The statistics behind Atlas maps and regional comparisons, and the "
+            "government budgets, GDP, balance sheets and prices behind tax "
+            "questions: 49 Eurostat datasets, read through Eurostat's "
+            "dissemination API into the statistics database, each re-read when "
+            "Eurostat updates it."
         ),
         references=(
             {
@@ -106,6 +108,59 @@ OTHER_SOURCES: tuple[DataDescription, ...] = (
                             "reproduced accurately"),
                 "licence_url": "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html",
                 "citation": "The ECB must be cited as the source.",
+            },
+        ),
+    ),
+    DataDescription(
+        producer="stats_oecd",
+        label="Tax Revenue (OECD)",
+        theme="statistics",
+        summary=("How much tax each country raises, in total and from taxes on "
+                 "property, net wealth and inheritance, since 1990."),
+        update_freq="weekly check",
+        use=(
+            "Tax questions in answers and Atlas: the OECD's Global Revenue "
+            "Statistics for the European countries it covers, read weekly from "
+            "the OECD Data Explorer into the statistics database by the "
+            "etl-oecd-tax-revenue job."
+        ),
+        references=(
+            {
+                "name": "OECD Global Revenue Statistics Database (DSD_REV_COMP_GLOBAL)",
+                "publisher": "OECD",
+                "url": "https://data-explorer.oecd.org/",
+                "licence": ("Creative Commons Attribution 4.0 International (CC BY 4.0), "
+                            "the OECD's default since 1 July 2024"),
+                "licence_url": "https://www.oecd.org/en/about/oecd-open-by-default-policy.html",
+                "citation": "Source: OECD, Global Revenue Statistics Database.",
+            },
+        ),
+    ),
+    DataDescription(
+        producer="stats_taxobs",
+        label="Tax Havens and Effective Tax Rates (EU Tax Observatory)",
+        theme="statistics",
+        summary=("Wealth held offshore by each country's residents, profits "
+                 "shifted to tax havens and the tax lost, and how much tax "
+                 "capital, labour and profits actually pay."),
+        update_freq="weekly check",
+        use=(
+            "Tax questions in answers and Atlas: three country files of the "
+            "Atlas of the Offshore World (offshore financial wealth, profit "
+            "shifting, effective tax rates), read weekly into the statistics "
+            "database by the etl-tax-observatory job."
+        ),
+        references=(
+            {
+                "name": "Atlas of the Offshore World",
+                "publisher": "EU Tax Observatory",
+                "url": "https://atlas-offshore-world.org/",
+                "citation": ("Faye, Godar, Moura, Zucman (2025), Offshore Financial "
+                             "Wealth 2001-2023; Torslov, Wier, Zucman, Gidron (2024), "
+                             "Profit Shifting by Multinational Enterprises; Bachas, "
+                             "Moriana-Armendariz (2024), Effective Tax Rates on Capital "
+                             "and Labor 1965-2021. EU Tax Observatory, "
+                             "atlas-offshore-world.org."),
             },
         ),
     ),

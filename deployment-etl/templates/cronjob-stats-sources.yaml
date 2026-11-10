@@ -1,0 +1,35 @@
+{{- /*
+  Stats-store sources with a CronJob of their own (src/etl/sync_stats_source.py):
+  the OECD's tax revenue by tax and the EU Tax Observatory's offshore
+  wealth, profit shifting and effective tax rates. Each source is one job,
+  so it has its own events.etl_run record, Uptime Kuma freshness monitor
+  (events-healthgate /freshness/<name>) and DQ cadence
+  (SOURCE_CADENCE_HOURS). The fontem-stats sweep leaves these datasets out
+  (OWN_JOB_SOURCES), so two jobs never load one at once.
+
+  Weekly, Monday morning, clear of the fontem-stats weekly (Sunday 04:00,
+  up to 12 h). Both publish yearly; the OECD run reloads its flow every
+  week (about 90,000 rows, a minute), the Tax Observatory run only when
+  a file's Last-Modified moves. Writes only the stats store, so no sink
+  has to know an event type first: rendered everywhere, suspended where
+  the chart suspends every loader.
+*/}}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- range $job := list
+      (dict "name" "etl-oecd-tax-revenue" "source" "oecd" "schedule" "10 6 * * 1")
+      (dict "name" "etl-tax-observatory" "source" "taxobs" "schedule" "30 6 * * 1") }}
+---
+{{ include "edgar-gmr-etl.cronjob" (dict
+      "name"            $job.name
+      "schedule"        $job.schedule
+      "module"          "src.etl.sync_stats_source"
+      "args"            (list "--source" $job.source)
+      "deadlineSeconds" 1800
+      "cpuRequest"      "100m"
+      "cpuLimit"        "500m"
+      "memRequest"      "256Mi"
+      "memLimit"        "1Gi"
+      "extraEnv"        $statsEnv
+      "Values"          $.Values
+      "Release"         $.Release) }}
+{{- end }}

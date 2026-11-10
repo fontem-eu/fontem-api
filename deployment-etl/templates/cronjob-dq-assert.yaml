@@ -9,7 +9,7 @@ run instead of none.
 dqAssert.version pins the job's image apart from the chart's `version`, so a
 new assertion reaches an environment without moving every ETL job with it.
 */ -}}
-{{- $extra := list }}
+{{- $extra := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
 {{- if .Values.virtuoso.enabled }}
 {{- $extra = append $extra (dict "name" "VIRTUOSO_SPARQL_URL" "value" .Values.virtuoso.sparqlEndpoint) }}
 {{- end }}

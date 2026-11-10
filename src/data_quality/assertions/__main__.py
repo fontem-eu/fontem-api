@@ -1,8 +1,8 @@
 """On-demand data-quality assertion runner.
 
 Runs the assertion catalog against the environment this process is
-pointed at (NEO4J_* + EVENTS_DATABASE_URL — the same env the ETL jobs
-read), prints a grouped report, and exits non-zero if any block-tier
+pointed at (NEO4J_* + EVENTS_DATABASE_URL + STATS_DATABASE_URL — the
+same env the ETL jobs read), prints a grouped report, and exits non-zero if any block-tier
 assertion fails. Intended to run as a Kubernetes Job, on demand, after
 an ETL change is deployed to a shared store:
 
@@ -132,6 +132,14 @@ def _build_prices_runner():
     return _run
 
 
+def _build_stats_runner():
+    """Stats-engine runner: SQL against the stats store (country datasets,
+    STATS_DATABASE_URL). None when unset, which leaves the engine unwired
+    and the runner reports it per assertion."""
+    dsn = _normalise_dsn(os.environ.get("STATS_DATABASE_URL"))
+    return _build_sql_runner(dsn) if dsn else None
+
+
 def _build_consolidator_runner():
     """Consolidator-engine runner: each assertion's ``query`` is a JSON
     spec ``{"path": ..., "body": ...}``; POST it to the consolidator and
@@ -194,7 +202,7 @@ def main(argv: "list[str] | None" = None) -> int:
         prices_runner = _build_prices_runner()
         results = run_catalog(cypher, sql, _select(args.family),
                               consistency_runner, prices_runner,
-                              _build_consolidator_runner())
+                              _build_consolidator_runner(), _build_stats_runner())
     finally:
         client.close()
 

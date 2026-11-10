@@ -217,3 +217,19 @@ spec:
             {{- end }}
           {{- end }}
 {{- end -}}
+
+{{/*
+STATS_DATABASE_URL for a job that reads or writes the stats store, as a
+YAML list for `extraEnv` (`include ... | fromYamlArray`). The password
+comes first: Kubernetes expands $(VAR) in declaration order.
+*/}}
+{{- define "edgar-gmr-etl.statsEnv" -}}
+{{- $s := .Values.statsStore -}}
+- name: STATS_POSTGRES_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $s.secretName }}
+      key: POSTGRES_PASSWORD
+- name: STATS_DATABASE_URL
+  value: "postgresql://{{ $s.user }}:$(STATS_POSTGRES_PASSWORD)@{{ $s.host }}:5432/{{ $s.database }}"
+{{- end }}

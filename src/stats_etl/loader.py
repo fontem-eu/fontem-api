@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from .db import StatsDatabase
 from .ecb_source import EcbSource
 from .eurostat_source import DatasetMetadata, EurostatSource
+from .oecd_source import OecdSource
+from .taxobs_source import TaxObsSource
 from .wid_source import WidSource
 
 logger = logging.getLogger(__name__)
@@ -287,6 +289,10 @@ def _new_source(name: str):
         return WidSource()
     if name == "ecb":
         return EcbSource()
+    if name == "oecd":
+        return OecdSource()
+    if name == "taxobs":
+        return TaxObsSource()
     return None
 
 

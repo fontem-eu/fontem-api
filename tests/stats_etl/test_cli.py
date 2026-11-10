@@ -198,3 +198,27 @@ def test_cli_register_seed_empty_file_registers_all_seeds(tmp_path, capsys):
     fake_db.disable_datasets_not_in.assert_not_called()
     out = capsys.readouterr().out
     assert f"registered {len(SEED_DATASETS)} seed datasets" in out
+
+
+def _ds(code, source):
+    d = MagicMock(code=code, source=source)
+    return d
+
+
+def test_sweeps_leave_out_datasets_their_own_job_syncs(capsys):
+    """--all and --stale-after skip OECD and EU Tax Observatory datasets:
+    their CronJobs load them, and two loads of one dataset must not overlap."""
+    fake_db = MagicMock()
+    catalog = [_ds("nama_10_gdp", "eurostat"), _ds("oecd_tax_revenue", "oecd"),
+               _ds("taxobs_offshore_wealth", "taxobs")]
+    fake_db.list_datasets.return_value = catalog
+    fake_db.stale_datasets.return_value = [d.code for d in catalog]
+    with patch("src.stats_etl.cli.StatsDatabase", return_value=fake_db), \
+         patch("src.stats_etl.cli.sync_many",
+               return_value=[SyncResult("nama_10_gdp", "success", 1)]) as sync:
+        assert main(["sync", "--all"]) == 0
+        assert main(["sync", "--stale-after", "1d"]) == 0
+        assert main(["sync", "oecd_tax_revenue"]) == 0
+    assert [c.args[0] for c in sync.call_args_list] == [
+        ["nama_10_gdp"], ["nama_10_gdp"], ["oecd_tax_revenue"]]
+    capsys.readouterr()

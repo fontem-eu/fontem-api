@@ -12,6 +12,9 @@ from ..db import Dataset
 
 WID_BULK_PAGE = "https://wid.world/bulk_download/"
 
+#: The update frequency of every yearly dataset.
+YEARLY = "1 year"
+
 EUROSTAT_BULK = (
     "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/{code}/"
     "?format=TSV&compressed=true"
@@ -26,7 +29,7 @@ def _ds(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     label: str,
     theme: str,
     nuts_levels: list[int],
-    update_freq: str = "1 year",
+    update_freq: str = YEARLY,
     time_unit: str = "year",
     notes: str | None = None,
 ) -> Dataset:
@@ -68,7 +71,7 @@ def _wid(code: str, label: str, notes: str) -> Dataset:
         dim_ids=[],
         dim_sizes=[],
         time_unit="year",
-        update_freq="1 year",
+        update_freq=YEARLY,
         enabled=True,
         notes=f"{notes} {WID_ATTRIBUTION}",
     )
@@ -97,6 +100,68 @@ def _ecb(code: str, label: str, flow: str, notes: str) -> Dataset:
         enabled=True,
         notes=f"{notes} {ECB_ATTRIBUTION}",
     )
+
+
+OECD_ATTRIBUTION = (
+    "Source: OECD (2026), Global Revenue Statistics Database, "
+    "https://data-explorer.oecd.org. CC BY 4.0 (the OECD's open-by-default "
+    "policy).")
+
+
+def _oecd(code: str, label: str, notes: str) -> Dataset:
+    """An OECD Data Explorer dataset (src/stats_etl/oecd_source.py):
+    NUTS-0 countries, yearly. Synced by its own CronJob (etl-oecd-tax-revenue)."""
+    return Dataset(
+        code=code,
+        label=label,
+        theme="tax",
+        source="oecd",
+        source_url="https://data-explorer.oecd.org/vis?df[ds]=dsDisseminateFinalDMZ"
+                   "&df[id]=DSD_REV_COMP_GLOBAL%40DF_RSGLOBAL&df[ag]=OECD.CTP.TPS",
+        nuts_levels=[0],
+        dim_ids=[],
+        dim_sizes=[],
+        time_unit="year",
+        update_freq=YEARLY,
+        enabled=True,
+        notes=f"{notes} {OECD_ATTRIBUTION}",
+    )
+
+
+TAXOBS_ATTRIBUTION = (
+    "Source: EU Tax Observatory, Atlas of the Offshore World, "
+    "https://atlas-offshore-world.org. It publishes no licence for its data "
+    "and asks to be cited; credit it wherever these figures are shown.")
+
+
+def _taxobs(code: str, label: str, theme: str, citation: str,
+            notes: str) -> Dataset:
+    """An EU Tax Observatory dataset (src/stats_etl/taxobs_source.py):
+    NUTS-0 countries, yearly. Synced by its own CronJob (etl-tax-observatory)."""
+    return Dataset(
+        code=code,
+        label=label,
+        theme=theme,
+        source="taxobs",
+        source_url="https://atlas-offshore-world.org/download-data",
+        nuts_levels=[0],
+        dim_ids=[],
+        dim_sizes=[],
+        time_unit="year",
+        update_freq=YEARLY,
+        enabled=True,
+        notes=f"{notes} {citation} {TAXOBS_ATTRIBUTION}",
+    )
+
+
+#: Sources synced by a CronJob of their own (deployment-etl,
+#: cronjob-stats-sources.yaml), so each has an events.etl_run record, a
+#: freshness monitor and a DQ cadence. The stats sync's --all and
+#: --stale-after leave them out, so two jobs never load one dataset at once.
+OWN_JOB_SOURCES: dict[str, str] = {
+    "oecd": "etl-oecd-tax-revenue",
+    "taxobs": "etl-tax-observatory",
+}
 
 
 # Curated set of NUTS-keyed numeric datasets — see docs/eurostat-
@@ -264,6 +329,112 @@ SEED_DATASETS: list[Dataset] = [
                "NUN housing, F* financial instruments. unit_measure: PT share, "
                "EUR amount (x 10^unit_mult), EUR_R_NH per household, EUR_T "
                "threshold, GI Gini."),
+
+    # ── Public finance (NUTS-0, Eurostat) ───────────────────────
+    # The denominators of a tax scenario: what a government spends and
+    # raises, on what, against GDP and prices. Country level only, with
+    # the EU and euro-area aggregates.
+    _ds("gov_10a_main",
+        "Government revenue, expenditure and main aggregates",
+        "government", [0],
+        notes="sector S13 general government (S1311 central ... S1314 social "
+              "security), S1 total economy, S212 EU institutions; na_item TE "
+              "total expenditure, TR total revenue, B9 net lending/borrowing, "
+              "D2REC taxes on production, D5REC current taxes on income and "
+              "wealth, D91REC capital taxes, D61REC social contributions; "
+              "unit MIO_EUR, MIO_NAC, PC_GDP."),
+    _ds("gov_10a_exp",
+        "Government expenditure by function (COFOG)",
+        "government", [0],
+        notes="cofog99 GF01 general public services ... GF10 social "
+              "protection, TOTAL; na_item TE total expenditure and its "
+              "transactions; sector S13 and subsectors; unit MIO_EUR, PC_GDP, "
+              "PC_TOT."),
+    _ds("gov_10a_taxag",
+        "Main national accounts tax aggregates",
+        "government", [0],
+        notes="na_item by ESA 2010 tax category (D2 production and imports, "
+              "D5 current taxes on income and wealth, D51 on income, D59A on "
+              "capital, D91 capital taxes, D61 social contributions; "
+              "D2_D5_D91_D61_M_D995 the total); sector S13_S212, S13 and "
+              "subsectors, S212 EU institutions; unit MIO_EUR, MIO_NAC, "
+              "PC_GDP, PC_TOT."),
+    _ds("nama_10_gdp",
+        "GDP and main components (output, expenditure and income)",
+        "economy", [0],
+        notes="na_item B1GQ GDP, P3 final consumption, P51G gross fixed "
+              "capital formation, B2A3G operating surplus and mixed income, "
+              "D1 compensation of employees; unit CP_MEUR current prices, "
+              "CLV*_MEUR chain-linked volumes, PD*_EUR deflators."),
+    _ds("nasa_10_f_bs",
+        "Financial balance sheets by sector",
+        "wealth", [0],
+        notes="Stocks at year end. sector S14_S15 households and NPISH, S11, "
+              "S12, S13; finpos ASS assets, LIAB liabilities; na_item F "
+              "total, F2 currency and deposits, F3 debt securities, F5 "
+              "equity and fund shares, F6 insurance and pensions, BF90 net "
+              "financial worth; co_nco CO consolidated / NCO; unit MIO_EUR, "
+              "MIO_NAC, PC_GDP."),
+    _ds("nama_10_nfa_bs",
+        "Balance sheets for non-financial assets",
+        "wealth", [0],
+        notes="Stocks at year end. sector S14_S15 households, S11, S13, S1 "
+              "total economy; asset10 N1N fixed assets, N111N dwellings, "
+              "N2N land and other non-produced assets; unit CP_MEUR, CP_MNAC. "
+              "Several member states publish no land values."),
+    _ds("prc_hicp_aind",
+        "HICP: annual average index and rate of change",
+        "prices", [0],
+        notes="coicop CP00 all items and its divisions; unit INX_A_AVG "
+              "annual average index, RCH_A_AVG annual average rate of "
+              "change (%)."),
+
+    # ── Tax revenue (NUTS-0, OECD) ──────────────────────────────
+    # Which countries collect a wealth tax and how much it raises, and the
+    # total it is set against. Own CronJob: see OWN_JOB_SOURCES.
+    _oecd("oecd_tax_revenue",
+          "Tax revenue: total, property and net-wealth taxes (OECD)",
+          notes="standard_revenue _T total, T_4000 property, T_4100 recurrent "
+                "on immovable property, T_4200 recurrent on net wealth "
+                "(T_4210 individuals, T_4220 corporations), T_4300 estate, "
+                "inheritance and gift; sector S13 general government and "
+                "subsectors S1311-S1315; unit_measure PT_B1GQ % of GDP, "
+                "PT_OTR_SECTOR % of the sector's total tax revenue, XDC "
+                "national currency and USD (x 10^unit_mult), currency names "
+                "the currency. Yearly from 1990; Cyprus is not covered. In "
+                "2023-24 only ES and FR among member states report T_4210; "
+                "most other T_4200 revenue is T_4220 (companies) or unsplit."),
+
+    # ── Tax havens and effective tax (NUTS-0, EU Tax Observatory) ──
+    # The money a wealth tax would have to reach, and how little some
+    # bases pay today. Own CronJob: see OWN_JOB_SOURCES.
+    _taxobs("taxobs_offshore_wealth",
+            "Offshore financial wealth by owning country (EU Tax Observatory)",
+            theme="wealth",
+            citation="Faye, Godar, Moura, Zucman (2025), Offshore Financial "
+                     "Wealth 2001-2023 (version September 2025).",
+            notes="USD billions. indicator: where it is held (americ, asian, "
+                  "europe tax havens; swiss), total held offshore by the "
+                  "country's residents; total_attracted is what a financial "
+                  "centre holds for everyone else."),
+    _taxobs("taxobs_profit_shifting",
+            "Profits shifted to tax havens and corporate tax lost (EU Tax Observatory)",
+            theme="tax",
+            citation="Torslov, Wier, Zucman, Gidron (2024), Profit Shifting by "
+                     "Multinational Enterprises (version November 2024).",
+            notes="counterpart World, EU_Havens, Non_EU_Havens. indicator "
+                  "profits_shifted and tax_lost in USD billions, corp_tax_lost "
+                  "as a fraction of corporate tax collected (0.21 = 21%); for "
+                  "a tax haven shifted_profits, tax_won, corp_tax_gain."),
+    _taxobs("taxobs_effective_tax",
+            "Effective tax rates on capital, labour and profits (EU Tax Observatory)",
+            theme="tax",
+            citation="Bachas, Moriana-Armendariz (2024), Effective Tax Rates on "
+                     "Capital and Labor 1965-2021 (version November 2024).",
+            notes="Fractions (0.27 = 27%): tax revenue over the base in the "
+                  "national accounts. indicator Capital_tax_rate, "
+                  "Labor_tax_rate, Corporate_tax_rate, Total_tax_NDP (all "
+                  "taxes over net domestic product)."),
 ]
 
 

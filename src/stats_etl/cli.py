@@ -22,7 +22,7 @@ import logging
 import re
 import sys
 
-from .datasets import SEED_DATASETS
+from .datasets import OWN_JOB_SOURCES, SEED_DATASETS
 from .db import StatsDatabase
 from .loader import sync_many
 
@@ -58,13 +58,22 @@ def _print_summary(results: list) -> int:
     return 2 if failed else 0
 
 
+def _without_own_jobs(db: StatsDatabase, codes: list[str]) -> list[str]:
+    """`codes` less the datasets a CronJob of their own syncs
+    (OWN_JOB_SOURCES): a sweep must not load one while that job does."""
+    own = {d.code for d in db.list_datasets(only_enabled=False)
+           if d.source in OWN_JOB_SOURCES}
+    return [c for c in codes if c not in own]
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     db = StatsDatabase()
     if args.all:
-        codes = [d.code for d in db.list_datasets(only_enabled=True)]
+        codes = _without_own_jobs(
+            db, [d.code for d in db.list_datasets(only_enabled=True)])
     elif args.stale_after:
         secs = _parse_duration(args.stale_after)
-        codes = db.stale_datasets(secs)
+        codes = _without_own_jobs(db, db.stale_datasets(secs))
         if not codes:
             print("summary: 0 synced, 0 skipped, 0 failed, 0 rows "
                   "(nothing stale)")

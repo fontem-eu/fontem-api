@@ -17,7 +17,7 @@ import pytest
 from src.data_quality.assertions import catalog
 from src.data_quality.assertions.catalog import (
     ASSERTIONS, BLOCK, WARN, KEYS, REFS, VALUES, PIPELINE, FRESHNESS, GOLDEN,
-    CONSISTENCY, LINGUISTICS, RESOLUTION,
+    CONSISTENCY, LINGUISTICS, RESOLUTION, STATS,
     COVERAGE, ORACLE, GRAIN, Assertion, by_id, le_threshold, min_coverage,
     no_confident_pair, oracle_band, resolves_confidently, resolves_via_tier,
     zero_violations,
@@ -67,12 +67,12 @@ def test_currency_iso_still_rejects_ted_placeholders():
 
 def test_families_and_severities_valid():
     fams = {KEYS, REFS, VALUES, PIPELINE, FRESHNESS, GOLDEN, COVERAGE, ORACLE,
-            CONSISTENCY, GRAIN, LINGUISTICS, RESOLUTION}
+            CONSISTENCY, GRAIN, LINGUISTICS, RESOLUTION, STATS}
     for a in ASSERTIONS:
         assert a.family in fams, a.id
         assert a.severity in (BLOCK, WARN), a.id
         assert a.engine in ("cypher", "sql", "consistency", "prices",
-                            "consolidator"), a.id
+                            "consolidator", "stats"), a.id
         assert a.query.strip(), a.id
         assert callable(a.evaluate), a.id
 
@@ -152,6 +152,8 @@ def test_engine_matches_family():
             assert a.engine in ("cypher", "sql"), a.id
         elif a.family == RESOLUTION:
             assert a.engine == "consolidator", a.id
+        elif a.family == STATS:
+            assert a.engine == "stats", a.id
         else:
             # events families are sql; the price-layer freshness pair
             # reads the NFS index via the dedicated prices engine.
@@ -292,10 +294,12 @@ def test_run_catalog_all_pass():
         consistency=lambda et: {"violations": 0, "total": 12, "detail": ""},
         prices=lambda q: {"index_present": True, "universe_present": True,
                           "fresh_ratio": 1.0, "fresh_7d": 1, "with_data": 1},
-        consolidator=_all_clean_consolidator)
+        consolidator=_all_clean_consolidator,
+        stats=lambda q: {"violations": 0, "detail": ""})
     assert len(results) == len(ASSERTIONS)
     assert all(r.status == PASS for r in results)
     assert exit_code(results) == 0
+
 
 
 def test_exit_code_fails_on_block_fail():
@@ -323,7 +327,8 @@ def test_summarise_counts():
 
 def test_format_report_contains_verdict_and_families():
     results = run_catalog(_all_clean_cypher, _all_clean_sql,
-                          consolidator=_all_clean_consolidator)
+                          consolidator=_all_clean_consolidator,
+                          stats=lambda q: {"violations": 0, "detail": ""})
     text = format_report(results, "staging")
     assert "staging" in text
     assert "[keys]" in text and "[freshness]" in text

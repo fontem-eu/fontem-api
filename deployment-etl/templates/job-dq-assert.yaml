@@ -73,6 +73,8 @@ spec:
                 secretKeyRef:
                   name: fontem-postgres-credentials
                   key: EVENTS_DATABASE_URL
+            # The stats engine (country datasets in fontem_stats).
+            {{- include "edgar-gmr-etl.statsEnv" . | nindent 12 }}
           resources:
             requests:
               cpu: "100m"

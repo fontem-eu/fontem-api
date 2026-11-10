@@ -44,10 +44,12 @@ def evaluate_assertion(  # pylint: disable=too-many-arguments,too-many-positiona
     consistency: "RowRunner | None" = None,
     prices: "RowRunner | None" = None,
     consolidator: "RowRunner | None" = None,
+    stats: "RowRunner | None" = None,
 ) -> AssertionResult:
     """Run one assertion and classify the outcome."""
     runner = {"cypher": cypher, "sql": sql, "consistency": consistency,
-              "prices": prices, "consolidator": consolidator}.get(assertion.engine)
+              "prices": prices, "consolidator": consolidator,
+              "stats": stats}.get(assertion.engine)
     if runner is None:
         # An assertion whose engine has no runner wired (e.g. the cross-store
         # consistency engine when Virtuoso is unconfigured) is surfaced, not
@@ -85,9 +87,11 @@ def run_catalog(  # pylint: disable=too-many-arguments,too-many-positional-argum
     consistency: "RowRunner | None" = None,
     prices: "RowRunner | None" = None,
     consolidator: "RowRunner | None" = None,
+    stats: "RowRunner | None" = None,
 ) -> "list[AssertionResult]":
     """Run every assertion (or a supplied subset) and return results."""
-    return [evaluate_assertion(a, cypher, sql, consistency, prices, consolidator)
+    return [evaluate_assertion(a, cypher, sql, consistency, prices, consolidator,
+                               stats)
             for a in (assertions or ASSERTIONS)]
 
 

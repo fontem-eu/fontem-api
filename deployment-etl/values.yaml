@@ -99,6 +99,17 @@ legislative:
 dqAssert:
   version: ""
 
+# The stats store (fontem-stats-postgres, same namespace). The OECD and EU
+# Tax Observatory jobs (cronjob-stats-sources.yaml) write to it; the DQ
+# assertions' stats engine reads it. The secret is Vault-managed per
+# namespace (gitops infra/<env>.yaml); its POSTGRES_PASSWORD is the one
+# the fontem-stats chart's own sync uses.
+statsStore:
+  secretName: fontem-stats-credentials
+  host: fontem-stats-postgres
+  user: fontem_stats
+  database: fontem_stats
+
 # FIRDS-specific knobs. See cronjob-firds.yaml for the wiring.
 #
 # proxyEnabled — wires the cronjob to use the per-node tinyproxy

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 # pylint: disable=missing-function-docstring
 
-from src.stats_etl.datasets import SEED_DATASETS, find
+from src.stats_etl.datasets import OWN_JOB_SOURCES, SEED_DATASETS, find
 from src.stats_etl.ecb_source import ECB_DATASETS
+from src.stats_etl.oecd_source import OECD_DATASETS
+from src.stats_etl.taxobs_source import TAXOBS_DATASETS
 from src.stats_etl.wid_source import WID_DATASETS
 
 
@@ -37,7 +39,34 @@ def test_every_seed_has_nuts_levels():
 
 
 def test_every_seed_has_a_source_the_loader_has_a_client_for():
-    assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid", "ecb"}
+    assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid", "ecb",
+                                                 "oecd", "taxobs"}
+
+
+def test_public_finance_inputs_are_country_level_seeds():
+    """What a tax scenario divides by: government spending and revenue, GDP,
+    household balance sheets and prices, by country."""
+    for code in ("gov_10a_main", "gov_10a_exp", "gov_10a_taxag", "nama_10_gdp",
+                 "nasa_10_f_bs", "nama_10_nfa_bs", "prc_hicp_aind"):
+        d = find(code)
+        assert d is not None and d.source == "eurostat" and d.nuts_levels == [0], code
+
+
+def test_oecd_and_tax_observatory_seeds_match_their_sources_and_credit_them():
+    oecd = [d for d in SEED_DATASETS if d.source == "oecd"]
+    taxobs = [d for d in SEED_DATASETS if d.source == "taxobs"]
+    assert {d.code for d in oecd} == set(OECD_DATASETS)
+    assert {d.code for d in taxobs} == set(TAXOBS_DATASETS)
+    for d in oecd:
+        assert "Source: OECD" in (d.notes or "") and "CC BY 4.0" in (d.notes or "")
+    for d in taxobs:
+        assert "EU Tax Observatory" in (d.notes or "") and d.nuts_levels == [0]
+
+
+def test_every_source_with_its_own_job_has_seeds_and_a_job_name():
+    sources = {d.source for d in SEED_DATASETS}
+    for source, job in OWN_JOB_SOURCES.items():
+        assert source in sources and job.startswith("etl-"), source
 
 
 def test_every_ecb_seed_is_an_ecb_dataset_credited_to_the_ecb():
