@@ -186,6 +186,15 @@ def test_preview_fetchers_are_recognised(user_agent):
     assert eu_gate.is_link_preview("GET", "/og-card.png", user_agent)
 
 
+@pytest.mark.parametrize("path", (
+    "/communications", "/communications/so-much-noise/de",
+    "/media/promo/so-much-noise/de.jpg", "/media/promo/so-much-noise/de.mp4",
+))
+def test_a_shared_film_gets_its_card_poster_and_video(path):
+    discord = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"
+    assert eu_gate.is_link_preview("GET", path, discord)
+
+
 @pytest.mark.parametrize("user_agent", (
     None, "", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "curl/8.5.0", "Slackbot 1.0",
 ))
@@ -195,6 +204,8 @@ def test_a_browser_is_not_a_preview_fetcher(user_agent):
 
 @pytest.mark.parametrize("path", (
     "/api/companies/abc", "/capi/stories", "/mcp", "/assets/app.js", "/media/fontem-devenv.mp4",
+    "/media/promo/so-much-noise/de.webm", "/media/promo/so-much-noise/../../fontem-devenv.mp4",
+    "/media/promo/so-much-noise/deu.mp4", "/communications/so-much-noise/de/x",
     "/uploads/x.jpg", "/sparql", "/company/abc/../../api/x", "/spa.html", None,
 ))
 def test_a_preview_fetcher_gets_pages_and_nothing_else(path):
