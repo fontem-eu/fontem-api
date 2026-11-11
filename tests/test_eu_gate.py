@@ -191,7 +191,8 @@ def test_preview_fetchers_are_recognised(user_agent):
     "/media/promo/so-much-noise/de.jpg", "/media/promo/so-much-noise/de.mp4",
 ))
 def test_a_shared_film_gets_its_card_poster_and_video(path):
-    assert eu_gate.is_link_preview("GET", path, "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)")
+    discord = "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"
+    assert eu_gate.is_link_preview("GET", path, discord)
 
 
 @pytest.mark.parametrize("user_agent", (
