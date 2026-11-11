@@ -237,10 +237,18 @@ _PREVIEW_USER_AGENT = re.compile(
 
 #: Pages people share, and the card image. An allowlist, so the API, the
 #: assets, uploads and anything added later stay behind the gate by default.
+#:
+#: The films on /communications are made to be shared: each film and
+#: language has a page (/communications/<film>/<lang>) whose card shows the
+#: film's poster, and names the MP4 for the fetchers that play it in place
+#: (Discord, Telegram), so those two files are in as well. Nothing else
+#: under /media/ is.
 _PREVIEW_PATH = re.compile(
     r"^/(?:"
     r"|og-card\.png"
-    r"|about|countries|map|petitions|sources|data-quality|development"
+    r"|about|countries|map|petitions|sources|data-quality|development|communications"
+    r"|communications/[a-z0-9-]+/[a-z]{2}"
+    r"|media/promo/[a-z0-9-]+/[a-z]{2}\.(?:jpg|mp4)"
     r"|(?:country|company|authority|contract|grant|lobbyist|stories|answers|discussions)/[^/]+"
     r"|stories/[^/]+/[^/]+"
     r")/?$"
