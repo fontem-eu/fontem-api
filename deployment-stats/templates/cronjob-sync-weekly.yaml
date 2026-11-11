@@ -51,6 +51,22 @@ spec:
                       name: {{ .Values.kumaSecretName | default "fontem-stats-kuma" }}
                       key: kuma_push_url_weekly
                       optional: true
+                # The run's row in events.etl_run, like every ETL job: what the
+                # events-healthgate freshness monitors and the DQ cadence read
+                # (src/stats_etl/cron.py). Optional: without the secret the
+                # sync runs unrecorded.
+                - name: EVENTS_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fontem-postgres-credentials
+                      key: EVENTS_DATABASE_URL
+                      optional: true
+                - name: CRONJOB_NAME
+                  value: fontem-stats-sync-weekly
+                - name: IMAGE_TAG
+                  value: {{ .Values.cronjobs.imageTag | quote }}
+                - name: RUN_DEADLINE_SECONDS
+                  value: "{{ .Values.cronjobs.weekly.deadlineSeconds | default 7200 }}"
               resources:
                 requests: { cpu: 100m, memory: 1Gi }
                 limits: { cpu: "1", memory: 4Gi }

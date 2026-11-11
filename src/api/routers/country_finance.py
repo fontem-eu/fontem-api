@@ -122,9 +122,17 @@ def _newest_with(series: dict[tuple, dict[int, float]], key: tuple) -> int | Non
 
 def budget_profile(points: list[Point]) -> dict[str, Any] | None:
     """Expenditure, revenue and balance (gov_10a_main, S13): the newest year
-    with expenditure, in euros and of GDP, and the share of GDP each year."""
+    that has all three, in euros and of GDP, and the share of GDP each year.
+
+    All three, because a country can publish its spending before its
+    revenue: in 2026-11 Eurostat holds Denmark's expenditure for 2024 and
+    2025 but its revenue and balance only to 2023. The newest year with
+    expenditure alone would show a budget with no revenue."""
     by = _keyed(points, "na_item", "unit")
-    year = _newest_with(by, ("TE", "PC_GDP"))
+    spending = by.get(("TE", "PC_GDP"), {})
+    complete = [y for y in spending
+                if all(y in by.get((item, "PC_GDP"), {}) for item in ("TR", "B9"))]
+    year = max(complete, default=None) or _newest_with(by, ("TE", "PC_GDP"))
     if year is None:
         return None
 
@@ -175,7 +183,7 @@ def spending_profile(points: list[Point]) -> dict[str, Any] | None:
 
 def revenue_profile(points: list[Point]) -> dict[str, Any] | None:
     """Taxes and social contributions (gov_10a_taxag, S13_S212), the newest
-    year with a total, by kind: euros and share of GDP."""
+    year with a total, by kind, largest first: euros and share of GDP."""
     by = _keyed(points, "na_item", "unit")
     year = _newest_with(by, (REVENUE_TOTAL, "PC_GDP"))
     if year is None:
@@ -190,6 +198,8 @@ def revenue_profile(points: list[Point]) -> dict[str, Any] | None:
 
     parts = [{"item": item, "eur": eur(item), "gdp": _pct(at(item, "PC_GDP"))}
              for item in REVENUE_PARTS if at(item, "PC_GDP") is not None]
+    # Largest first, like spending.
+    parts.sort(key=lambda p: p["gdp"], reverse=True)
     return {"year": year, "total_eur": eur(REVENUE_TOTAL),
             "total_gdp": _pct(at(REVENUE_TOTAL, "PC_GDP")), "parts": parts}
 

@@ -19,6 +19,17 @@ from .wid_source import WidSource
 
 logger = logging.getLogger(__name__)
 
+#: Time units whose datasets the weekly sweep reloads only in part.
+FREQUENT_UNITS = ("month", "week")
+#: How many years back the weekly sweep (``sync --all --force``) reloads a
+#: monthly or weekly dataset. The whole history of migr_asyappctzm is 105M
+#: rows and took 6.8 of the sweep's 10.2 hours on 2026-11-01; on 11-08 the
+#: 12-hour deadline killed it mid-load, and every dataset after it in the
+#: alphabet missed its reload. Revisions to such series land in the recent
+#: months, and the daily sync covers the newest ones; a full rebuild of one
+#: dataset is still ``sync <code> --force``.
+RECENT_YEARS = 3
+
 
 @dataclass
 class SyncResult:
@@ -119,12 +130,37 @@ class EurostatLoader:
             )
         return meta
 
+    def _start_period(self, ds, last_upstream: "datetime | None",  # pylint: disable=too-many-arguments
+                      meta: DatasetMetadata, *, force: bool,
+                      recent_years: int | None) -> int | None:
+        """The first year to fetch; None for the whole history.
+
+        An unforced sync of a dataset that holds data fetches from the year
+        before its newest observation. A forced one rebuilds everything,
+        except a monthly or weekly dataset in the weekly sweep
+        (``recent_years``), which reloads only its last years."""
+        if not force and last_upstream is not None:
+            last_year = self._db.max_observed_year(ds.code)
+            if last_year is None:
+                return None
+            logger.info("%s: incremental fetch from %d (upstream changed: "
+                        "last=%s now=%s)", ds.code, last_year - 1,
+                        last_upstream, meta.upstream_modified)
+            return last_year - 1
+        if (force and recent_years and ds.time_unit in FREQUENT_UNITS
+                and self._db.max_observed_year(ds.code) is not None):
+            start = date.today().year - recent_years
+            logger.info("%s: forced reload of the years from %d", ds.code, start)
+            return start
+        return None
+
     # sync() carries the full Eurostat → Postgres pipeline state inline
     # (run row, observation iterator, batch counters, freshness probes,
     # error capture). Splitting it into 3 sub-methods would force shared
     # state into instance attributes, which is worse — the locals here
     # are the actual loop variables of one sequential pipeline.
-    def sync(self, code: str, *, force: bool = False) -> SyncResult:  # pylint: disable=too-many-locals
+    def sync(self, code: str, *, force: bool = False,  # pylint: disable=too-many-locals
+             recent_years: int | None = None) -> SyncResult:
         ds = self._db.get_dataset(code)
         if ds is None:
             return SyncResult(
@@ -175,18 +211,11 @@ class EurostatLoader:
             # sync (no prior data → max_observed_year is None) and
             # --force runs still pull the full history; --force is
             # the weekly reconcile that catches pre-startPeriod
-            # historical revisions.
-            start_period: int | None = None
-            if not force and last_upstream is not None:
-                last_year = self._db.max_observed_year(code)
-                if last_year is not None:
-                    start_period = last_year - 1
-                    logger.info(
-                        "%s: incremental fetch from %d "
-                        "(upstream changed: last=%s now=%s)",
-                        code, start_period,
-                        last_upstream, meta.upstream_modified,
-                    )
+            # historical revisions. With ``recent_years`` (the weekly
+            # sweep) a monthly or weekly dataset that already holds data
+            # reloads only its last years: see RECENT_YEARS.
+            start_period = self._start_period(
+                ds, last_upstream, meta, force=force, recent_years=recent_years)
 
             total = 0
             for batch in self._source.iter_observations(
@@ -303,7 +332,8 @@ class _Loaders:
         self._db = db
         self._by_source: dict[str, EurostatLoader] = {}
 
-    def sync(self, code: str, *, force: bool) -> SyncResult:
+    def sync(self, code: str, *, force: bool,
+             recent_years: int | None = None) -> SyncResult:
         ds = self._db.get_dataset(code)
         name = ds.source if ds is not None else "eurostat"
         if name not in self._by_source:
@@ -312,7 +342,8 @@ class _Loaders:
                 return SyncResult(code=code, status="failed",
                                   error=f"{code}: no client for source {name!r}")
             self._by_source[name] = EurostatLoader(source, self._db)
-        return _sync_retrying_deadlock(self._by_source[name], code, force=force)
+        return _sync_retrying_deadlock(self._by_source[name], code, force=force,
+                                       recent_years=recent_years)
 
 
 def sync_one(code: str, *, force: bool = False) -> SyncResult:
@@ -320,7 +351,8 @@ def sync_one(code: str, *, force: bool = False) -> SyncResult:
     return _Loaders(StatsDatabase()).sync(code, force=force)
 
 
-def sync_many(codes: list[str], *, force: bool = False) -> list[SyncResult]:
+def sync_many(codes: list[str], *, force: bool = False,
+              recent_years: int | None = None) -> list[SyncResult]:
     """Sequential — Eurostat rate-limits aggressively when parallel."""
     db = StatsDatabase()
     loaders = _Loaders(db)
@@ -339,19 +371,19 @@ def sync_many(codes: list[str], *, force: bool = False) -> list[SyncResult]:
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("level_universe refresh failed (%s) — denominators"
                        " may be stale", exc)
-    return [loaders.sync(c, force=force) for c in codes]
+    return [loaders.sync(c, force=force, recent_years=recent_years) for c in codes]
 
 
 def _sync_retrying_deadlock(loader: "EurostatLoader", code: str, *,
-                            force: bool) -> SyncResult:
+                            force: bool, recent_years: int | None = None) -> SyncResult:
     """One more attempt when Postgres picked this sync as a deadlock victim.
 
     Postgres aborts one side of a deadlock and the other goes on, so a
     second attempt usually finds the lock gone; on 2026-10-25 the other
     side was TimescaleDB's compression job (the weekly now pauses it, see
     cron.py). Any other failure is reported as it is."""
-    result = loader.sync(code, force=force)
+    result = loader.sync(code, force=force, recent_years=recent_years)
     if result.status == "failed" and "deadlock detected" in (result.error or ""):
         logger.warning("%s: lost a deadlock; retrying once", code)
-        result = loader.sync(code, force=force)
+        result = loader.sync(code, force=force, recent_years=recent_years)
     return result

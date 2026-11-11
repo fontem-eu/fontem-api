@@ -12,12 +12,20 @@ on and can be tested.
 
 daily   register-seed, nuts-polygons (a failure is a warning — the sync
         still runs), then sync whatever went stale in the last day.
-weekly  register-seed, then a forced sync of every enabled dataset.
+weekly  register-seed, then a forced sync of every enabled dataset; a
+        monthly or weekly one reloads only its last years (loader
+        RECENT_YEARS), which keeps the run well inside its 12 h deadline.
 
 Uptime Kuma gets one push at the very end: `up` only when the sync
 exited 0, `down` for everything else — including a SIGTERM from
 activeDeadlineSeconds, which is how these jobs have usually died. The
 message is the CLI's own summary ("3 synced, 1 skipped, 0 failed").
+Prod never had the push secret, so its weekly failed on 2026-10-18, 10-25
+and 11-08 with nothing noticing. So each run is also recorded in
+events.etl_run, like every other ETL job (EVENTS_DATABASE_URL,
+CRONJOB_NAME, IMAGE_TAG, RUN_DEADLINE_SECONDS from the chart): Kuma's
+freshness monitors and the DQ cadence read it through events-healthgate.
+A run log that cannot be written never stops the sync.
 
 Around the steps:
 
@@ -44,6 +52,8 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from fontem_events import RunLog
 
 from . import cli
 from .db import StatsDatabase
@@ -195,6 +205,36 @@ def run(cadence: str, datasets_file: str) -> int:
         _restore(paused)
 
 
+class _Recorder:
+    """The events.etl_run row for one run, best effort: without
+    EVENTS_DATABASE_URL, or when the events store will not answer, the
+    sync runs unrecorded rather than not at all."""
+
+    def __init__(self, cadence: str) -> None:
+        self._log = None
+        if not os.environ.get("EVENTS_DATABASE_URL"):
+            return
+        name = os.environ.get("CRONJOB_NAME") or f"fontem-stats-sync-{cadence}"
+        try:
+            log = RunLog.from_env(cronjob_name=name)
+            log.__enter__()
+            self._log = log
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"::warning:: no run log ({type(exc).__name__}: {exc}); continuing",
+                  file=sys.stderr)
+
+    def finish(self, rc: int, summary: str) -> None:
+        if self._log is None:
+            return
+        self._log.set_summary(summary)
+        failure = None if rc == 0 else RuntimeError(f"exit code {rc}: {summary}")
+        try:
+            self._log.__exit__(type(failure) if failure else None, failure, None)
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"::warning:: run log not closed ({type(exc).__name__}: {exc})",
+                  file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="stats_etl.cron", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -213,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
 
     previous = signal.signal(signal.SIGTERM, _terminated)
     rc = 1
+    recorder = _Recorder(args.cadence)
     try:
         print(f"run start {dt.datetime.now(dt.UTC):%FT%TZ}")
         rc = run(args.cadence, args.datasets_file)
@@ -224,8 +265,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run end {dt.datetime.now(dt.UTC):%FT%TZ} rc={rc}")
         sys.stdout, sys.stderr = real_out, real_err
         signal.signal(signal.SIGTERM, previous)
-        push_kuma(os.environ.get("KUMA_PUSH_URL"), "up" if rc == 0 else "down",
-                  _summary("".join(out.lines)))
+        summary = _summary("".join(out.lines))
+        push_kuma(os.environ.get("KUMA_PUSH_URL"), "up" if rc == 0 else "down", summary)
+        recorder.finish(rc, summary.replace("+", " "))
         if mirror is not None:
             mirror.close()
 

@@ -222,3 +222,17 @@ def test_sweeps_leave_out_datasets_their_own_job_syncs(capsys):
     assert [c.args[0] for c in sync.call_args_list] == [
         ["nama_10_gdp"], ["nama_10_gdp"], ["oecd_tax_revenue"]]
     capsys.readouterr()
+
+
+def test_only_the_forced_sweep_reloads_frequent_datasets_in_part(capsys):
+    fake_db = MagicMock()
+    fake_db.list_datasets.return_value = [_ds("migr_asyappctzm", "eurostat")]
+    with patch("src.stats_etl.cli.StatsDatabase", return_value=fake_db), \
+         patch("src.stats_etl.cli.sync_many",
+               return_value=[SyncResult("migr_asyappctzm", "success", 1)]) as sync:
+        main(["sync", "--all", "--force"])
+        main(["sync", "migr_asyappctzm", "--force"])
+        main(["sync", "--all"])
+    from src.stats_etl.loader import RECENT_YEARS
+    assert [c.kwargs["recent_years"] for c in sync.call_args_list] == [RECENT_YEARS, None, None]
+    capsys.readouterr()

@@ -490,6 +490,38 @@ def test_forced_sync_rebuilds_all_years():
         "demo_test", since_year=None)
 
 
+def _forced_window(time_unit: str, *, prior_year: int | None, recent_years: int | None):
+    """The start_period a forced sync of a `time_unit` dataset asks for."""
+    src, db = MagicMock(), MagicMock()
+    db.get_dataset.return_value = Dataset(
+        code="m", label="", theme="t", source="eurostat", source_url="",
+        nuts_levels=[0], dim_ids=[], dim_sizes=[], time_unit=time_unit,
+        update_freq="1 month", enabled=True)
+    db.last_successful_run.return_value = (
+        None, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    db.max_observed_year.return_value = prior_year
+    src.fetch_metadata.return_value = _meta("m")
+    src.iter_observations.return_value = iter([_obs(1)])
+    db.bulk_upsert_observations.return_value = (1, 0)
+    EurostatLoader(src, db).sync("m", force=True, recent_years=recent_years)
+    return src.iter_observations.call_args.kwargs["start_period"]
+
+
+def test_the_weekly_sweep_reloads_frequent_datasets_from_recent_years():
+    """migr_asyappctzm's full history (105M rows) took 6.8 h of the weekly
+    and on 2026-11-08 ran it past its 12 h deadline."""
+    assert _forced_window("month", prior_year=2026, recent_years=3) == date.today().year - 3
+    assert _forced_window("week", prior_year=2026, recent_years=3) == date.today().year - 3
+
+
+def test_the_weekly_sweep_still_reloads_yearly_and_new_datasets_whole():
+    assert _forced_window("year", prior_year=2025, recent_years=3) is None
+    # Nothing loaded yet: the first load is the whole history.
+    assert _forced_window("month", prior_year=None, recent_years=3) is None
+    # A forced sync of one dataset by hand rebuilds it all.
+    assert _forced_window("month", prior_year=2026, recent_years=None) is None
+
+
 def _scripted_loader(*results):
     """A loader whose sync() answers with `results`, one per call."""
     loader = MagicMock()
@@ -504,7 +536,7 @@ def test_a_sync_that_lost_a_deadlock_is_tried_once_more():
     )
     result = _sync_retrying_deadlock(loader, "migr_asyappctzm", force=True)
     assert result.status == "success" and loader.sync.call_count == 2
-    loader.sync.assert_called_with("migr_asyappctzm", force=True)
+    loader.sync.assert_called_with("migr_asyappctzm", force=True, recent_years=None)
 
 
 def test_a_second_deadlock_is_reported_not_retried_again():

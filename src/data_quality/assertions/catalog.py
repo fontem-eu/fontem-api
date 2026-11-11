@@ -327,6 +327,10 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # stats.public_finance_current says whether what it holds is recent.
     "etl-oecd-tax-revenue": 192,
     "etl-tax-observatory": 192,
+    # The stats store's own sync (deployment-stats): daily at 03:00 with a
+    # few hours' slack, and the Sunday reconcile with a day's.
+    "fontem-stats-sync-daily": 30,
+    "fontem-stats-sync-weekly": 192,
 }
 
 # The countries' alpha-3 code on :Country and their NUTS-0 code in the

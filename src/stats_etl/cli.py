@@ -24,7 +24,7 @@ import sys
 
 from .datasets import OWN_JOB_SOURCES, SEED_DATASETS
 from .db import StatsDatabase
-from .loader import sync_many
+from .loader import RECENT_YEARS, sync_many
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 1
 
-    results = sync_many(codes, force=args.force)
+    # The weekly sweep (--all --force) reloads monthly and weekly datasets
+    # only from RECENT_YEARS back; a named dataset with --force reloads all.
+    recent = RECENT_YEARS if (args.all and args.force) else None
+    results = sync_many(codes, force=args.force, recent_years=recent)
     return _print_summary(results)
 
 

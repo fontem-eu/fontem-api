@@ -76,7 +76,45 @@ def harness(monkeypatch):
     monkeypatch.setattr(cron, "_database", lambda: state["db"])
     monkeypatch.setattr(cron.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setenv("KUMA_PUSH_URL", "https://kuma/api/push/abc")
+    monkeypatch.delenv("EVENTS_DATABASE_URL", raising=False)
     return state
+
+
+class FakeRunLog:
+    """fontem_events.RunLog, recording what cron asked of it."""
+
+    runs: list = []
+    fail_enter = False
+
+    def __init__(self, name):
+        self.row = {"name": name}
+        FakeRunLog.runs.append(self.row)
+
+    @classmethod
+    def from_env(cls, cronjob_name):
+        return cls(cronjob_name)
+
+    def __enter__(self):
+        if FakeRunLog.fail_enter:
+            raise OSError("events store refused the connection")
+        self.row["status"] = "running"
+        return self
+
+    def set_summary(self, summary):
+        self.row["summary"] = summary
+
+    def __exit__(self, exc_type, exc, tb):
+        self.row["status"] = "success" if exc is None else "failed"
+        self.row["error"] = None if exc is None else str(exc)
+
+
+@pytest.fixture
+def run_log(harness, monkeypatch):
+    FakeRunLog.runs, FakeRunLog.fail_enter = [], False
+    monkeypatch.setattr(cron, "RunLog", FakeRunLog)
+    monkeypatch.setenv("EVENTS_DATABASE_URL", "postgresql://events")
+    monkeypatch.setenv("CRONJOB_NAME", "fontem-stats-sync-weekly")
+    return FakeRunLog.runs
 
 
 def _query(url):
@@ -267,3 +305,34 @@ def test_a_compression_job_that_cannot_be_rescheduled_is_an_error(harness, capsy
     assert cron.main(["weekly"]) == 0
     assert "::error:: could not schedule compression job(s) [1000] again" in \
         capsys.readouterr().err
+
+
+def test_a_run_is_recorded_in_the_etl_run_log(harness, run_log):
+    """Prod had no Kuma push secret; its weekly failed three Sundays
+    unnoticed. events.etl_run is what the freshness monitors read."""
+    harness["prints"]["sync"] = "summary: 40 synced, 2 skipped, 0 failed, 900 rows"
+    assert cron.main(["weekly"]) == 0
+    assert run_log == [{"name": "fontem-stats-sync-weekly", "status": "success",
+                        "summary": "40 synced 2 skipped 0 failed", "error": None}]
+
+
+def test_a_failed_or_killed_run_is_recorded_as_failed(harness, run_log, monkeypatch):
+    harness["rcs"]["sync"] = 2
+    assert cron.main(["daily"]) == 2
+    assert run_log[-1]["status"] == "failed" and "exit code 2" in run_log[-1]["error"]
+
+    def killed(argv):
+        if argv[0] == "sync":
+            signal.raise_signal(signal.SIGTERM)
+        return 0
+    monkeypatch.setattr(cron.cli, "main", killed)
+    with pytest.raises(SystemExit):
+        cron.main(["weekly"])
+    assert run_log[-1]["status"] == "failed"
+
+
+def test_an_unreachable_run_log_never_stops_the_sync(harness, run_log, capsys):
+    FakeRunLog.fail_enter = True
+    assert cron.main(["daily"]) == 0
+    assert ["sync", "--stale-after", "1d"] in harness["calls"]
+    assert "no run log" in capsys.readouterr().err

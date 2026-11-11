@@ -142,6 +142,17 @@ def test_the_budget_is_the_newest_year_in_euros_and_of_gdp(client):
                                     "revenue_gdp": None, "balance_gdp": None}
 
 
+def test_the_budget_year_has_spending_revenue_and_balance(client):
+    # Denmark, 2026-11: expenditure to 2025, revenue and balance to 2023.
+    client.store.rows += [
+        _main("DK", 2023, "TE", "PC_GDP", 47.5), _main("DK", 2023, "TR", "PC_GDP", 51.0),
+        _main("DK", 2023, "B9", "PC_GDP", 3.5), _main("DK", 2025, "TE", "PC_GDP", 47.2)]
+    budget = _get(client, "DNK")["budget"]
+    assert (budget["year"], budget["revenue_gdp"], budget["balance_gdp"]) == (2023, 0.51, 0.035)
+    assert budget["history"][-1] == {"year": 2025, "expenditure_gdp": 0.472,
+                                     "revenue_gdp": None, "balance_gdp": None}
+
+
 def test_spending_lists_the_divisions_largest_first(client):
     spending = _get(client)["spending"]
     assert spending["year"] == 2024 and spending["total_gdp"] == 0.573
@@ -153,7 +164,7 @@ def test_spending_lists_the_divisions_largest_first(client):
 def test_revenue_has_the_total_and_its_parts(client):
     revenue = _get(client)["revenue"]
     assert (revenue["year"], revenue["total_gdp"]) == (2025, 0.46)
-    assert {p["item"]: p["gdp"] for p in revenue["parts"]} == {"D91": 0.007, "D61": 0.167}
+    assert [(p["item"], p["gdp"]) for p in revenue["parts"]] == [("D61", 0.167), ("D91", 0.007)]
 
 
 def test_wealth_taxes_carry_shares_amounts_and_history(client):
