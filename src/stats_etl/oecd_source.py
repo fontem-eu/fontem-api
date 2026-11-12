@@ -85,6 +85,32 @@ DIMENSION_LABELS = {
         "XDC": "National currency",
         "USD": "US dollars",
     },
+    # The currency an amount is in: the country's own under XDC, `_Z` for a
+    # share or a US-dollar figure. The codes the flow returned for the
+    # NUTS-0 countries in 2026-11; a new one shows as its bare code.
+    "currency": {
+        "_Z": "Not applicable",
+        "EUR": "Euro",
+        "BGN": "Bulgarian lev",
+        "CZK": "Czech koruna",
+        "DKK": "Danish krone",
+        "HUF": "Hungarian forint",
+        "PLN": "Polish złoty",
+        "RON": "Romanian leu",
+        "SEK": "Swedish krona",
+        "CHF": "Swiss franc",
+        "ISK": "Icelandic króna",
+        "NOK": "Norwegian krone",
+        "TRY": "Turkish lira",
+    },
+    # Amounts are value × 10^unit_mult: 9 for both currency measures, 0 for
+    # the shares.
+    "unit_mult": {
+        "0": "Units",
+        "3": "Thousands",
+        "6": "Millions",
+        "9": "Billions",
+    },
 }
 
 

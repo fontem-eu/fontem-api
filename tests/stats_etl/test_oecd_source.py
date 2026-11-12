@@ -94,6 +94,16 @@ def test_the_probe_always_reads_as_new():
     assert meta.dim_labels["standard_revenue"]["T_4210"].endswith("individuals")
 
 
+def test_every_dimension_has_labels_for_atlas():
+    meta = OecdSource(http=httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(500)))).fetch_metadata("oecd_tax_revenue")
+    for dim, size in zip(meta.dim_ids, meta.dim_sizes):
+        assert size > 0, f"{dim} has no labels"
+    assert meta.dim_labels["currency"]["DKK"] == "Danish krone"
+    assert meta.dim_labels["currency"]["_Z"] == "Not applicable"
+    assert meta.dim_labels["unit_mult"]["9"] == "Billions"
+
+
 def test_store_codes_round_trip_and_kosovo_has_two_spellings():
     for code, alpha3 in NUTS0_ALPHA3.items():
         assert store_code(alpha3) == code
