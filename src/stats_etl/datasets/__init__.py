@@ -389,6 +389,83 @@ SEED_DATASETS: list[Dataset] = [
               "annual average index, RCH_A_AVG annual average rate of "
               "change (%)."),
 
+    # ── Housing (NUTS-0; cost burden NUTS-2, vacancy NUTS-3) ────
+    # What homes cost and what that costs people: prices (nominal,
+    # quarterly, deflated, against income), the share of income spent on
+    # housing, who owns and who rents, crowding and arrears, how much gets
+    # built, and how many dwellings stand empty. Rents as a price are in
+    # prc_hicp_aind (coicop CP041 actual rentals for housing). Eurostat's
+    # city rent survey (prc_colc_rents) is keyed by city, not NUTS, so the
+    # loader cannot place it.
+    _ds("prc_hpi_a", "House price index (annual)",
+        "housing", [0],
+        notes="Nominal. purchase TOTAL all dwellings, DW_NEW newly built, "
+              "DW_EXST existing; unit I15_A_AVG / I25_A_AVG annual average "
+              "index (2015 = 100 / 2025 = 100), RCH_A_AVG annual average rate "
+              "of change (%). tipsho10 is the deflated index."),
+    _ds("prc_hpi_q", "House price index (quarterly)",
+        "housing", [0], update_freq="3 months", time_unit="quarter",
+        notes="Nominal, quarterly from 2005. purchase TOTAL, DW_NEW, DW_EXST; "
+              "unit I15_Q / I25_Q quarterly index (2015 = 100 / 2025 = 100), "
+              "RCH_Q change on the previous quarter, RCH_A change on the same "
+              "quarter a year earlier (%)."),
+    _ds("tipsho10", "House price index, deflated (annual)",
+        "housing", [0],
+        notes="House prices net of inflation. unit I15_A_AVG index "
+              "2015 = 100, RCH_A_AVG annual rate of change (%). EU member "
+              "states only."),
+    _ds("tipsho60", "Standardised house price-to-income ratio",
+        "housing", [0],
+        notes="House prices relative to income. unit PTIR_I25 index "
+              "2025 = 100, PTIR_LT_AVG relative to the country's long-term "
+              "average, RCH_A_AVG annual rate of change (%). Both are indices: "
+              "compare a country with its own past, not one country's level "
+              "with another's."),
+    _ds("ilc_lvho07a", "Housing cost overburden rate × age × sex × poverty",
+        "housing", [0],
+        notes="EU-SILC. Share of people living in households whose total "
+              "housing costs exceed 40% of disposable income (%). rskpovth "
+              "TOTAL, B_60 below / A_60 above the poverty threshold; age; sex."),
+    _ds("ilc_lvho07_r", "Housing cost overburden rate × NUTS-2",
+        "housing", [2],
+        notes="EU-SILC, regional, from 2021. Same measure as ilc_lvho07a (%), "
+              "total population only; countries and NUTS-1 regions included."),
+    _ds("ilc_mded01", "Share of housing costs in disposable household income",
+        "housing", [0],
+        notes="EU-SILC, %. hhcomp household type (TOTAL, A1 single person, "
+              "A2_DCH1 two adults with one dependent child, ...); rskpovth "
+              "TOTAL, B_60 below / A_60 above the poverty threshold."),
+    _ds("ilc_lvho02", "Population by tenure status × household type × income",
+        "housing", [0],
+        notes="EU-SILC, % of population. tenure OWN owner (OWN_L with a "
+              "mortgage or loan, OWN_NL without), RENT tenant (RENT_MKT at "
+              "market price, RENT_FR reduced price or free); hhcomp; rskpovth."),
+    _ds("ilc_lvho05a", "Overcrowding rate × age × sex × poverty",
+        "housing", [0],
+        notes="EU-SILC, % of population living in an overcrowded household "
+              "(fewer rooms than Eurostat's minimum for its size). rskpovth; "
+              "age; sex."),
+    _ds("ilc_mdes06", "Arrears on mortgage or rent payments",
+        "housing", [0],
+        notes="EU-SILC, % of population in households behind on mortgage or "
+              "rent payments in the last 12 months. hhcomp; rskpovth."),
+    _ds("sts_cobp_a", "Building permits (annual)",
+        "housing", [0],
+        notes="indic_bt BPRM_DW number of dwellings, BPRM_SQM m2 of useful "
+              "floor area; cpa2_1 CPA_F41001 residential buildings "
+              "(CPA_F410011 one-dwelling, CPA_F410012_410013 two or more), "
+              "CPA_F41002 non-residential, CPA_F41001_41002 all buildings; "
+              "unit THS thousand, MIO_M2 million m2, I15 / I21 index (2015 / "
+              "2021 = 100), PCH_SM change on the previous year (%). Annual "
+              "from 1992."),
+    _ds("cens_21dwob_r3", "Dwellings by occupancy status × NUTS-3 (2021 census)",
+        "housing", [2, 3], update_freq="10 years",
+        notes="One census, 2021: a snapshot, not a series. housing DW "
+              "conventional dwellings, DW_OC occupied, DW_NOC unoccupied "
+              "(vacant, second or seasonal homes), UNK unknown; building TOTAL, RES "
+              "residential (RES1 one-dwelling, RES2 two-dwelling, RES_GE3 "
+              "three or more), NRES non-residential; unit NR number."),
+
     # ── Tax revenue (NUTS-0, OECD) ──────────────────────────────
     # Which countries collect a wealth tax and how much it raises, and the
     # total it is set against. Own CronJob: see OWN_JOB_SOURCES.

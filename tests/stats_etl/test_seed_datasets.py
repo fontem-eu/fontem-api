@@ -26,7 +26,7 @@ def test_seed_themes_cover_expected_buckets():
     themes = {d.theme for d in SEED_DATASETS}
     expected = {"population", "health", "economy", "labour", "education",
                 "rd", "social", "digital", "tourism", "transport", "geometry",
-                "migration", "crime"}
+                "migration", "crime", "housing"}
     missing = expected - themes
     assert not missing, f"themes missing from seed: {missing}"
 
@@ -89,6 +89,24 @@ def test_every_wid_seed_is_a_wid_dataset_credited_to_wid():
     for d in wid:
         assert d.source_url == "https://wid.world/bulk_download/"
         assert "WID.world" in (d.notes or "") and d.nuts_levels == [0]
+
+
+def test_housing_answers_price_trends_and_where_housing_weighs():
+    """"How have housing costs moved in countries x, y, z" needs a house
+    price series by year and by quarter; "where does housing weigh on
+    people" needs a regional series. The quarterly series must be declared
+    quarterly: the stale check and the Atlas period labels read time_unit
+    and update_freq, so a quarterly series filed as yearly would be synced
+    once a year and its quarters shown as years."""
+    housing = {d.code: d for d in SEED_DATASETS if d.theme == "housing"}
+    assert {"prc_hpi_a", "prc_hpi_q"} <= housing.keys()
+    assert housing["prc_hpi_a"].time_unit == "year"
+    assert (housing["prc_hpi_q"].time_unit,
+            housing["prc_hpi_q"].update_freq) == ("quarter", "3 months")
+    assert any(max(d.nuts_levels) >= 2 for d in housing.values()), \
+        "no regional housing series"
+    for d in housing.values():
+        assert d.source == "eurostat" and d.notes, d.code
 
 
 def test_find_returns_known_dataset():
