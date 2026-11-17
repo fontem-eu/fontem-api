@@ -18,7 +18,7 @@ type. Its own `suspended` lets it run where the chart pauses the loaders.
       "args"             (list)
       "deadlineSeconds"  .Values.osmPlaces.deadlineSeconds
       "cpuRequest"       "500m"
-      "cpuLimit"         "2"
+      "cpuLimit"         (.Values.osmPlaces.cpuLimit | default "2")
       "memRequest"       .Values.osmPlaces.memRequest
       "memLimit"         .Values.osmPlaces.memLimit
       "scratchSize"      .Values.osmPlaces.scratchSize

@@ -208,6 +208,8 @@ tedBackfill:
 #            node-location index: about 1.3x the extract
 # memory     about 2 GiB for the first pass's id bitmaps whatever the
 #            extract's size, plus the batch being loaded
+# cpuLimit   libosmium decompresses and writes on a thread pool: Île-de-
+#            France selected in 73 s on 20 cores and about 240 s on 2
 # nodeSelector  overrides the chart-wide one for this job alone: in prod,
 #            the node with the disk and memory to spare
 osmPlaces:
@@ -218,6 +220,7 @@ osmPlaces:
   scratchSize: "60Gi"
   memRequest: "3Gi"
   memLimit: "5Gi"
+  cpuLimit: "2"
   deadlineSeconds: 43200
   nodeSelector: {}
 

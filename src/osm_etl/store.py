@@ -101,6 +101,17 @@ CREATE TABLE osm.admin_area_load (
 """
 
 STAGE_SQL = """
+-- NUTS-3 outlines cut into pieces of at most 128 vertices: a point is
+-- tested against one small piece its bounding box hits instead of a
+-- region's whole outline, which is what makes tagging tens of millions
+-- of places affordable.
+DROP TABLE IF EXISTS pg_temp.nuts3_part;
+CREATE TEMP TABLE nuts3_part AS
+    SELECT code, ST_Subdivide(geometry, 128) AS geom
+    FROM fontem_stats.nuts_region
+    WHERE level = 3 AND valid_until IS NULL;
+CREATE INDEX ON nuts3_part USING gist (geom);
+ANALYZE nuts3_part;
 CREATE TEMP TABLE IF NOT EXISTS place_stage (
     osm_type char(1), osm_id bigint, kinds text[], name text, tags jsonb, wkb text);
 CREATE TEMP TABLE IF NOT EXISTS admin_stage (
@@ -114,10 +125,7 @@ FLUSH_PLACES_SQL = """
 INSERT INTO osm.place_load (osm_type, osm_id, kinds, name, tags, geom, area_m2, nuts3)
 SELECT s.osm_type, s.osm_id, s.kinds, s.name, s.tags, p.pt,
        CASE WHEN p.is_area THEN ST_Area(p.g::geography) END,
-       (SELECT n.code FROM fontem_stats.nuts_region n
-         WHERE n.level = 3 AND n.valid_until IS NULL
-           AND ST_Intersects(n.geometry, p.pt)
-         LIMIT 1)
+       (SELECT n.code FROM nuts3_part n WHERE ST_Intersects(n.geom, p.pt) LIMIT 1)
 FROM place_stage s
 CROSS JOIN LATERAL (
     SELECT g.g, GeometryType(g.g) <> 'POINT' AS is_area,
@@ -158,10 +166,9 @@ FROM (
     SELECT q.osm_type, q.osm_id, n.code
     FROM osm.place_load q
     CROSS JOIN LATERAL (
-        SELECT code FROM fontem_stats.nuts_region n
-        WHERE n.level = 3 AND n.valid_until IS NULL
-          AND ST_DWithin(n.geometry, q.geom, %(degrees)s)
-        ORDER BY n.geometry <-> q.geom
+        SELECT code FROM nuts3_part n
+        WHERE ST_DWithin(n.geom, q.geom, %(degrees)s)
+        ORDER BY n.geom <-> q.geom
         LIMIT 1
     ) n
     WHERE q.nuts3 IS NULL
