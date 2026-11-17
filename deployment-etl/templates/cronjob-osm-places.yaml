@@ -1,0 +1,30 @@
+{{- if .Values.osmPlaces.enabled }}
+{{- /*
+src/etl/load_osm_places.py: OpenStreetMap places and administrative areas
+into the stats store's `osm` schema, tagged with NUTS regions. Monthly; a
+run whose extract matches the last load does nothing. Writes only the
+stats store, like the stats-source jobs, so no sink has to know an event
+type. Its own `suspended` lets it run where the chart pauses the loaders.
+*/}}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- $osmEnv := list
+      (dict "name" "OSM_PBF_URL" "value" .Values.osmPlaces.url)
+      (dict "name" "OSM_WORKDIR" "value" "/var/tmp/osm") }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-osm-places"
+      "schedule"         .Values.osmPlaces.schedule
+      "suspend"          (.Values.osmPlaces.suspended | default false)
+      "module"           "src.etl.load_osm_places"
+      "args"             (list)
+      "deadlineSeconds"  .Values.osmPlaces.deadlineSeconds
+      "cpuRequest"       "500m"
+      "cpuLimit"         "2"
+      "memRequest"       .Values.osmPlaces.memRequest
+      "memLimit"         .Values.osmPlaces.memLimit
+      "scratchSize"      .Values.osmPlaces.scratchSize
+      "scratchPath"      "/var/tmp/osm"
+      "nodeSelector"     .Values.osmPlaces.nodeSelector
+      "extraEnv"         (concat $statsEnv $osmEnv)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

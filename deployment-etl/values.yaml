@@ -198,6 +198,29 @@ tedBackfill:
   memRequest: "2Gi"
   memLimit: "8Gi"
 
+# OpenStreetMap places and administrative areas into the stats store's
+# `osm` schema (src/etl/load_osm_places.py). Off by default.
+#
+# url        a Geofabrik extract; Europe is 35 GiB and takes about two
+#            hours to download at the cluster's egress rate, so a smaller
+#            region (one country) suits a non-prod store
+# scratch    node-local disk for the extract, the selected subset and the
+#            node-location index: about 1.3x the extract
+# memory     about 2 GiB for the first pass's id bitmaps whatever the
+#            extract's size, plus the batch being loaded
+# nodeSelector  overrides the chart-wide one for this job alone: in prod,
+#            the node with the disk and memory to spare
+osmPlaces:
+  enabled: false
+  schedule: "0 1 3 * *"     # monthly, the 3rd at 01:00 UTC
+  suspended: false
+  url: "https://download.geofabrik.de/europe-latest.osm.pbf"
+  scratchSize: "60Gi"
+  memRequest: "3Gi"
+  memLimit: "5Gi"
+  deadlineSeconds: 43200
+  nodeSelector: {}
+
 # Search ranks + the thin search table (src/etl/search_rank.py). Off by
 # default; needs fontem-api's searchMigrate.lex on in the same database.
 searchRank:

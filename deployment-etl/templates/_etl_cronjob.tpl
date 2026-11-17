@@ -83,7 +83,9 @@ spec:
             until 2026-10-10 neither was, the values claimed otherwise,
             and prod's ETL ran on whichever development node had room.
           */}}
-          {{- with .Values.nodeSelector }}
+          {{- /* A job may pick its own nodes (`nodeSelector`), e.g. the one
+                 with room for a large scratch volume. */}}
+          {{- with (.nodeSelector | default .Values.nodeSelector) }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -142,7 +144,7 @@ spec:
                 {{- range .extraEnv }}
                 - {{ toYaml . | nindent 18 | trim }}
                 {{- end }}
-              {{- if or .needsEdgarData .needsEdgarDataRW .needsEsefData .needsFirdsCache }}
+              {{- if or .needsEdgarData .needsEdgarDataRW .needsEsefData .needsFirdsCache .scratchSize }}
               # edgar-data / esef-data PVCs are owned by the main fontem-api
               # chart (RO mount; API workers write). firds-cache is owned by
               # this ETL chart (RW mount; the FIRDS cronjob writes downloaded
@@ -169,6 +171,12 @@ spec:
                 {{- if .needsFirdsCache }}
                 - name: firds-cache
                   mountPath: /var/cache/firds
+                {{- end }}
+                {{- if .scratchSize }}
+                # Node-local scratch for a job that downloads and indexes
+                # large files; gone with the pod.
+                - name: scratch
+                  mountPath: {{ .scratchPath | default "/var/tmp/scratch" }}
                 {{- end }}
               {{- end }}
               resources:
@@ -198,7 +206,7 @@ spec:
                 {{- range .args }}
                 - {{ . | quote }}
                 {{- end }}
-          {{- if or .needsEdgarData .needsEdgarDataRW .needsEsefData .needsFirdsCache }}
+          {{- if or .needsEdgarData .needsEdgarDataRW .needsEsefData .needsFirdsCache .scratchSize }}
           volumes:
             {{- if or .needsEdgarData .needsEdgarDataRW }}
             - name: edgar-data
@@ -214,6 +222,11 @@ spec:
             - name: firds-cache
               persistentVolumeClaim:
                 claimName: firds-cache
+            {{- end }}
+            {{- if .scratchSize }}
+            - name: scratch
+              emptyDir:
+                sizeLimit: {{ .scratchSize }}
             {{- end }}
           {{- end }}
 {{- end -}}

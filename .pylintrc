@@ -17,3 +17,8 @@ disable=R0801,
         missing-class-docstring,
         missing-function-docstring,
         too-few-public-methods
+
+[MAIN]
+# pyosmium's filter, geom and io modules are C extensions: without loading
+# them pylint cannot see their names (KeyFilter, WKBFactory, Reader).
+extension-pkg-allow-list=osmium
