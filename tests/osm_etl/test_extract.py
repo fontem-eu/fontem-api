@@ -23,8 +23,8 @@ def rows(tmp_path):
 
 def test_select_keeps_places_and_boundaries_and_drops_the_rest(rows):
     counts, _ = rows
-    # Nodes 1, 2, 6, 8, 9, 50; the supermarket's outline; Testville.
-    assert counts == Counter({"n": 6, "w": 1, "r": 1})
+    # Nodes 1, 2, 6, 8, 9, 50; the supermarket's outline; three boundaries.
+    assert counts == Counter({"n": 6, "w": 1, "r": 3})
 
 
 def test_read_yields_point_places_with_all_their_kinds(rows):
@@ -49,8 +49,8 @@ def test_read_turns_a_closed_way_into_an_area_place(rows):
 def test_read_yields_the_municipality_as_an_admin_area(rows):
     _, out = rows
     areas = [a for a in out if isinstance(a, AdminArea)]
-    assert [(a.osm_type, a.osm_id, a.admin_level, a.name) for a in areas] == [
-        ("r", 100, 8, "Testville")]
+    assert sorted((a.osm_type, a.osm_id, a.admin_level, a.name) for a in areas) == [
+        ("r", 100, 8, "Testville"), ("r", 101, 4, "Region A"), ("r", 102, 2, "Wyland")]
 
 
 def test_nothing_else_becomes_a_place(rows):

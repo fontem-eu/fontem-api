@@ -26,6 +26,9 @@ GRANT SELECT ON ALL TABLES IN SCHEMA fontem_stats, public, _timescaledb_internal
 ALTER DEFAULT PRIVILEGES IN SCHEMA fontem_stats, public, _timescaledb_internal
   GRANT SELECT ON TABLES TO fontem_reader;
 
+-- The `osm` schema is not granted here: its tables are replaced on every load,
+-- and the loader (src/osm_etl/store.py) grants them as it publishes them.
+
 -- Belt-and-suspenders: ensure it is NOT a member of the file/program roles.
 REVOKE pg_read_server_files, pg_execute_server_program, pg_read_all_settings
   FROM fontem_reader;

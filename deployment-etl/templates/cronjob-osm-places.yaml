@@ -9,6 +9,7 @@ type. Its own `suspended` lets it run where the chart pauses the loaders.
 {{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
 {{- $osmEnv := list
       (dict "name" "OSM_PBF_URL" "value" .Values.osmPlaces.url)
+      (dict "name" "OSM_EXTRA_URLS" "value" (join " " .Values.osmPlaces.extraUrls))
       (dict "name" "OSM_WORKDIR" "value" "/var/tmp/osm") }}
 {{- include "edgar-gmr-etl.cronjob" (dict
       "name"             "etl-osm-places"

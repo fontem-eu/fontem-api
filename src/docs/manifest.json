@@ -83,6 +83,23 @@
       ]
     },
     {
+      "id": "store-places",
+      "section": "Data stores",
+      "title": "Places and boundaries (OpenStreetMap, SQL)",
+      "summary": "How to count and find places such as cafés, schools or factories in a city, region, country or the EU: the osm tables, kinds and ready queries.",
+      "tags": [
+        "openstreetmap",
+        "osm",
+        "places",
+        "poi",
+        "cafes",
+        "boundaries",
+        "countries",
+        "postgis",
+        "sql"
+      ]
+    },
+    {
       "id": "store-rdf",
       "section": "Data stores",
       "title": "The RDF store (SPARQL)",

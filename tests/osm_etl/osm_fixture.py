@@ -2,7 +2,8 @@
 
 Everything sits inside the municipality "Testville" (-1..1 degrees on
 both axes) except the two cafés placed to test NUTS tagging at and far
-beyond its edge.
+beyond its edge. The same outline is region ZZ-A of a country with no
+boundary of its own; country YY, further off, has one.
 """
 from __future__ import annotations
 
@@ -24,17 +25,26 @@ NODES = {
     20: (0.01, 0.01, {}), 21: (0.02, 0.01, {}), 22: (0.02, 0.02, {}), 23: (0.01, 0.02, {}),
     # The municipality's outline.
     30: (-1.0, -1.0, {}), 31: (1.0, -1.0, {}), 32: (1.0, 1.0, {}), 33: (-1.0, 1.0, {}),
+    # Country YY's outline.
+    40: (10.0, 10.0, {}), 41: (11.0, 10.0, {}), 42: (11.0, 11.0, {}), 43: (10.0, 11.0, {}),
 }
 
 WAYS = {
     10: ([20, 21, 22, 23, 20], {"shop": "supermarket", "name": "Market"}),
     11: ([20, 21], {"highway": "residential"}),         # open: a line
     12: ([30, 31, 32, 33, 30], {}),
+    13: ([40, 41, 42, 43, 40], {}),
 }
 
 RELATIONS = {
     100: ([("w", 12, "outer")], {"type": "boundary", "boundary": "administrative",
                                  "admin_level": "8", "name": "Testville"}),
+    101: ([("w", 12, "outer")], {"type": "boundary", "boundary": "administrative",
+                                 "admin_level": "4", "name": "Region A",
+                                 "ISO3166-2": "ZZ-A"}),
+    102: ([("w", 13, "outer")], {"type": "boundary", "boundary": "administrative",
+                                 "admin_level": "2", "name": "Wyland",
+                                 "ISO3166-1:alpha2": "YY"}),
 }
 
 

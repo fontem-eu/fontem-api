@@ -253,6 +253,41 @@ def test_sparql_schema_with_client_and_without():
         cleanup_dishka()
 
 
+def test_sql_schema_lists_the_osm_tables_with_their_schema(monkeypatch):
+    """The editor and the assistant must see `osm.place`: the name that runs,
+    since `osm` is not on the reader's search path."""
+    from src.api.routers import query as query_router  # pylint: disable=import-outside-toplevel
+
+    class _Columns:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def execute(self, query, params=None):
+            pass
+
+        def fetchall(self):
+            return [("fontem_stats", "dataset", "code", "text"),
+                    ("osm", "place", "kinds", "ARRAY")]
+
+    class _SchemaConn(_Conn):
+        def cursor(self):
+            return _Columns()
+
+    _clear_schema_cache()
+    monkeypatch.setenv("STATS_DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.setattr(query_router.psycopg, "connect", lambda *a, **k: _SchemaConn([]))
+    c = make_test_client()
+    try:
+        tables = c.get("/query/schema/sql").json()["tables"]
+        assert [t["name"] for t in tables] == ["dataset", "osm.place"]
+    finally:
+        cleanup_dishka()
+        _clear_schema_cache()
+
+
 def test_sql_schema_unconfigured_503(monkeypatch):
     _clear_schema_cache()
     monkeypatch.delenv("STATS_DATABASE_URL", raising=False)

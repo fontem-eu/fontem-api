@@ -1,28 +1,34 @@
 """Load OpenStreetMap places and administrative areas into the stats store.
 
-    python -m src.etl.load_osm_places [--url URL] [--workdir DIR] [--force]
+    python -m src.etl.load_osm_places [--url URL] [--extra-url URL ...]
+                                      [--workdir DIR] [--force]
 
-Downloads a Geofabrik extract (``OSM_PBF_URL``, Europe by default),
-selects the places and boundaries (src/osm_etl), loads them into the
-``osm`` schema of the stats store next to the NUTS polygons, tags each
-place with its NUTS-3 region, and swaps the new tables in.
+Downloads a Geofabrik extract (``OSM_PBF_URL``, Europe by default) and any
+further ones (``OSM_EXTRA_URLS``, space-separated: the EU's outermost regions
+are not part of Geofabrik's Europe), selects the places and boundaries
+(src/osm_etl), loads them into the ``osm`` schema of the stats store next to
+the NUTS polygons, tags each place with its NUTS-3 region, builds the country
+outlines, and swaps the new tables in.
 
-A run whose extract has the md5 of the last load does nothing unless
+A run whose extracts all have the md5s of the last load does nothing unless
 ``--force``: Geofabrik rebuilds daily, so on a monthly schedule there is
 always something new, and a rerun after a success is a no-op.
 
-Disk: the extract (35 GiB for Europe), the selected subset and the node
-location index all live in ``--workdir`` and are deleted at the end
+Disk: the extracts (35 GiB for Europe), the selected subsets and the node
+location indexes all live in ``--workdir`` and are deleted at the end
 unless ``--keep-files``.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import os
 import pathlib
 import sys
 from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
 
 import httpx
 
@@ -41,10 +47,14 @@ DESCRIPTION = DataDescription(
         "plants, plus the boundaries of countries, regions and "
         "municipalities, so places can be counted in any of them."
     ),
-    entities=("osm.place", "osm.admin_area", "osm.kind_count_nuts"),
+    entities=("osm.place", "osm.admin_area", "osm.kind_count_nuts", "osm.country"),
     coverage=(
-        "The extract the environment loads; in production all of Europe as "
-        "Geofabrik cuts it. A place is a point or an area tagged as what it "
+        "Held in the statistics warehouse, not the knowledge graph: read the "
+        "documentation article store-places, then query it with SQL. In "
+        "production, all of Europe as Geofabrik cuts it plus the Canary "
+        "Islands, Guadeloupe, French Guiana, Martinique, Mayotte and "
+        "La Réunion; Saint-Martin is missing. A place is a point or an area "
+        "tagged as what it "
         "is (amenity, shop, tourism, leisure, office, craft, healthcare, "
         "education, historic, military, industrial, emergency) or one of "
         "the infrastructure values that are places (factories, water and "
@@ -67,6 +77,7 @@ DESCRIPTION = DataDescription(
         "Where are the factories and power plants in a region?",
         "How many pharmacies does each region of Portugal have?",
         "How many bus stops are there in Luxembourg City?",
+        "How many schools are mapped in the European Union, by country?",
     ),
     use=(
         "Monthly, the platform downloads Geofabrik's extract of Europe, keeps "
@@ -99,10 +110,55 @@ FILE_INDEX_BYTES = 1 << 30
 LAST_SUMMARY: str | None = None
 
 
-def _location_index(selected: pathlib.Path, workdir: pathlib.Path) -> str:
+@dataclass(frozen=True)
+class _Extract:
+    url: str
+    resolved: str
+    md5: str
+
+
+def _location_index(selected: pathlib.Path, index: pathlib.Path) -> str:
     if selected.stat().st_size > FILE_INDEX_BYTES:
-        return f"sparse_file_array,{workdir / 'node-locations.idx'}"
+        return f"sparse_file_array,{index}"
     return "flex_mem"
+
+
+def _fingerprint(extracts: list[_Extract]) -> str:
+    """What the load is of: one extract's md5, or a digest of all of them,
+    so adding an extract counts as a change."""
+    if len(extracts) == 1:
+        return extracts[0].md5
+    joined = "\n".join(sorted(f"{e.url} {e.md5}" for e in extracts))
+    return hashlib.md5(joined.encode(), usedforsecurity=False).hexdigest()
+
+
+# One argument per thing the two passes report back to the caller.
+def _rows(sources: list[pathlib.Path], workdir: pathlib.Path,  # pylint: disable=too-many-arguments
+          selected: Counter, skipped: Counter, *, keep_files: bool) -> Iterator:
+    """Every extract's rows, the main one (last) included once.
+
+    Extracts overlap at their edges. The extra ones are small enough to
+    remember what they yielded, and go first, so the main extract is only
+    checked against them rather than remembered itself.
+    """
+    seen: set[tuple] = set()
+    last = len(sources) - 1
+    for i, source in enumerate(sources):
+        subset = workdir / f"selected-{i}.osm.pbf"
+        index = workdir / f"node-locations-{i}.idx"
+        try:
+            selected.update(extract.select(str(source), str(subset)))
+            for row in extract.read(str(subset), _location_index(subset, index), skipped):
+                key = (type(row).__name__, row.osm_type, row.osm_id)
+                if key in seen:
+                    continue
+                if i != last:
+                    seen.add(key)
+                yield row
+        finally:
+            if not keep_files:
+                subset.unlink(missing_ok=True)
+                index.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="load_osm_places", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default=os.environ.get("OSM_PBF_URL", DEFAULT_URL))
+    parser.add_argument("--extra-url", action="append",
+                        default=os.environ.get("OSM_EXTRA_URLS", "").split(),
+                        help="a further extract; repeatable")
     parser.add_argument("--workdir", type=pathlib.Path,
                         default=pathlib.Path(os.environ.get("OSM_WORKDIR", "/var/tmp/osm")))
     parser.add_argument("--force", action="store_true",
@@ -120,37 +179,35 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     dsn = os.environ["STATS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
 
+    urls = [*args.extra_url, args.url]          # the main extract last: see _rows
     with httpx.Client() as client:
-        resolved = download.resolve(args.url, client)
-        md5 = download.remote_md5(resolved, client)
-        if not args.force and md5 == store.last_md5(dsn):
-            LAST_SUMMARY = f"unchanged: {args.url} md5 {md5} is already loaded"
+        extracts = []
+        for url in urls:
+            resolved = download.resolve(url, client)
+            extracts.append(_Extract(url, resolved, download.remote_md5(resolved, client)))
+        fingerprint = _fingerprint(extracts)
+        if not args.force and fingerprint == store.last_md5(dsn):
+            LAST_SUMMARY = f"unchanged: {' '.join(urls)} are already loaded"
             print(f"summary: {LAST_SUMMARY}")
             return 0
-        source = download.fetch(resolved, args.workdir, md5, client)
+        sources = [download.fetch(e.resolved, args.workdir, e.md5, client) for e in extracts]
 
-    selected_path = args.workdir / "selected.osm.pbf"
-    scratch = [selected_path, args.workdir / "node-locations.idx"]
-    try:
-        selected = extract.select(str(source), str(selected_path))
-        skipped: Counter = Counter()
-        result = store.load(
-            dsn,
-            extract.read(str(selected_path), _location_index(selected_path, args.workdir),
-                         skipped),
-            source_url=args.url, md5=md5,
-            data_timestamp=extract.replication_timestamp(str(source)))
-    finally:
-        if not args.keep_files:
-            for path in scratch:
-                path.unlink(missing_ok=True)
-    # Only now: a failed load keeps the extract, so a retry on the same
-    # volume skips the download.
+    selected: Counter = Counter()
+    skipped: Counter = Counter()
+    result = store.load(
+        dsn, _rows(sources, args.workdir, selected, skipped, keep_files=args.keep_files),
+        source_url=args.url, md5=fingerprint,
+        data_timestamp=extract.replication_timestamp(str(sources[-1])),
+        extra_urls=args.extra_url)
+    # Only now: a failed load keeps the extracts, so a retry on the same
+    # volume skips the downloads.
     if not args.keep_files:
-        source.unlink(missing_ok=True)
+        for source in sources:
+            source.unlink(missing_ok=True)
 
     LAST_SUMMARY = (
         f"{result.places} places, {result.admin_areas} admin areas, "
+        f"{result.countries} countries, {len(args.extra_url)} extra extracts, "
         f"{result.places_without_nuts} places outside NUTS, "
         f"{skipped['area']} areas without geometry, "
         f"selected {dict(selected)}, {result.seconds:.0f}s in the store")

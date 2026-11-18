@@ -8,7 +8,16 @@ Tables (after a load):
 ``osm.admin_area``       administrative boundaries as multipolygons, by
                          OSM admin_level (2 country ... 8 municipality ...)
 ``osm.kind_count_nuts``  places per kind per NUTS region, levels 0-3
+``osm.country``          one outline per NUTS-0 country, with ``in_eu``
 ``osm.extract``          one row per load: source, data timestamp, counts
+
+France, Spain, the Netherlands and Norway have boundary relations reaching
+outside any European extract, so OSM's own country polygon cannot be
+assembled. Their ``osm.country`` outline is the union of their OSM regions
+(admin_level 4, by ISO 3166-2 prefix), which covers what is loaded: for
+France and Spain that includes the EU's outermost regions when their extracts
+are loaded too. A NUTS-3 region no OSM region covers (Ceuta) adds its NUTS
+outline, and ``nuts_fill`` says so.
 
 A load fills ``*_load`` tables and swaps them in with one transaction at
 the end, so readers see the previous extract until the new one is whole.
@@ -38,6 +47,7 @@ from dataclasses import dataclass
 import psycopg
 from psycopg.types.json import Jsonb
 
+from .countries import Country, reference_countries
 from .extract import AdminArea, Place
 
 logger = logging.getLogger(__name__)
@@ -63,6 +73,8 @@ CREATE TABLE IF NOT EXISTS osm.extract (
     places_without_nuts  bigint           NOT NULL,
     seconds              double precision NOT NULL
 );
+ALTER TABLE osm.extract
+    ADD COLUMN IF NOT EXISTS extra_urls text[] NOT NULL DEFAULT '{}';
 
 -- A point inside an area. ST_PointOnSurface can throw on a broken
 -- polygon; the centroid is good enough for that rare case.
@@ -76,7 +88,8 @@ END $$;
 """
 
 LOAD_TABLES_SQL = """
-DROP TABLE IF EXISTS osm.place_load, osm.admin_area_load, osm.kind_count_nuts_load;
+DROP TABLE IF EXISTS osm.place_load, osm.admin_area_load, osm.kind_count_nuts_load,
+    osm.country_load;
 
 CREATE TABLE osm.place_load (
     osm_type  char(1)               NOT NULL,
@@ -112,6 +125,8 @@ CREATE TEMP TABLE nuts3_part AS
     WHERE level = 3 AND valid_until IS NULL;
 CREATE INDEX ON nuts3_part USING gist (geom);
 ANALYZE nuts3_part;
+CREATE TEMP TABLE IF NOT EXISTS country_ref (
+    code text PRIMARY KEY, iso2 text NOT NULL, name text, in_eu boolean NOT NULL);
 CREATE TEMP TABLE IF NOT EXISTS place_stage (
     osm_type char(1), osm_id bigint, kinds text[], name text, tags jsonb, wkb text);
 CREATE TEMP TABLE IF NOT EXISTS admin_stage (
@@ -158,6 +173,7 @@ ALTER TABLE osm.admin_area_load
     ADD CONSTRAINT admin_area_load_pkey PRIMARY KEY (osm_type, osm_id);
 CREATE INDEX admin_area_load_geom_idx  ON osm.admin_area_load USING gist (geom);
 CREATE INDEX admin_area_load_level_idx ON osm.admin_area_load (admin_level, name);
+CREATE INDEX admin_area_load_name_idx  ON osm.admin_area_load (name);
 """
 
 NEAREST_NUTS_SQL = """
@@ -189,10 +205,71 @@ ALTER TABLE osm.kind_count_nuts_load
 CREATE INDEX kind_count_nuts_load_kind_idx ON osm.kind_count_nuts_load (kind, nuts_level);
 """
 
+# A country's own boundary when OSM's relation could be assembled, else the
+# union of its regions, plus the outline of any NUTS-3 region they miss.
+COUNTRY_SQL = """
+CREATE TABLE osm.country_load (
+    code         text                         NOT NULL,
+    iso2         text                         NOT NULL,
+    name         text                         NOT NULL,
+    in_eu        boolean                      NOT NULL,
+    built_from   text                         NOT NULL,
+    osm_regions  text[]                       NOT NULL,
+    nuts_fill    text[]                       NOT NULL,
+    area_km2     double precision             NOT NULL,
+    geom         geometry(MultiPolygon, 4326) NOT NULL
+);
+
+INSERT INTO osm.country_load
+SELECT DISTINCT ON (r.code)
+       r.code, r.iso2, COALESCE(r.name, a.name, r.code), r.in_eu, 'osm_boundary',
+       '{}'::text[], '{}'::text[], a.area_km2, a.geom
+FROM country_ref r
+JOIN osm.admin_area_load a
+  ON a.admin_level = 2 AND a.osm_type = 'r'
+ AND upper(COALESCE(a.tags->>'ISO3166-1:alpha2', a.tags->>'ISO3166-1')) = r.iso2
+ORDER BY r.code, a.area_km2 DESC;
+
+WITH regions AS (
+    SELECT r.code, r.iso2, r.name, r.in_eu,
+           array_agg(DISTINCT a.tags->>'ISO3166-2') AS codes,
+           ST_Union(a.geom) AS g
+    FROM country_ref r
+    JOIN osm.admin_area_load a
+      ON a.admin_level = 4 AND a.tags->>'ISO3166-2' LIKE r.iso2 || '-%'
+    WHERE NOT EXISTS (SELECT 1 FROM osm.country_load c WHERE c.code = r.code)
+    GROUP BY r.code, r.iso2, r.name, r.in_eu
+), fill AS (
+    SELECT reg.code, array_agg(n.code::text ORDER BY n.code) AS codes,
+           ST_Union(n.geometry) AS g
+    FROM regions reg
+    JOIN fontem_stats.nuts_region n
+      ON n.level = 3 AND n.valid_until IS NULL AND n.country_code = reg.code
+     AND NOT ST_Covers(reg.g, ST_PointOnSurface(n.geometry))
+    GROUP BY reg.code
+), merged AS (
+    SELECT reg.code, reg.iso2, reg.name, reg.in_eu, reg.codes,
+           COALESCE(fill.codes, '{}'::text[]) AS fill_codes,
+           ST_Multi(ST_CollectionExtract(
+               CASE WHEN fill.g IS NULL THEN reg.g ELSE ST_Union(reg.g, fill.g) END, 3)) AS g
+    FROM regions reg LEFT JOIN fill ON fill.code = reg.code
+)
+INSERT INTO osm.country_load
+SELECT m.code, m.iso2,
+       COALESCE(m.name, (SELECT n.name FROM fontem_stats.nuts_region n
+                         WHERE n.level = 0 AND n.code = m.code), m.code),
+       m.in_eu, 'osm_regions', m.codes, m.fill_codes,
+       ST_Area(m.g::geography) / 1e6, m.g
+FROM merged m;
+
+ALTER TABLE osm.country_load ADD CONSTRAINT country_load_pkey PRIMARY KEY (code);
+CREATE INDEX country_load_geom_idx ON osm.country_load USING gist (geom);
+"""
+
 # Table and index renames in one transaction: readers block for the
 # moment it takes, then see the new extract whole.
 SWAP_SQL = """
-DROP TABLE IF EXISTS osm.place, osm.admin_area, osm.kind_count_nuts;
+DROP TABLE IF EXISTS osm.place, osm.admin_area, osm.kind_count_nuts, osm.country;
 ALTER TABLE osm.place_load RENAME TO place;
 ALTER INDEX osm.place_load_pkey RENAME TO place_pkey;
 ALTER INDEX osm.place_load_geom_idx RENAME TO place_geom_idx;
@@ -202,13 +279,28 @@ ALTER TABLE osm.admin_area_load RENAME TO admin_area;
 ALTER INDEX osm.admin_area_load_pkey RENAME TO admin_area_pkey;
 ALTER INDEX osm.admin_area_load_geom_idx RENAME TO admin_area_geom_idx;
 ALTER INDEX osm.admin_area_load_level_idx RENAME TO admin_area_level_idx;
+ALTER INDEX osm.admin_area_load_name_idx RENAME TO admin_area_name_idx;
 ALTER TABLE osm.kind_count_nuts_load RENAME TO kind_count_nuts;
 ALTER INDEX osm.kind_count_nuts_load_pkey RENAME TO kind_count_nuts_pkey;
 ALTER INDEX osm.kind_count_nuts_load_kind_idx RENAME TO kind_count_nuts_kind_idx;
+ALTER TABLE osm.country_load RENAME TO country;
+ALTER INDEX osm.country_load_pkey RENAME TO country_pkey;
+ALTER INDEX osm.country_load_geom_idx RENAME TO country_geom_idx;
 COMMENT ON TABLE osm.place IS
     'OpenStreetMap places. (c) OpenStreetMap contributors, ODbL 1.0.';
 COMMENT ON TABLE osm.admin_area IS
     'OpenStreetMap administrative boundaries. (c) OpenStreetMap contributors, ODbL 1.0.';
+COMMENT ON TABLE osm.country IS
+    'Country outlines from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0; '
+    'nuts_fill regions from GISCO NUTS.';
+-- The tables are new on every load, so the Data Studio's and the assistant's
+-- read-only role gets them here, in the transaction that publishes them.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fontem_reader') THEN
+        GRANT USAGE ON SCHEMA osm TO fontem_reader;
+        GRANT SELECT ON ALL TABLES IN SCHEMA osm TO fontem_reader;
+    END IF;
+END $$;
 """
 
 
@@ -218,6 +310,7 @@ class LoadResult:
     admin_areas: int
     places_without_nuts: int
     seconds: float
+    countries: int = 0
 
 
 def _session(conn: psycopg.Connection) -> None:
@@ -227,8 +320,11 @@ def _session(conn: psycopg.Connection) -> None:
     conn.execute("SET maintenance_work_mem = '256MB'")
 
 
-def load(dsn: str, rows: Iterable[Place | AdminArea], *, source_url: str,
-         md5: str | None, data_timestamp: str | None) -> LoadResult:
+# One keyword per thing the load records about itself.
+def load(dsn: str, rows: Iterable[Place | AdminArea], *,  # pylint: disable=too-many-locals,too-many-arguments
+         source_url: str, md5: str | None, data_timestamp: str | None,
+         extra_urls: Iterable[str] = (),
+         countries: Iterable[Country] | None = None) -> LoadResult:
     """Load ``rows`` into fresh tables, tag them, and swap them in."""
     started = time.monotonic()
     counts: Counter = Counter()
@@ -257,17 +353,31 @@ def load(dsn: str, rows: Iterable[Place | AdminArea], *, source_url: str,
         without = conn.execute(
             "SELECT count(*) FROM osm.place_load WHERE nuts3 IS NULL").fetchone()[0]
         conn.execute(KIND_COUNTS_SQL)
+        country_count = _build_countries(
+            conn, reference_countries() if countries is None else countries)
         seconds = time.monotonic() - started
         with conn.transaction():
             conn.execute(SWAP_SQL)
             conn.execute(
                 """INSERT INTO osm.extract (source_url, md5, data_timestamp, places,
-                       admin_areas, places_without_nuts, seconds)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                       admin_areas, places_without_nuts, seconds, extra_urls)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (source_url, md5, data_timestamp, counts["places"],
-                 counts["admin_areas"], without, seconds))
-        conn.execute("ANALYZE osm.place; ANALYZE osm.admin_area; ANALYZE osm.kind_count_nuts")
-    return LoadResult(counts["places"], counts["admin_areas"], without, seconds)
+                 counts["admin_areas"], without, seconds, list(extra_urls)))
+        conn.execute("ANALYZE osm.place; ANALYZE osm.admin_area; "
+                     "ANALYZE osm.kind_count_nuts; ANALYZE osm.country")
+    return LoadResult(counts["places"], counts["admin_areas"], without, seconds,
+                      country_count)
+
+
+def _build_countries(conn: psycopg.Connection, countries: Iterable[Country]) -> int:
+    with conn.cursor() as cur:
+        cur.execute("TRUNCATE country_ref")
+        cur.executemany(
+            "INSERT INTO country_ref (code, iso2, name, in_eu) VALUES (%s, %s, %s, %s)",
+            [(c.code, c.iso2, c.name, c.in_eu) for c in countries])
+    conn.execute(COUNTRY_SQL)
+    return conn.execute("SELECT count(*) FROM osm.country_load").fetchone()[0]
 
 
 def _flush_places(conn: psycopg.Connection, batch: list[Place]) -> int:

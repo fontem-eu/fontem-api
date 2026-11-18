@@ -577,13 +577,16 @@ def _sql_schema() -> dict:
         with conn.cursor() as cur:
             cur.execute(f"SET statement_timeout = {_TIMEOUT_MS}")
             cur.execute(
-                "SELECT table_name, column_name, data_type FROM information_schema.columns "
-                "WHERE table_schema = current_schema() "
-                "AND table_name !~ '^(pg_|hypopg_)' "  # drop pg_qualstats/hypopg extension views
+                "SELECT table_schema, table_name, column_name, data_type "
+                "FROM information_schema.columns "
+                "WHERE (table_schema = current_schema() "
+                "AND table_name !~ '^(pg_|hypopg_)') "  # drop pg_qualstats/hypopg extension views
+                "OR table_schema = 'osm' "  # OpenStreetMap places, written with their schema
                 "ORDER BY table_name, ordinal_position"
             )
-            for tname, cname, dtype in cur.fetchall():
-                tables.setdefault(tname, []).append({"name": cname, "type": dtype})
+            for schema, tname, cname, dtype in cur.fetchall():
+                name = f"osm.{tname}" if schema == "osm" else tname
+                tables.setdefault(name, []).append({"name": cname, "type": dtype})
     return {"lang": "sql", "tables": [{"name": t, "columns": c} for t, c in sorted(tables.items())]}
 
 

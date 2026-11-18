@@ -1,0 +1,69 @@
+<h1>Places and boundaries (OpenStreetMap, SQL)</h1>
+<p>Everyday places mapped in OpenStreetMap, in the statistics warehouse, read
+with SQL (the <code>sql</code> language). Write the <code>osm.</code> prefix.
+A query has 8 seconds and returns 1000 rows. Credit
+"© OpenStreetMap contributors".</p>
+<h2>Tables</h2>
+<ul>
+  <li><code>osm.place</code> — <code>osm_type</code>, <code>osm_id</code>,
+  <code>kinds</code> text[], <code>name</code>, <code>tags</code> jsonb (all OSM
+  tags), <code>geom</code> (point, EPSG:4326), <code>area_m2</code> (mapped
+  areas only), <code>nuts3</code></li>
+  <li><code>osm.kind_count_nuts</code> — <code>nuts_code</code>,
+  <code>nuts_level</code> (0 country … 3), <code>kind</code>,
+  <code>places</code></li>
+  <li><code>osm.admin_area</code> — <code>admin_level</code>, <code>name</code>
+  (local language), <code>tags</code>, <code>geom</code>,
+  <code>area_km2</code></li>
+  <li><code>osm.country</code> — <code>code</code> (NUTS-0: Greece is
+  <code>EL</code>), <code>iso2</code>, <code>name</code>, <code>in_eu</code>,
+  <code>area_km2</code>, <code>geom</code></li>
+</ul>
+<p>A kind is <code>key=value</code>: <code>amenity=cafe</code>,
+<code>shop=bakery</code>, <code>man_made=works</code> (factories),
+<code>telecom=data_center</code>, <code>power=plant</code>. List them:</p>
+<pre><code>SELECT kind, sum(places) AS places
+FROM osm.kind_count_nuts
+WHERE nuts_level = 0 AND kind LIKE 'shop=%'
+GROUP BY kind ORDER BY places DESC LIMIT 30</code></pre>
+<h2>Countries and regions: use the counts</h2>
+<p>Counting through a region's or country's boundary exceeds the time limit.
+<code>osm.kind_count_nuts</code> answers at once.</p>
+<pre><code>SELECT c.name, k.places
+FROM osm.country c
+JOIN osm.kind_count_nuts k ON k.nuts_code = c.code AND k.nuts_level = 0
+WHERE c.in_eu AND k.kind = 'amenity=school'
+ORDER BY k.places DESC</code></pre>
+<pre><code>SELECT n.name, k.places
+FROM osm.kind_count_nuts k
+JOIN nuts_region n ON n.code = k.nuts_code
+WHERE k.kind = 'amenity=pharmacy' AND k.nuts_level = 2
+  AND n.country_code = 'PT'
+ORDER BY k.places DESC</code></pre>
+<h2>Cities: use the boundary</h2>
+<p>Municipalities are usually <code>admin_level</code> 8 (7 in Portugal). Names
+repeat, so check <code>admin_level</code> and <code>area_km2</code> first.</p>
+<pre><code>SELECT a.name, count(*) AS cafes
+FROM osm.admin_area a
+JOIN osm.place p ON ST_Covers(a.geom, p.geom)
+WHERE a.admin_level = 8 AND a.name = 'Paris'
+  AND p.kinds @&gt; '{amenity=cafe}'
+GROUP BY a.name</code></pre>
+<h2>Near a point</h2>
+<pre><code>SELECT p.name, round(ST_Distance(p.geom::geography, c.pt::geography)) AS metres
+FROM (SELECT ST_SetSRID(ST_MakePoint(2.3522, 48.8566), 4326) AS pt) c
+JOIN osm.place p ON ST_DWithin(p.geom, c.pt, 0.01)
+WHERE p.kinds @&gt; '{amenity=pharmacy}'
+ORDER BY metres LIMIT 20</code></pre>
+<h2>What the numbers mean</h2>
+<ul>
+  <li>A count is what volunteers have mapped, not a census. A low count can
+  mean little mapping, and tagging habits differ between countries.</li>
+  <li>Covered: Europe plus the Canary Islands, Guadeloupe, French Guiana,
+  Martinique, Mayotte and La Réunion. Saint-Martin is missing.</li>
+  <li><code>nuts3</code> comes from simplified outlines, so places near a
+  border can fall in the neighbouring region. The UK, Ukraine, Belarus and
+  Russia have no NUTS code.</li>
+  <li><code>osm.country</code> holds EU members and the other NUTS countries.
+  France, Spain, the Netherlands and Norway are joined from their regions.</li>
+</ul>
