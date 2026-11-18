@@ -46,3 +46,26 @@ def test_fetch_skips_the_download_when_the_file_on_disk_is_current(tmp_path):
     calls: list = []
     download.fetch(URL, tmp_path, MD5, _client(calls=calls))
     assert not calls
+
+
+def test_a_large_extract_is_resolved_to_the_mirror_that_holds_its_md5(tmp_path):
+    """Geofabrik redirects Germany and Europe to a mirror and answers 404 for
+    their .md5 itself, as it did for the first production run."""
+    mirror = "https://mirror.example/geofabrik/x-latest.osm.pbf"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == URL:
+            return httpx.Response(307, headers={"location": mirror})
+        if url == URL + ".md5":
+            return httpx.Response(404)
+        if url == mirror + ".md5":
+            return httpx.Response(200, text=f"{MD5}  x-261117.osm.pbf\n")
+        assert url == mirror
+        return httpx.Response(200, content=BODY)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    resolved = download.resolve(URL, client)
+    assert resolved == mirror
+    md5 = download.remote_md5(resolved, client)
+    assert download.fetch(resolved, tmp_path, md5, client).read_bytes() == BODY

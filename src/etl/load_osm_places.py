@@ -121,12 +121,13 @@ def main(argv: list[str] | None = None) -> int:
     dsn = os.environ["STATS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
 
     with httpx.Client() as client:
-        md5 = download.remote_md5(args.url, client)
+        resolved = download.resolve(args.url, client)
+        md5 = download.remote_md5(resolved, client)
         if not args.force and md5 == store.last_md5(dsn):
             LAST_SUMMARY = f"unchanged: {args.url} md5 {md5} is already loaded"
             print(f"summary: {LAST_SUMMARY}")
             return 0
-        source = download.fetch(args.url, args.workdir, md5, client)
+        source = download.fetch(resolved, args.workdir, md5, client)
 
     selected_path = args.workdir / "selected.osm.pbf"
     scratch = [selected_path, args.workdir / "node-locations.idx"]

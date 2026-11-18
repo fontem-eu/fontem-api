@@ -23,8 +23,21 @@ class ChecksumMismatch(RuntimeError):
     """The downloaded file does not match the published md5."""
 
 
+def resolve(url: str, client: httpx.Client) -> str:
+    """The file ``url`` points at today.
+
+    ``*-latest.osm.pbf`` is a redirect: to a dated file for a small extract,
+    to a mirror for a large one (Germany, Europe). The md5 sits next to that
+    file, and for the large extracts only there, so resolve first and use
+    the result for both the md5 and the download: they then describe one file.
+    """
+    resp = client.head(url, follow_redirects=True, timeout=60.0)
+    resp.raise_for_status()
+    return str(resp.url)
+
+
 def remote_md5(url: str, client: httpx.Client) -> str:
-    """The md5 Geofabrik publishes for ``url``."""
+    """The md5 published next to the (resolved) extract ``url``."""
     resp = client.get(url + ".md5", follow_redirects=True, timeout=60.0)
     resp.raise_for_status()
     return resp.text.split()[0].strip().lower()
