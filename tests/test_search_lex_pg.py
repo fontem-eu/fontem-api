@@ -416,3 +416,61 @@ def test_a_wikidata_item_is_one_result_with_its_entity_and_ranks_with_it(db):
     # A million supporters outrank a petition nobody signed.
     got = [i for _, i in _search(db, search_lex.SQL_LEXICAL_ONLY, q="save the trains")]
     assert got.index("big") < got.index("small")
+
+
+# ── A vector index per type ──────────────────────────────────────────
+
+
+def _typed_db(db, counts):
+    with psycopg.connect(db, autocommit=True) as conn:
+        for etype, n in counts.items():
+            for i in range(n):
+                _put(conn, etype, f"{etype}{i}", f"{etype} {i}", vec=(1, i % 7, i % 3))
+        _migrate(conn)
+    sr.backfill(db, chunk_blocks=50, max_minutes=5)
+
+
+def _search_indexes(conn):
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+        "JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = 'search'")}
+
+
+def test_small_types_get_a_vector_index_the_one_type_search_takes(db):
+    _typed_db(db, {"company": 400, "legislation": 30, "sanction": 5})
+    state = sr.ensure_type_indexes(db)
+    assert state["types"] == ["legislation", "sanction"] and not state["waiting"]
+    assert [b["type"] for b in state["built"]] == ["legislation", "sanction"]
+    with psycopg.connect(db) as conn:
+        names = _search_indexes(conn)
+        assert names["entity_embeddings_hnsw_legislation"]
+        assert names["entity_embeddings_hnsw_sanction"]
+        assert "entity_embeddings_hnsw_company" not in names
+        # The router's query, unchanged, filtered to one type: with sorting
+        # off the only ordered path is an HNSW scan, and the planner proves
+        # `entity_type = ANY('{legislation}')` implies the type's index.
+        conn.execute("SET enable_sort = off")
+        plan = "\n".join(r[0] for r in conn.execute(
+            "EXPLAIN " + search_lex.SQL_HYBRID, _params("legislation", types=["legislation"])))
+        assert "entity_embeddings_hnsw_legislation" in plan
+        got = conn.execute(search_lex.SQL_HYBRID,
+                           _params("legislation", types=["legislation"])).fetchall()
+        assert got and {r[0] for r in got} == {"legislation"}
+        recorded = sr._get_state(conn, "type_indexes")  # pylint: disable=protected-access
+        assert recorded["types"] == ["legislation", "sanction"]
+    # Nothing left to build.
+    assert not sr.ensure_type_indexes(db)["built"]
+
+
+def test_a_build_past_the_budget_waits_and_an_invalid_index_is_built_again(db):
+    _typed_db(db, {"company": 200, "legislation": 10, "sanction": 5})
+    state = sr.ensure_type_indexes(db, budget_min=-1)
+    assert not state["built"] and state["waiting"] == ["legislation", "sanction"]
+    assert [b["type"] for b in sr.ensure_type_indexes(db)["built"]] == ["legislation", "sanction"]
+    # What a build killed halfway leaves behind.
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("UPDATE pg_index SET indisvalid = false "
+                     "WHERE indexrelid = 'search.entity_embeddings_hnsw_sanction'::regclass")
+    assert [b["type"] for b in sr.ensure_type_indexes(db)["built"]] == ["sanction"]
+    with psycopg.connect(db) as conn:
+        assert _search_indexes(conn)["entity_embeddings_hnsw_sanction"] is True

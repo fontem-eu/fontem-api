@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 
+import psycopg
 import pytest
 
 from src.etl import search_rank as sr
@@ -150,9 +151,52 @@ def test_main_picks_the_sitemap_lists_after_the_ranks(monkeypatch):
         "entities_with_links": 1, "clusters": 1, "rows_changed": 1, "duration_s": 1})
     monkeypatch.setattr(sr, "sitemaps", lambda *a: order.append("sitemaps") or {
         "entries": {"company": 2, "contract": 3}, "duration_s": 1})
+    monkeypatch.setattr(sr, "ensure_type_indexes", lambda *a: order.append("type_indexes") or {
+        "built": [{"type": "legislation", "seconds": 1}], "waiting": []})
     assert sr.main([]) == 0
-    assert order == ["ranks", "prewarm", "sitemaps"]
+    # The index builds read the whole big table: before the prewarm.
+    assert order == ["ranks", "type_indexes", "prewarm", "sitemaps"]
     assert "sitemaps: 5 pages" in sr.LAST_SUMMARY
+    assert "type indexes: built 1, waiting 0" in sr.LAST_SUMMARY
+
+
+def test_a_failed_index_build_fails_the_run_after_the_prewarm_and_sitemaps(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    order = []
+    monkeypatch.setattr(sr, "backfill", lambda *a: True)
+    monkeypatch.setattr(sr, "prewarm", lambda *a: order.append("prewarm") or 0)
+    monkeypatch.setattr(sr, "ranks", lambda *a: {
+        "entities_with_links": 1, "clusters": 1, "rows_changed": 1, "duration_s": 1})
+    monkeypatch.setattr(sr, "sitemaps", lambda *a: order.append("sitemaps") or {
+        "entries": {"company": 2}, "duration_s": 1})
+
+    def broken(*_):
+        raise psycopg.OperationalError("canceling statement due to lock timeout")
+    monkeypatch.setattr(sr, "ensure_type_indexes", broken)
+    assert sr.main([]) == 1
+    assert order == ["prewarm", "sitemaps"]
+    assert "type indexes FAILED: canceling statement" in sr.LAST_SUMMARY
+
+
+def test_type_indexes_only_builds_and_nothing_else(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    monkeypatch.setattr(sr, "backfill", lambda *a: pytest.fail("backfill ran"))
+    monkeypatch.setattr(sr, "ranks", lambda *a: pytest.fail("ranks ran"))
+    monkeypatch.setattr(sr, "ensure_type_indexes",
+                        lambda *a: {"built": [], "waiting": ["wikidata"]})
+    assert sr.main(["--type-indexes-only"]) == 0
+    assert sr.LAST_SUMMARY == "type indexes: built 0, waiting 1"
+
+
+def test_small_types_are_the_ones_under_the_share():
+    class Conn:
+        def execute(self, _sql):
+            class R:
+                def fetchall(self):
+                    return [("company", 880), ("contract", 60), ("legislation", 40),
+                            ("sanction", 19), ("Bad Name", 1)]
+            return R()
+    assert sr.small_types(Conn()) == ["contract", "legislation", "sanction"]
 
 
 def test_sitemaps_only_leaves_the_ranks_alone(monkeypatch):

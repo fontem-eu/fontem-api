@@ -482,8 +482,11 @@ def search_health(response: Response) -> dict[str, Any]:
     ranked once it is and a ranking has been applied (``ranks``).
     ``ranks_age_hours``: hours since the ranks were last computed —
     the nightly job keeps it under a day; the Uptime Kuma monitor alerts
-    past 30. Always a 200 with whatever is known; a missing store, table or
-    run shows as nulls, which the monitor reads as stale.
+    past 30. ``type_indexes``: the types with a vector index of their own
+    and any still waiting for one (the rank job builds them);
+    ``graph_index``: what etl-search-graph-index last indexed. Always a 200
+    with whatever is known; a missing store, table or run shows as nulls,
+    which the monitor reads as stale.
     """
     response.headers["Cache-Control"] = "no-store"
     out: dict[str, Any] = {
@@ -509,6 +512,8 @@ def search_health(response: Response) -> dict[str, Any]:
         return out
     backfill, ranks = state.get("backfill"), state.get("ranks")
     out["backfill"], out["ranks"] = backfill, ranks
+    out["type_indexes"] = state.get("type_indexes")
+    out["graph_index"] = state.get("graph_index")
     out["lex_ready"] = bool(backfill and backfill.get("done_at"))
     computed_at = (ranks or {}).get("computed_at")
     if computed_at:

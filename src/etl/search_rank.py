@@ -49,6 +49,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from typing import Iterable, Iterator
 
 import psycopg
 from neo4j import GraphDatabase, READ_ACCESS
+from psycopg import sql
 
 from src.data import sitemap_lists
 
@@ -314,20 +316,26 @@ def backfill(dsn: str, chunk_blocks: int, max_minutes: float) -> bool:
     return True
 
 
+def _index_valid(cur, name: str) -> bool | None:
+    """Whether index search.<name> is valid; None when there is none."""
+    cur.execute(
+        """SELECT i.indisvalid FROM pg_index i
+             JOIN pg_class c ON c.oid = i.indexrelid
+             JOIN pg_namespace s ON s.oid = c.relnamespace
+            WHERE s.nspname = 'search' AND c.relname = %s""", (name,))
+    row = cur.fetchone()
+    return bool(row[0]) if row else None
+
+
 def ensure_indexes(dsn: str) -> None:
     """Build the GIN indexes concurrently; rebuild one a failed build left invalid."""
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
             for name, definition in LEX_INDEXES.items():
-                cur.execute(
-                    """SELECT i.indisvalid FROM pg_index i
-                         JOIN pg_class c ON c.oid = i.indexrelid
-                         JOIN pg_namespace s ON s.oid = c.relnamespace
-                        WHERE s.nspname = 'search' AND c.relname = %s""", (name,))
-                row = cur.fetchone()
-                if row and row[0]:
+                valid = _index_valid(cur, name)
+                if valid:
                     continue
-                if row:
+                if valid is False:
                     logger.warning("index search.%s is invalid; rebuilding", name)
                     cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS search.{name}")
                 logger.info("building index search.%s", name)
@@ -355,6 +363,78 @@ def prewarm(dsn: str) -> int:
         return 0
     logger.info("prewarm: %d blocks of the thin table and its indexes read", blocks)
     return blocks
+
+
+# ── A vector index per type ───────────────────────────────────────────
+
+#: A type under this share of the vector table gets an HNSW index of its own.
+#: Filtered to one type, the vector branch has nothing else to walk: the
+#: shared index's nearest neighbours are nearly all of other types, so the
+#: planner reads every row of the type from the big table and sorts them.
+#: Prod, 2026-11-20: legislation (216k rows) 1.5 s warm, eu_lobbying (19k)
+#: 2.6 s cold, against 0.2 s for a search of every type. With an index of its
+#: own the branch reads a few hundred index pages instead. Companies and
+#: contracts, most of the table, are served well by the shared index.
+TYPE_INDEX_MAX_SHARE = 0.10
+#: No build starts after this many minutes of the step; the next run carries
+#: on. A build reads the whole big table twice (concurrently): minutes on prod.
+TYPE_INDEX_BUDGET_MIN = 60.0
+#: Entity types are the sink's own names; anything else gets no index name.
+_TYPE_NAME = re.compile(r"[a-z][a-z0-9_]{0,40}")
+
+
+def type_index_name(entity_type: str) -> str:
+    return f"entity_embeddings_hnsw_{entity_type}"
+
+
+def small_types(conn: psycopg.Connection) -> list[str]:
+    """The types under TYPE_INDEX_MAX_SHARE of the rows, by the thin table."""
+    rows = conn.execute(
+        "SELECT entity_type, count(*) FROM search.entity_lex GROUP BY entity_type").fetchall()
+    total = sum(n for _, n in rows)
+    return sorted(t for t, n in rows
+                  if total and n / total < TYPE_INDEX_MAX_SHARE and _TYPE_NAME.fullmatch(t))
+
+
+def ensure_type_indexes(dsn: str, budget_min: float = TYPE_INDEX_BUDGET_MIN) -> dict:
+    """Build the missing per-type vector indexes concurrently, within a budget.
+
+    The router needs no change: its ``entity_type = ANY(types)`` with one
+    type implies the index's predicate, and the planner takes it (checked in
+    tests/test_search_lex_pg.py). An index a failed build left invalid is
+    dropped and built again. Recorded in search.lex_state ``type_indexes``.
+    """
+    started = time.monotonic()
+    built: list[dict] = []
+    waiting: list[str] = []
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        types = small_types(conn)
+        with conn.cursor() as cur:
+            for etype in types:
+                name = type_index_name(etype)
+                valid = _index_valid(cur, name)
+                if valid:
+                    continue
+                if (time.monotonic() - started) / 60 > budget_min:
+                    waiting.append(etype)
+                    continue
+                if valid is False:
+                    logger.warning("index search.%s is invalid; rebuilding", name)
+                    cur.execute(sql.SQL("DROP INDEX CONCURRENTLY IF EXISTS search.{}")
+                                .format(sql.Identifier(name)))
+                logger.info("building index search.%s", name)
+                t0 = time.monotonic()
+                cur.execute("SET maintenance_work_mem = '512MB'")
+                cur.execute(sql.SQL(
+                    "CREATE INDEX CONCURRENTLY {} ON search.entity_embeddings "
+                    "USING hnsw (embedding vector_cosine_ops) WHERE entity_type = {}"
+                ).format(sql.Identifier(name), sql.Literal(etype)))
+                built.append({"type": etype, "seconds": round(time.monotonic() - t0, 1)})
+        state = {"computed_at": _now_iso(), "types": types, "built": built, "waiting": waiting}
+        _set_state(conn, "type_indexes", state)
+    logger.info("type indexes: %d types, built %s, waiting %s",
+                len(types), [b["type"] for b in built], waiting)
+    return state
 
 
 # ── Ranks ─────────────────────────────────────────────────────────────
@@ -589,6 +669,8 @@ def main(argv: list[str] | None = None) -> int:
     global LAST_SUMMARY  # pylint: disable=global-statement
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--backfill-only", action="store_true")
+    parser.add_argument("--type-indexes-only", action="store_true",
+                        help="only build the missing per-type vector indexes")
     parser.add_argument("--ranks-only", action="store_true")
     parser.add_argument("--sitemaps-only", action="store_true",
                         help="re-pick the sitemap lists from the ranks already stored")
@@ -609,6 +691,13 @@ def main(argv: list[str] | None = None) -> int:
         logger.info(LAST_SUMMARY)
         return 0
 
+    if args.type_indexes_only:
+        built = ensure_type_indexes(dsn)
+        LAST_SUMMARY = (f"type indexes: built {len(built['built'])}, "
+                        f"waiting {len(built['waiting'])}")
+        logger.info(LAST_SUMMARY)
+        return 0
+
     done = True
     if not args.ranks_only:
         done = backfill(dsn, args.chunk_blocks, args.max_backfill_minutes)
@@ -623,15 +712,29 @@ def main(argv: list[str] | None = None) -> int:
         LAST_SUMMARY = "backfill in progress; ranks wait for it"
         return 0
     state = ranks(dsn, args.page)
-    prewarm(dsn)
     LAST_SUMMARY = (f"ranks: {state['entities_with_links']} linked entities, "
                     f"{state['clusters']} clusters, {state['rows_changed']} rows changed "
                     f"in {state['duration_s']} s")
+    # Before the prewarm: a build reads the whole big table, which pushes
+    # the thin table out of the page cache the prewarm fills. A failed build
+    # fails the run, after the prewarm and the sitemaps have been done.
+    failed = None
+    try:
+        built = ensure_type_indexes(dsn)
+        LAST_SUMMARY += (f"; type indexes: built {len(built['built'])}, "
+                         f"waiting {len(built['waiting'])}")
+    except psycopg.Error as exc:
+        failed = exc
+        logger.error("type indexes: %s", exc)
+    prewarm(dsn)
     # After the prewarm: the one pass reads the whole thin table, which is
     # cheap only while it is cached.
     picked = sitemaps(dsn)
     LAST_SUMMARY += f"; sitemaps: {sum(picked['entries'].values())} pages"
     logger.info(LAST_SUMMARY)
+    if failed is not None:
+        LAST_SUMMARY += f"; type indexes FAILED: {str(failed)[:200]}"
+        return 1
     return 0
 
 
