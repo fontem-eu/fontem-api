@@ -21,23 +21,31 @@ import maxminddb
 
 _DB_PATH = os.environ.get(
     "GEOIP_DB_PATH", os.path.join("vendor", "geoip", "dbip-country-lite.mmdb"))
-_reader: maxminddb.Reader | None = None  # pylint: disable=invalid-name  # cache slot, not a constant
+#: DB-IP IP to City Lite (CC BY 4.0): an approximate position, for the
+#: reader's region in search. Fetched at image build (scripts/fetch_dbip_city.py),
+#: absent in development, where the region estimate is simply unavailable.
+_CITY_DB_PATH = os.environ.get(
+    "GEOIP_CITY_DB_PATH", os.path.join("vendor", "geoip", "dbip-city-lite.mmdb"))
+_readers: dict[str, maxminddb.Reader | None] = {}
 _reader_lock = threading.Lock()
-_reader_failed = False  # pylint: disable=invalid-name  # cache slot, not a constant
+
+
+def _open(path: str) -> maxminddb.Reader | None:
+    """The database at ``path``, opened once; None when it is missing or corrupt."""
+    if path in _readers:
+        return _readers[path]
+    with _reader_lock:
+        if path not in _readers:
+            try:
+                _readers[path] = maxminddb.open_database(path)
+            except (OSError, maxminddb.InvalidDatabaseError):
+                # Missing/corrupt DB degrades to "no hint", never to a 500.
+                _readers[path] = None
+    return _readers[path]
 
 
 def _get_reader() -> maxminddb.Reader | None:
-    global _reader, _reader_failed  # pylint: disable=global-statement
-    if _reader is not None or _reader_failed:
-        return _reader
-    with _reader_lock:
-        if _reader is None and not _reader_failed:
-            try:
-                _reader = maxminddb.open_database(_DB_PATH)
-            except (OSError, maxminddb.InvalidDatabaseError):
-                # Missing/corrupt DB degrades to "no hint", never to a 500.
-                _reader_failed = True
-    return _reader
+    return _open(_DB_PATH)
 
 
 # Dominant official language per country, restricted to the UI's 24 EU
@@ -100,6 +108,25 @@ def country_for(ip: str) -> str | None:
     if not hit:
         return None
     return (hit.get("country") or {}).get("iso_code")
+
+
+def location_for(ip: str) -> tuple[float, float, str | None] | None:
+    """(latitude, longitude, ISO alpha-2 country) of ``ip`` from the city
+    database, or None. Approximate: DB-IP Lite places most addresses at the
+    city they are routed through, which is where a region estimate needs
+    to be right, and is not a street address."""
+    reader = _open(_CITY_DB_PATH)
+    if reader is None:
+        return None
+    try:
+        hit = reader.get(ip)
+    except (ValueError, maxminddb.InvalidDatabaseError):
+        return None
+    location = (hit or {}).get("location") or {}
+    lat, lon = location.get("latitude"), location.get("longitude")
+    if lat is None or lon is None:
+        return None
+    return float(lat), float(lon), ((hit.get("country") or {}).get("iso_code"))
 
 
 def language_for_country(country: str | None) -> str | None:

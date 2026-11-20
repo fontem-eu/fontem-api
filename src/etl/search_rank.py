@@ -83,24 +83,57 @@ LAST_SUMMARY: str | None = None
 
 
 @dataclass(frozen=True)
-class NodeSpec:
+class NodeSpec:  # pylint: disable=too-many-instance-attributes
     """How one search entity_type is found in the graph."""
     entity_type: str
     label: str
     key: str
     where: str = ""        # extra filter, e.g. on Disclosure.system
     same_as: bool = False  # SAME_AS joins records of this type
+    #: A Cypher integer scored like one more relationship type, ln(1 + it),
+    #: for what an entity's edges do not say (a petition's supporters).
+    extra: str = ""
+    #: A Cypher expression for the entity's NUTS 3 code, written to the thin
+    #: table when the sink has none (companies: their LOCATED_IN region).
+    nuts: str = ""
+    #: A Wikidata item: it joins the cluster of the one entity it describes.
+    wikidata: bool = False
 
+
+#: The NUTS 3 region a company is located in, where the graph has one.
+_COMPANY_NUTS = "[(n)-[:LOCATED_IN]->(r:NUTSRegion) WHERE r.level = 3 | r.code][0]"
+
+#: A legal act's weight: an act in force outranks a repealed one, and a
+#: regulation or directive in force the decisions and opinions around it; a
+#: corrigendum (CELEX with a parenthesised suffix) adds nothing of its own.
+_LEGAL_ACT_WEIGHT = (
+    "CASE WHEN n.celex CONTAINS '(' THEN 0"
+    " WHEN n.in_force = 'true' AND n.doc_type IN ['Regulation', 'Directive'] THEN 6"
+    " WHEN n.in_force = 'true' THEN 2 ELSE 1 END")
 
 SPECS: tuple[NodeSpec, ...] = (
-    NodeSpec("company", "Company", "gmr_id", same_as=True),
+    NodeSpec("company", "Company", "gmr_id", same_as=True, nuts=_COMPANY_NUTS),
     NodeSpec("authority", "Authority", "authority_id", same_as=True),
     NodeSpec("fund", "InvestmentFund", "gmr_id"),
     NodeSpec("eu_cohesion", "Disclosure", "disclosure_id", "n.system = 'eu-cohesion' AND "),
     NodeSpec("eu_lobbying", "Disclosure", "disclosure_id", "n.system = 'eu-lobbying' AND "),
     NodeSpec("sanction", "SanctionedEntity", "entity_id"),
-    NodeSpec("petition", "Petition", "petition_id"),
+    # A million signatures (the threshold for a Commission answer) score
+    # ln(1 + 100) = 4.6, about a well-connected company's breadth.
+    NodeSpec("petition", "Petition", "petition_id",
+             extra="coalesce(toInteger(n.total_supporters), 0) / 10000"),
+    NodeSpec("legislation", "LegalAct", "celex", extra=_LEGAL_ACT_WEIGHT),
+    NodeSpec("wikidata", "WikidataItem", "qid", wikidata=True),
 )
+
+#: The search key of an entity a Wikidata item describes (HAS_WIKI).
+_WIKI_LINKED = (
+    "[(n)<-[:HAS_WIKI]-(m) | CASE"
+    " WHEN m:Company THEN 'company:' + m.gmr_id"
+    " WHEN m:Authority THEN 'authority:' + m.authority_id"
+    " WHEN m:InvestmentFund THEN 'fund:' + m.gmr_id"
+    " WHEN m:Disclosure AND m.system = 'eu-lobbying' THEN 'eu_lobbying:' + m.disclosure_id"
+    " END]")
 
 _SAME_AS_EXPR = {
     "Company": "'company:' + m.gmr_id",
@@ -124,10 +157,14 @@ def page_query(spec: NodeSpec) -> str:
                    f"CASE WHEN {expr} END] AS same_as")
     else:
         same_as = "[] AS same_as"
+    extra = f"coalesce({spec.extra}, 0)" if spec.extra else "0"
+    nuts = spec.nuts or "null"
+    linked = _WIKI_LINKED if spec.wikidata else "[]"
     return (
         f"MATCH (n:{spec.label}) WHERE {spec.where}n.{spec.key} > $after\n"
         f"WITH n ORDER BY n.{spec.key} LIMIT $page\n"
-        f"RETURN n.{spec.key} AS id,\n       {counts},\n       {same_as}"
+        f"RETURN n.{spec.key} AS id,\n       {counts},\n       {extra} AS cx,\n"
+        f"       {nuts} AS nuts,\n       {linked} AS linked,\n       {same_as}"
     )
 
 
@@ -322,17 +359,20 @@ def prewarm(dsn: str) -> int:
 
 # ── Ranks ─────────────────────────────────────────────────────────────
 
-_COUNT_COLS = [f"c{i}" for i in range(len(RANK_TYPES))]
+#: One column per relationship type, and cx for a spec's extra score.
+_COUNT_COLS = [f"c{i}" for i in range(len(RANK_TYPES))] + ["cx"]
 
 
 def _stage_ddl() -> list[str]:
     cols = ", ".join(f"{c} integer NOT NULL" for c in _COUNT_COLS)
     return [
-        "DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster",
+        "DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster, search.rank_nuts",
         f"CREATE UNLOGGED TABLE search.rank_stage (entity_type text NOT NULL, "
         f"entity_id text NOT NULL, {cols})",
         "CREATE UNLOGGED TABLE search.rank_cluster (entity_type text NOT NULL, "
         "entity_id text NOT NULL, cluster_id text NOT NULL)",
+        "CREATE UNLOGGED TABLE search.rank_nuts (entity_type text NOT NULL, "
+        "entity_id text NOT NULL, nuts text NOT NULL)",
     ]
 
 
@@ -346,8 +386,11 @@ def _copy(conn: psycopg.Connection, table: str, columns: list[str],
                 cp.write_row(row)
 
 
+# One parameter per thing a page of nodes feeds: the staging connection, the
+# SAME_AS components, and the Wikidata links joined after every type is read.
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def _stage_spec(driver, conn: psycopg.Connection, spec: NodeSpec, page: int,
-                uf: UnionFind) -> int:
+                uf: UnionFind, wiki: dict[str, list[str]] | None = None) -> int:
     """Stage one node type's counts, page by page; returns rows staged."""
     query = page_query(spec)
     after, staged, n_nodes = "", 0, 0
@@ -356,15 +399,20 @@ def _stage_spec(driver, conn: psycopg.Connection, spec: NodeSpec, page: int,
             records = list(session.run(query, after=after, page=page))
         if not records:
             break
-        batch = []
+        batch, regions = [], []
         for rec in records:
-            counts = [int(rec[c]) for c in _COUNT_COLS]
+            counts = [max(int(rec[c] or 0), 0) for c in _COUNT_COLS]
             if any(counts):
                 batch.append((spec.entity_type, rec["id"], *counts))
+            if rec["nuts"]:
+                regions.append((spec.entity_type, rec["id"], rec["nuts"]))
+            if spec.wikidata and wiki is not None:
+                wiki[f"{spec.entity_type}:{rec['id']}"] = [k for k in rec["linked"] if k]
             for other in rec["same_as"]:
                 if other:
                     uf.union(f"{spec.entity_type}:{rec['id']}", other)
         _copy(conn, "search.rank_stage", ["entity_type", "entity_id", *_COUNT_COLS], batch)
+        _copy(conn, "search.rank_nuts", ["entity_type", "entity_id", "nuts"], regions)
         conn.commit()
         staged += len(batch)
         n_nodes += len(records)
@@ -379,8 +427,27 @@ def graph_pass(driver, conn: psycopg.Connection, page: int,
                specs: Iterable[NodeSpec] = SPECS) -> tuple[int, UnionFind]:
     """Stage every searchable node's counts; collect SAME_AS into components."""
     uf = UnionFind()
-    staged = sum(_stage_spec(driver, conn, spec, page, uf) for spec in specs)
+    wiki: dict[str, list[str]] = {}
+    staged = sum(_stage_spec(driver, conn, spec, page, uf, wiki) for spec in specs)
+    join_wikidata(uf, wiki)
     return staged, uf
+
+
+def join_wikidata(uf: UnionFind, wiki: dict[str, list[str]]) -> int:
+    """Put each Wikidata item in the cluster of the entity it describes.
+
+    Only where that is one entity — its records may be several, if SAME_AS
+    already joins them. An item linked from two entities SAME_AS does not
+    join (a group and its subsidiary) stays a result of its own: joining it
+    to both would make them one search result, which is exactly the merge
+    the consolidator refuses to make. Returns the items joined.
+    """
+    joined = 0
+    for item, linked in wiki.items():
+        if linked and len({uf.find(k) for k in linked}) == 1:
+            uf.union(item, linked[0])
+            joined += 1
+    return joined
 
 
 def _apply_sql() -> list[str]:
@@ -428,6 +495,12 @@ def _apply_sql() -> list[str]:
               AND NOT EXISTS (SELECT 1 FROM rank_new n
                                WHERE n.entity_type = l.entity_type
                                  AND n.entity_id = l.entity_id)""",
+        # The region the graph knows where the sink knew none (companies).
+        """UPDATE search.entity_lex l
+              SET nuts = r.nuts
+             FROM search.rank_nuts r
+            WHERE l.entity_type = r.entity_type AND l.entity_id = r.entity_id
+              AND l.nuts IS DISTINCT FROM r.nuts""",
         # Contracts by value.
         f"""UPDATE search.entity_lex
                SET importance = v.imp, member_importance = v.imp
@@ -489,7 +562,8 @@ def ranks(dsn: str, page: int) -> dict:
             _set_state(conn, "ranks", state)
             conn.commit()
             with conn.cursor() as cur:
-                cur.execute("DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster")
+                cur.execute("DROP TABLE IF EXISTS search.rank_stage, search.rank_cluster,"
+                            " search.rank_nuts")
             conn.commit()
     finally:
         driver.close()

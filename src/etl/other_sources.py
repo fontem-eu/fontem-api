@@ -245,20 +245,30 @@ OTHER_SOURCES: tuple[DataDescription, ...] = (
     ),
     DataDescription(
         producer="geoip",
-        label="IP to Country (DB-IP)",
+        label="IP Geolocation (DB-IP)",
         theme="reference",
-        summary="The country an IP address is registered in.",
+        summary="The country an IP address is registered in, and its approximate city.",
         update_freq="monthly releases, refreshed occasionally",
         use=(
             "Picks the site's language for a first-time visitor from the "
-            "country of their IP address, read from DB-IP's free database "
-            "shipped with the API."
+            "country of their IP address, and estimates their region (NUTS 3) "
+            "so search can rank results near them, both read from DB-IP's free "
+            "databases shipped with the API. The address is neither logged nor "
+            "stored."
         ),
         references=(
             {
                 "name": "IP to Country Lite",
                 "publisher": "DB-IP",
                 "url": "https://db-ip.com/db/download/ip-to-country-lite",
+                "licence": "CC BY 4.0",
+                "licence_url": "http://creativecommons.org/licenses/by/4.0/",
+                "citation": "IP Geolocation by DB-IP",
+            },
+            {
+                "name": "IP to City Lite",
+                "publisher": "DB-IP",
+                "url": "https://db-ip.com/db/download/ip-to-city-lite",
                 "licence": "CC BY 4.0",
                 "licence_url": "http://creativecommons.org/licenses/by/4.0/",
                 "citation": "IP Geolocation by DB-IP",

@@ -58,6 +58,30 @@ VECTOR_WEIGHT = 0.5
 MIN_CANDIDATES = 100
 MAX_CANDIDATES = 2000
 
+#: How much a result near the reader is lifted: the score is multiplied by
+#: (1 + boost) for the reader's NUTS 3 region, NUTS 2, NUTS 1 or country, in
+#: any NUTS version the data is coded in (src/data/nuts_locate.nearby). Tuned
+#: on prod data (2026-11-20): at half these, "water supply" near Athens still
+#: led with a Malawian tender; at these, Athens' water utilities and the
+#: Attica cohesion projects lead, "hospital" near Lisbon brings Hospital da
+#: Luz up, and exact names ("Fur Free Europe", "Deutsche Bahn") still win.
+NEAR_BOOST = {"level3": 2.0, "level2": 1.0, "level1": 0.6, "country": 0.4}
+
+#: A result whose whole name is the query ("Fur Free Europe") or contains it
+#: as a phrase: its score is multiplied by (1 + bonus). Without it a short
+#: unconnected name that IS the query lost to connected names that merely
+#: contain its words. For a one-word query every name match is a phrase match,
+#: so the phrase bonus changes nothing there.
+EXACT_BONUS = 2.0
+PHRASE_BONUS = 0.5
+
+#: Connectedness for a result that matched only by meaning (the vector
+#: branch), as a fraction of what a name match gets. At 1 (as before), a
+#: well-connected company that is merely semantically near a petition's or
+#: an act's title ("laboratoire glaxosmthkline" for "glyphosate") outranked
+#: the unconnected result that has the words.
+VECTOR_ONLY_IMPORTANCE = 0.25
+
 _READY_TTL_S = 60.0
 _ready_cache: dict[str, tuple[float, bool]] = {}
 _ready_lock = threading.Lock()
@@ -107,6 +131,42 @@ def ready(dsn: str) -> bool:
     return value
 
 
+def ranking_params(near: str | None) -> dict:
+    """The ranking's tunables and the reader's region, as query parameters."""
+    params = {
+        "imp_scale": IMPORTANCE_SCALE, "vec_weight": VECTOR_WEIGHT,
+        "exact_bonus": EXACT_BONUS, "phrase_bonus": PHRASE_BONUS,
+        "vec_only_imp": VECTOR_ONLY_IMPORTANCE,
+        "near3": None, "near2": None, "near1": None, "near_country": None,
+        "near_w3": NEAR_BOOST["level3"], "near_w2": NEAR_BOOST["level2"],
+        "near_w1": NEAR_BOOST["level1"], "near_w0": NEAR_BOOST["country"],
+    }
+    if near:
+        # Imported here: the router's module import stays free of the
+        # boundary files until a search actually asks for a region.
+        from src.data.nuts_locate import nearby  # pylint: disable=import-outside-toplevel
+        region = nearby(near)
+        params.update({
+            "near3": list(region.level3) or None, "near2": list(region.level2) or None,
+            "near1": list(region.level1) or None,
+            "near_country": _NUTS_COUNTRY_ISO3.get(region.country),
+        })
+    return params
+
+
+#: NUTS country codes -> the alpha-3 the search rows carry (EL is Greece, UK
+#: the United Kingdom until it left NUTS).
+_NUTS_COUNTRY_ISO3 = {
+    "AT": "AUT", "BE": "BEL", "BG": "BGR", "CY": "CYP", "CZ": "CZE", "DE": "DEU",
+    "DK": "DNK", "EE": "EST", "EL": "GRC", "ES": "ESP", "FI": "FIN", "FR": "FRA",
+    "HR": "HRV", "HU": "HUN", "IE": "IRL", "IT": "ITA", "LT": "LTU", "LU": "LUX",
+    "LV": "LVA", "MT": "MLT", "NL": "NLD", "PL": "POL", "PT": "PRT", "RO": "ROU",
+    "SE": "SWE", "SI": "SVN", "SK": "SVK", "AL": "ALB", "CH": "CHE", "IS": "ISL",
+    "LI": "LIE", "ME": "MNE", "MK": "MKD", "NO": "NOR", "RS": "SRB", "TR": "TUR",
+    "UK": "GBR", "XK": "XKX",
+}
+
+
 def reset_ready_cache() -> None:
     """For tests."""
     with _ready_lock:
@@ -139,11 +199,28 @@ _TSQ = "plainto_tsquery('simple', %(q)s)"
 _TEXT_SCORE = (f"GREATEST(ts_rank(l.name_lex, {_TSQ}, 1),"
                f" ts_rank(coalesce(l.name_lex_i18n, ''::tsvector), {_TSQ}, 1))")
 
+def _near(alias: str) -> str:
+    """The proximity lift of a row to the reader's region: 0 when no region
+    was given or the row is elsewhere (see NEAR_BOOST)."""
+    a = alias
+    return (f"(CASE WHEN left({a}.nuts, 5) = ANY(%(near3)s) THEN %(near_w3)s"
+            f" WHEN left({a}.nuts, 4) = ANY(%(near2)s) THEN %(near_w2)s"
+            f" WHEN left({a}.nuts, 3) = ANY(%(near1)s) THEN %(near_w1)s"
+            f" WHEN {a}.country = %(near_country)s THEN %(near_w0)s"
+            " ELSE 0 END)")
+
+
+# Whole name equal to the query, or the query as a phrase inside it.
+_EXACT = ("(CASE WHEN l.name_lex = to_tsvector('simple', %(q)s) THEN %(exact_bonus)s"
+          " WHEN l.name_lex @@ phraseto_tsquery('simple', %(q)s) THEN %(phrase_bonus)s"
+          " ELSE 0 END)")
+
 _LEX = f"""
 lex AS (
-  SELECT l.entity_type, l.entity_id,
+  SELECT l.entity_type, l.entity_id, {_EXACT} AS exact,
          ROW_NUMBER() OVER (
-           ORDER BY {_TEXT_SCORE} * (1 + l.importance / %(imp_scale)s) DESC,
+           ORDER BY {_TEXT_SCORE} * (1 + l.importance / %(imp_scale)s)
+                    * (1 + {_EXACT}) * (1 + {_near("l")}) DESC,
                     l.entity_type, l.entity_id
          ) AS rk
   FROM search.entity_lex l
@@ -166,13 +243,16 @@ vec AS (
 
 # Fuse, weight by importance, keep one record per cluster, then read the
 # page's display columns from the big table by key.
-_TAIL = """
+_TAIL = f"""
 ranked AS (
   SELECT f.entity_type, f.entity_id, f.lex_rank, f.vec_rank,
          coalesce(x.importance, 0)        AS importance,
          coalesce(x.member_importance, 0) AS member_importance,
          coalesce(x.cluster_id, x.dedupe_key, f.entity_type || ':' || f.entity_id) AS cluster_key,
-         (f.rrf * (1 + coalesce(x.importance, 0) / %(imp_scale)s))::real AS score
+         ((f.lex_rrf * (1 + coalesce(x.importance, 0) / %(imp_scale)s)
+           + f.vec_rrf * (1 + coalesce(x.importance, 0) / %(imp_scale)s
+                          * (CASE WHEN f.lex_rank IS NULL THEN %(vec_only_imp)s ELSE 1 END)))
+          * (1 + f.exact) * (1 + {_near("x")}))::real AS score
   FROM fused f
   LEFT JOIN search.entity_lex x USING (entity_type, entity_id)
 ),
@@ -200,9 +280,9 @@ WITH {_LEX.strip()},
 fused AS (
   SELECT COALESCE(l.entity_type, v.entity_type) AS entity_type,
          COALESCE(l.entity_id, v.entity_id)     AS entity_id,
-         l.rk AS lex_rank, v.rk AS vec_rank,
-         (CASE WHEN l.rk IS NULL THEN 0 ELSE 1.0 / (60 + l.rk) END) +
-         (CASE WHEN v.rk IS NULL THEN 0 ELSE %(vec_weight)s / (60 + v.rk) END) AS rrf
+         l.rk AS lex_rank, v.rk AS vec_rank, coalesce(l.exact, 0) AS exact,
+         (CASE WHEN l.rk IS NULL THEN 0 ELSE 1.0 / (60 + l.rk) END) AS lex_rrf,
+         (CASE WHEN v.rk IS NULL THEN 0 ELSE %(vec_weight)s / (60 + v.rk) END) AS vec_rrf
   FROM lex l
   FULL OUTER JOIN vec v USING (entity_type, entity_id)
 ),
@@ -212,8 +292,8 @@ fused AS (
 SQL_LEXICAL_ONLY = f"""
 WITH {_LEX.strip()},
 fused AS (
-  SELECT entity_type, entity_id, rk AS lex_rank, NULL::bigint AS vec_rank,
-         1.0 / (60 + rk) AS rrf
+  SELECT entity_type, entity_id, rk AS lex_rank, NULL::bigint AS vec_rank, exact,
+         1.0 / (60 + rk) AS lex_rrf, 0::float8 AS vec_rrf
   FROM lex
 ),
 {_TAIL.strip()}

@@ -80,7 +80,42 @@ def test_every_search_type_but_contracts_is_read_from_the_graph():
     # Contracts are ranked by value; everything the sink indexes besides
     # them has a spec, or it would silently never rank.
     assert {s.entity_type for s in sr.SPECS} == {
-        "company", "authority", "fund", "eu_cohesion", "eu_lobbying", "sanction", "petition"}
+        "company", "authority", "fund", "eu_cohesion", "eu_lobbying", "sanction", "petition",
+        "legislation", "wikidata"}
+
+
+def test_a_petitions_supporters_and_an_acts_weight_count_like_a_relationship():
+    petition = sr.page_query(next(s for s in sr.SPECS if s.entity_type == "petition"))
+    assert "toInteger(n.total_supporters), 0) / 10000" in petition and " AS cx" in petition
+    act = sr.page_query(next(s for s in sr.SPECS if s.entity_type == "legislation"))
+    assert "n.celex CONTAINS '('" in act and "MATCH (n:LegalAct) WHERE n.celex > $after" in act
+    # ln(1 + supporters / 10k): a million signatures about a connected company's breadth.
+    assert round(sr.importance([100]), 1) == 4.6
+
+
+def test_companies_carry_their_nuts_3_region_and_others_none():
+    company = sr.page_query(next(s for s in sr.SPECS if s.entity_type == "company"))
+    assert "(n)-[:LOCATED_IN]->(r:NUTSRegion) WHERE r.level = 3 | r.code][0] AS nuts" in company
+    authority = sr.page_query(next(s for s in sr.SPECS if s.entity_type == "authority"))
+    assert "null AS nuts" in authority
+    apply = next(s for s in sr._apply_sql() if "rank_nuts" in s)  # pylint: disable=protected-access
+    assert "SET nuts = r.nuts" in apply and "IS DISTINCT FROM r.nuts" in apply
+
+
+def test_a_wikidata_item_joins_the_one_entity_it_describes():
+    uf = sr.UnionFind()
+    uf.union("company:b", "company:c")  # one company, two SAME_AS records
+    joined = sr.join_wikidata(uf, {
+        "wikidata:Q1": ["company:a"],
+        "wikidata:Q2": ["company:b", "company:c"],
+        "wikidata:Q3": ["company:d", "company:e"],  # a group and a subsidiary: not one
+        "wikidata:Q4": [],
+    })
+    assert joined == 2
+    assert uf.find("wikidata:Q1") == uf.find("company:a") == "company:a"
+    assert uf.find("wikidata:Q2") == uf.find("company:b")
+    assert uf.find("company:d") != uf.find("company:e")
+    assert uf.find("wikidata:Q3") == "wikidata:Q3"
 
 
 def test_apply_sql_excludes_contracts_from_the_reset_and_ranks_them_by_value():

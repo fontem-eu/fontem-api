@@ -6,6 +6,15 @@ ENV PIP_INDEX_URL=https://nexus.void42.internal/repository/pypi-proxy/simple/ \
 RUN apk add --no-cache build-base
 COPY void42-ca.crt /tmp/void42-ca.crt
 RUN cat /tmp/void42-ca.crt >> /etc/ssl/certs/ca-certificates.crt
+# DB-IP IP to City Lite (CC BY 4.0) for the reader's region in search, pinned
+# by month and checksum and fetched through Nexus (scripts/fetch_dbip_city.py
+# says why and how to move to a newer month). Before the venv, so the layer
+# stays cached until the month changes.
+ARG DBIP_CITY_MONTH=2026-11
+ARG DBIP_CITY_SHA256=b69c625515f636ac92112b71df26bb92a5748f648c79bad124ecd9ba1c97bf4a
+COPY scripts/fetch_dbip_city.py /tmp/fetch_dbip_city.py
+RUN mkdir -p /geoip \
+ && python /tmp/fetch_dbip_city.py "$DBIP_CITY_MONTH" "$DBIP_CITY_SHA256" /geoip/dbip-city-lite.mmdb
 RUN python -m venv /venv
 ENV PATH="/venv/bin:$PATH"
 COPY requirements.txt .
@@ -42,6 +51,7 @@ ENV PATH="/venv/bin:$PATH" \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 COPY vendor/geoip/dbip-country-lite.mmdb /app/vendor/geoip/dbip-country-lite.mmdb
+COPY --from=build /geoip/dbip-city-lite.mmdb /app/vendor/geoip/dbip-city-lite.mmdb
 COPY vendor/crawler_ranges/ /app/vendor/crawler_ranges/
 COPY src/ ./src/
 COPY data/ ./data/

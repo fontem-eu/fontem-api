@@ -23,8 +23,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from src.analysis.geo_source import GeoSource
 from src.data import eu_gate as eu_gate_policy
-from src.data import geo_ip
-from src.data import nuts_gazetteer
+from src.data import geo_ip, nuts_gazetteer, nuts_locate
 from src.nuts_api import index as nuts_index
 from src.services.location_service import LocationService
 
@@ -109,14 +108,19 @@ def client_language(request: Request, response: Response) -> dict:
 
 
 @router.get("/client-region")
-def client_region(request: Request, response: Response) -> dict:
-    """Coarse home-region guess (NUTS-0 country) from the caller's IP.
+def client_region(request: Request, response: Response,
+                  lang: Annotated[str | None, Query(max_length=8)] = None) -> dict:
+    """The caller's country and NUTS 3 region, estimated from their IP.
 
-    Seeds the profile "where you're from" default when the user hasn't set a
-    region. Country-level only, resolved against a local database — the IP is
-    not logged or stored, and the response is uncacheable so proxies can't
-    leak one visitor's guess to another. Returns alpha-3 plus the NUTS-0
-    (alpha-2) code the region picker uses (GRC -> EL).
+    Seeds the profile "where you're from" default, and ranks search results
+    near the reader (the page sends the region with its search, see
+    /search/results ``near``). Country from DB-IP's country database; region
+    from DB-IP's city database (an approximate position) and the NUTS 2024
+    boundaries, ``null`` where either is unknown. Resolved against local files:
+    the IP is neither logged nor stored, and the response is uncacheable so
+    proxies can't leak one visitor's estimate to another. Returns alpha-3,
+    the NUTS-0 (alpha-2) code the region picker uses (GRC -> EL), and the
+    region's code and name in ``lang``.
     """
     response.headers["Cache-Control"] = "no-store, private"
     ip = geo_ip.client_ip_from(
@@ -131,7 +135,37 @@ def client_region(request: Request, response: Response) -> dict:
     a2 = geo_ip.country_for(ip) if ip else None
     a3 = LocationService.to_alpha3(a2) if a2 else None
     nuts0 = LocationService.alpha3_to_alpha2(a3) if a3 else None
-    return {"country_alpha3": a3, "nuts0": nuts0}
+    region = _region_of(ip, nuts0)
+    return {"country_alpha3": a3, "nuts0": nuts0,
+            "nuts3": region.code if region else None,
+            "nuts3_name": _region_name(region, lang) if region else None}
+
+
+def _region_name(region: nuts_locate.Region, lang: str | None) -> str:
+    """The region's name in ``lang``, or its own name in its own language
+    where the gazetteer's translations were borrowed from the code it
+    replaced: PT1A0 and PT1B0 both carry PT170's "Lisbon metropolitan area",
+    which is neither of them since the 2024 split."""
+    entry = (nuts_gazetteer.document().get("regions") or {}).get(region.code) or {}
+    borrowed = any(src.startswith("wikidata:") and src != f"wikidata:{region.code}"
+                   for src in entry.get("src") or [])
+    if borrowed:
+        return entry.get("native") or region.name
+    named = nuts_gazetteer.localised(nuts_gazetteer.resolve_language(lang)).get(region.code)
+    return (named or {}).get("name") or region.name
+
+
+def _region_of(ip: str | None, nuts0: str | None) -> nuts_locate.Region | None:
+    """The NUTS 3 region of ``ip``'s approximate position, when it lies in
+    the country the country database gives (two databases that disagree
+    about the country say nothing useful about the region)."""
+    location = geo_ip.location_for(ip) if ip else None
+    if location is None:
+        return None
+    region = nuts_locate.region_at(location[0], location[1])
+    if region is None or (nuts0 and region.code[:2] != nuts0):
+        return None
+    return region
 
 
 _BOUNDARIES_DIR = os.path.join(os.path.dirname(__file__), "..", "data")

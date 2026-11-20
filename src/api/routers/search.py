@@ -35,12 +35,13 @@ from __future__ import annotations
 import logging
 import os
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
 import psycopg
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 import pycountry
 
 from src.api import search_lex
@@ -302,6 +303,24 @@ def _register_cards(results: list[dict], lang: str | None,
             r.update(subtitle="", context="")
 
 
+@dataclass
+class SearchFilters:  # pylint: disable=too-many-instance-attributes
+    """The facet filters and the reader's region, as query parameters."""
+    country: Annotated[str | None, Query(max_length=3)] = None
+    # NUTS region prefix cascade (PT18 matches PT18X/PT18Y at NUTS3
+    # depth); sector = coarse taxonomy (CPV top-2 for contracts,
+    # authority_type for authorities, etc.). Populated by the sink.
+    nuts: Annotated[str | None, Query(max_length=8, pattern=r"^[A-Z]{2}[A-Z0-9]{0,6}$")] = None
+    sector: Annotated[str | None, Query(max_length=8)] = None
+    # The reader's region (a 2024 NUTS code of any level, usually the
+    # estimate /geo/client-region gives): results there rank higher, nothing
+    # is filtered out. Sent by the page rather than read from the request
+    # here, so a cached response is never someone else's region.
+    near: Annotated[str | None, Query(max_length=5, pattern=r"^[A-Z]{2}[A-Z0-9]{0,3}$")] = None
+    date_from: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None
+    date_to: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None
+
+
 @router.get(
     "/results",
     responses={
@@ -314,19 +333,8 @@ def _register_cards(results: list[dict], lang: str | None,
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
 def search_results(
     q: Annotated[str, Query(min_length=1, max_length=200)],
+    filters: Annotated[SearchFilters, Depends()],
     types: Annotated[str | None, Query(max_length=200)] = None,
-    country: Annotated[str | None, Query(max_length=3)] = None,
-    # NUTS region prefix cascade (PT18 matches PT18X/PT18Y at NUTS3
-    # depth); sector = coarse taxonomy (CPV top-2 for contracts,
-    # authority_type for authorities, etc.). Populated by the sink.
-    nuts: Annotated[str | None, Query(max_length=8, pattern=r"^[A-Z]{2}[A-Z0-9]{0,6}$")] = None,
-    sector: Annotated[str | None, Query(max_length=8)] = None,
-    date_from: Annotated[
-        str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    ] = None,
-    date_to: Annotated[
-        str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    ] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
     backend: Annotated[
@@ -353,22 +361,23 @@ def search_results(
         )
 
     types_arr = [t.strip() for t in (types or "").split(",") if t.strip()] or None
+    f = filters
     params: dict[str, Any] = {
         "q": q,
-        "country": country,
+        "country": f.country,
         "types": types_arr,
-        "date_from": date_from,
-        "date_to": date_to,
-        "nuts": nuts,
-        "nuts_country_iso3": _nuts_country_iso3(nuts),
-        "sector": sector,
+        "date_from": f.date_from,
+        "date_to": f.date_to,
+        "nuts": f.nuts,
+        "nuts_country_iso3": _nuts_country_iso3(f.nuts),
+        "sector": f.sector,
         # over-fetch by 1 to detect has_more without a second COUNT
         "limit_plus_one": offset + limit + 1,
         # The thin table's query: candidates per branch, and how much
         # connectedness lifts a result (see api/search_lex.py).
         "cand": search_lex.candidates(offset, limit),
-        "imp_scale": search_lex.IMPORTANCE_SCALE,
-        "vec_weight": search_lex.VECTOR_WEIGHT,
+        # Connectedness, exact names, the reader's region.
+        **search_lex.ranking_params(f.near),
     }
     # The thin, ranked table once the rank job has filled it; the big table
     # until then (or wherever it was never turned on).

@@ -49,18 +49,18 @@ CREATE TABLE search.entity_embeddings (
 ENC = "test@1"
 
 
-def _put(conn, etype, eid, name, country="DEU", vec=(1, 0, 0), meta=None, i18n=None):
+def _put(conn, etype, eid, name, country="DEU", vec=(1, 0, 0), meta=None, i18n=None, nuts=None):
     conn.execute(
         """INSERT INTO search.entity_embeddings
              (entity_type, entity_id, encoder_id, embed_text, embedding, name_lex,
-              name_lex_i18n, country, meta)
+              name_lex_i18n, country, nuts, meta)
            VALUES (%s, %s, %s, %s, %s::vector, to_tsvector('simple', %s),
-                   to_tsvector('simple', %s), %s, %s)
+                   to_tsvector('simple', %s), %s, %s, %s)
            ON CONFLICT (entity_type, entity_id) DO UPDATE SET
              embed_text = EXCLUDED.embed_text, name_lex = EXCLUDED.name_lex,
-             country = EXCLUDED.country, meta = EXCLUDED.meta""",
+             country = EXCLUDED.country, nuts = EXCLUDED.nuts, meta = EXCLUDED.meta""",
         (etype, eid, ENC, f"{name} — {country}", "[" + ",".join(map(str, vec)) + "]",
-         name, i18n, country, json.dumps(meta) if meta else None),
+         name, i18n, country, nuts, json.dumps(meta) if meta else None),
     )
 
 
@@ -198,10 +198,10 @@ class _FakeDriver:
         return _FakeSession(self._pages)
 
 
-def _rec(eid, counts=None, same_as=()):
+def _rec(eid, counts=None, same_as=(), cx=0, nuts=None, linked=()):
     counts = counts or {}
     rec = {f"c{i}": counts.get(t, 0) for i, t in enumerate(sr.RANK_TYPES)}
-    rec.update(id=eid, same_as=list(same_as))
+    rec.update(id=eid, same_as=list(same_as), cx=cx, nuts=nuts, linked=list(linked))
     return rec
 
 
@@ -271,9 +271,8 @@ def test_ranks_reset_what_lost_its_links(ranked_db):
 def _params(q, **kw):
     base = {"q": q, "country": None, "types": None, "date_from": None, "date_to": None,
             "nuts": None, "nuts_country_iso3": None, "sector": None,
-            "limit_plus_one": 21, "cand": 100, "imp_scale": search_lex.IMPORTANCE_SCALE,
-            "vec_weight": search_lex.VECTOR_WEIGHT,
-            "qvec": "[0,1,0]", "enc": ENC}
+            "limit_plus_one": 21, "cand": 100, "qvec": "[0,1,0]", "enc": ENC,
+            **search_lex.ranking_params(kw.pop("near", None))}
     base.update(kw)
     return base
 
@@ -334,3 +333,86 @@ def test_the_endpoint_end_to_end(ranked_db, monkeypatch):
         assert body["counts"]["company"] == 3
     finally:
         cleanup_dishka()
+
+
+# ── The reader's region, exact names, the new kinds ───────────────────────
+
+
+@pytest.fixture
+def regional_db(db):
+    """Hospitals in Lisbon (one coded in NUTS 2021), Porto, Madrid; an exact
+    petition name among connected companies that contain its words."""
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _put(conn, "authority", "lis", "Hospital de Santa Maria", country="PRT", nuts="PT1A0", vec=(0, 1, 0))
+        _put(conn, "authority", "lis21", "Hospital de Sao Jose", country="PRT", nuts="PT170", vec=(0, 1, 0))
+        _put(conn, "authority", "opo", "Hospital de Sao Joao", country="PRT", nuts="PT11A", vec=(0, 1, 0))
+        _put(conn, "authority", "mad", "Hospital Universitario La Paz", country="ESP", nuts="ES300", vec=(0, 1, 0))
+        _put(conn, "petition", "fur", "Fur Free Europe", country="BEL", vec=(0, 0, 1))
+        _put(conn, "company", "eurofur", "Europe Fur Free Trading Europe Group", vec=(0, 0, 1))
+        _put(conn, "company", "acme", "Acme Lisboa", country="PRT", vec=(1, 0, 0))
+    sr.backfill(db, chunk_blocks=100, max_minutes=5)
+    # Moderately connected, as a regional hospital or a trading company is
+    # (importance about 3): enough to lead when nobody is near or exact.
+    _rank_with(db, {
+        ("Authority", None): [_rec("mad", {"AWARDED": 30})],
+        ("Company", None): [_rec("acme", nuts="PT1A0"), _rec("eurofur", {"AWARDED_TO": 20})],
+    })
+    return db
+
+
+def test_results_near_the_reader_rise_in_any_nuts_version(regional_db):
+    plain = [i for _, i in _search(regional_db, search_lex.SQL_LEXICAL_ONLY, q="hospital")]
+    assert plain[0] == "mad"  # the connected one, wherever the reader is
+    near = [i for _, i in _search(regional_db, search_lex.SQL_LEXICAL_ONLY, q="hospital",
+                                  near="PT1A0")]
+    # Lisbon, in its 2024 and its 2021 codes, before the connected hospital
+    # in Madrid; Porto shares only mainland Portugal (NUTS 1) with Lisbon.
+    assert set(near[:2]) == {"lis", "lis21"}
+    # Nothing is filtered out by the region.
+    assert set(near) == set(plain)
+
+
+def test_an_exact_name_beats_connected_names_that_contain_its_words(regional_db):
+    got = [i for _, i in _search(regional_db, search_lex.SQL_HYBRID, q="fur free europe",
+                                 qvec="[0,0,1]")]
+    assert got[0] == "fur"
+
+
+def test_the_rank_job_gives_companies_their_region_and_the_sink_keeps_it(regional_db):
+    with psycopg.connect(regional_db, autocommit=True) as conn:
+        assert _region(conn, "company", "acme") == "PT1A0"
+        # The sink rewrites the company with no region of its own.
+        _put(conn, "company", "acme", "Acme Lisboa SA", country="PRT", vec=(1, 0, 0))
+        assert _region(conn, "company", "acme") == "PT1A0"
+
+
+def _region(conn, etype, eid):
+    return conn.execute("SELECT nuts FROM search.entity_lex WHERE entity_type = %s"
+                        " AND entity_id = %s", (etype, eid)).fetchone()[0]
+
+
+def test_a_wikidata_item_is_one_result_with_its_entity_and_ranks_with_it(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _put(conn, "company", "db", "DB Fernverkehr AG", vec=(0, 1, 0))
+        _put(conn, "wikidata", "Q9322", "Deutsche Bahn", vec=(0, 1, 0))
+        _put(conn, "petition", "big", "Save the trains", vec=(0, 1, 0))
+        _put(conn, "petition", "small", "Save the trains now", vec=(0, 1, 0))
+    sr.backfill(db, chunk_blocks=100, max_minutes=5)
+    _rank_with(db, {
+        ("Company", None): [_rec("db", {"AWARDED_TO": 500, "HAS_WIKI": 1})],
+        ("WikidataItem", None): [_rec("Q9322", {"HAS_WIKI": 1}, linked=["company:db"])],
+        ("Petition", None): [_rec("big", cx=100), _rec("small", cx=0)],
+    })
+    with psycopg.connect(db) as conn:
+        rows = dict((i, (c, imp)) for i, c, imp in conn.execute(
+            "SELECT entity_id, cluster_id, importance FROM search.entity_lex").fetchall())
+    assert rows["Q9322"][0] == rows["db"][0] == "company:db"
+    assert rows["Q9322"][1] == rows["db"][1] > 0
+    # Searching the Wikidata name finds the company's cluster, once.
+    got = _search(db, search_lex.SQL_LEXICAL_ONLY, q="deutsche bahn")
+    assert [i for _, i in got] == ["Q9322"]
+    # A million supporters outrank a petition nobody signed.
+    got = [i for _, i in _search(db, search_lex.SQL_LEXICAL_ONLY, q="save the trains")]
+    assert got.index("big") < got.index("small")

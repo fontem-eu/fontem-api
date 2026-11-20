@@ -135,7 +135,10 @@ BEGIN
         name_lex_i18n = EXCLUDED.name_lex_i18n,
         country       = EXCLUDED.country,
         event_date    = EXCLUDED.event_date,
-        nuts          = EXCLUDED.nuts,
+        -- The sink knows no region for a company; the rank job writes the
+        -- one the graph has (LOCATED_IN), and a company update must not
+        -- wipe it until the next run.
+        nuts          = coalesce(EXCLUDED.nuts, l.nuts),
         sector        = EXCLUDED.sector,
         value_eur     = EXCLUDED.value_eur,
         dedupe_key    = EXCLUDED.dedupe_key;

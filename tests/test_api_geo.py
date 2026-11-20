@@ -153,7 +153,7 @@ def test_client_region_returns_shape_and_maps_alpha3_to_nuts0():
         assert r.status_code == 200
         body = r.json()
         # no geoip db in tests -> nulls, but the contract shape holds
-        assert set(body) == {"country_alpha3", "nuts0"}
+        assert set(body) == {"country_alpha3", "nuts0", "nuts3", "nuts3_name"}
         assert r.headers.get("cache-control", "").startswith("no-store")
     finally:
         cleanup_dishka()
@@ -176,7 +176,8 @@ def test_client_region_resolves_country_from_forwarded_ip():
                 headers={"X-Forwarded-For": "193.136.0.1"},
             )
         assert r.status_code == 200
-        assert r.json() == {"country_alpha3": "PRT", "nuts0": "PT"}
+        assert r.json() == {"country_alpha3": "PRT", "nuts0": "PT", "nuts3": None,
+                            "nuts3_name": None}
     finally:
         cleanup_dishka()
 
@@ -190,7 +191,8 @@ def test_client_region_uses_nuts_code_for_greece():
                 "/geo/client-region",
                 headers={"X-Forwarded-For": "62.103.0.1"},
             )
-        assert r.json() == {"country_alpha3": "GRC", "nuts0": "EL"}
+        assert r.json() == {"country_alpha3": "GRC", "nuts0": "EL", "nuts3": None,
+                            "nuts3_name": None}
     finally:
         cleanup_dishka()
 
@@ -202,7 +204,8 @@ def test_client_region_is_null_when_no_public_ip_is_visible():
         r = client.get(
             "/geo/client-region", headers={"X-Forwarded-For": "10.0.0.1"},
         )
-        assert r.json() == {"country_alpha3": None, "nuts0": None}
+        assert r.json() == {"country_alpha3": None, "nuts0": None, "nuts3": None,
+                            "nuts3_name": None}
     finally:
         cleanup_dishka()
 
@@ -610,3 +613,38 @@ def test_client_language_real_database_resolves_france():
         return
     assert geo_ip.country_for("51.159.141.141") == "FR"
     assert geo_ip.language_for_country(geo_ip.country_for("51.159.141.141")) == "fr"
+
+
+def test_client_region_places_the_reader_in_their_nuts_3_region():
+    """The city database's position, placed in the NUTS 2024 boundaries,
+    named in the reader's language."""
+    client = make_test_client(geo_source=_mock_geo_source([]))
+    try:
+        with mock.patch.object(geo_ip, "country_for", return_value="PT"), \
+                mock.patch.object(geo_ip, "location_for", return_value=(38.7314, -9.14571, "PT")):
+            r = client.get("/geo/client-region?lang=pt", headers={"X-Forwarded-For": "85.240.0.1"})
+        body = r.json()
+        assert (body["nuts0"], body["nuts3"]) == ("PT", "PT1A0")
+        assert body["nuts3_name"] == "Grande Lisboa"
+        assert r.headers.get("cache-control", "").startswith("no-store")
+    finally:
+        cleanup_dishka()
+
+
+def test_client_region_says_nothing_of_a_region_the_two_databases_disagree_on():
+    client = make_test_client(geo_source=_mock_geo_source([]))
+    try:
+        # The country database says Spain; the position is in Lisbon.
+        with mock.patch.object(geo_ip, "country_for", return_value="ES"), \
+                mock.patch.object(geo_ip, "location_for", return_value=(38.7314, -9.14571, "PT")):
+            body = client.get("/geo/client-region",
+                              headers={"X-Forwarded-For": "85.240.0.1"}).json()
+        assert (body["nuts0"], body["nuts3"], body["nuts3_name"]) == ("ES", None, None)
+        # Outside every region (Montreal): a country, no region.
+        with mock.patch.object(geo_ip, "country_for", return_value="CA"), \
+                mock.patch.object(geo_ip, "location_for", return_value=(45.5019, -73.5674, "CA")):
+            body = client.get("/geo/client-region",
+                              headers={"X-Forwarded-For": "151.101.1.140"}).json()
+        assert body["nuts3"] is None
+    finally:
+        cleanup_dishka()
