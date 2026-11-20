@@ -1,0 +1,29 @@
+{{- if .Values.searchIndex.enabled }}
+{{- /*
+src/etl/search_graph_index.py: puts legal acts and Wikidata items in search,
+the two kinds the embedding sink never sees (they are written straight into
+the graph, not through events). Runs before etl-search-rank, which ranks
+the rows it writes; needs the same search store (searchMigrate.lex on).
+
+The first run in an environment embeds every act and item (prod: ~232k acts,
+~161k items, about an hour); every run after that embeds only what changed.
+Labels come from the Wikidata mirror in prod Virtuoso, 200 items a query.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-search-graph-index"
+      "schedule"         .Values.searchIndex.schedule
+      "suspend"          (.Values.searchIndex.suspended | default false)
+      "version"          .Values.searchIndex.version
+      "module"           "src.etl.search_graph_index"
+      "args"             (list)
+      "deadlineSeconds"  10800
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "384Mi"
+      "memLimit"         "1536Mi"
+      "extraEnv"         (list
+                            (dict "name" "LINGUISTICS_URL" "value" .Values.searchIndex.linguisticsUrl)
+                            (dict "name" "WIKIDATA_SPARQL_URL" "value" .Values.searchIndex.wikidataSparqlUrl))
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

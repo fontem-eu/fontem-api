@@ -216,6 +216,27 @@ def _shape_row(row: dict) -> dict:
     }
 
 
+def _shape_indexed_from_graph(results: list[dict], lang: str | None) -> None:
+    """Cards for the kinds src/etl/search_graph_index.py indexes, in place.
+
+    A legal act shows its French title to a French reader (the mirror holds
+    titles in English and French), keeping the other as ``title_original``.
+    A Wikidata item's card says which entity it describes: the page it opens
+    is that entity's (meta.links), and its context names it.
+    """
+    for r in results:
+        meta = r.get("meta") or {}
+        if r["type"] == "legislation":
+            r["subtitle"] = ", ".join(p for p in (meta.get("doc_type"), r.get("date")) if p)
+            r["context"] = f"CELEX {meta.get('celex')}" if meta.get("celex") else ""
+            if lang == "fr" and meta.get("title_fr") and meta.get("title_en"):
+                r["title_original"], r["title"] = meta["title_en"], meta["title_fr"]
+        elif r["type"] == "wikidata":
+            links = meta.get("links") or []
+            names = [link.get("name") for link in links if link.get("name")]
+            r["context"] = " · ".join(names[:2])
+
+
 #: Result types whose title can be shown translated, and the bucket of
 #: get_title_translations their id is looked up in. A contract result's id
 #: is a TED notice id, a grant's its Kohesio disclosure id, an authority's
@@ -433,6 +454,7 @@ def search_results(
     counts = type_counts if type_counts is not None else _page_counts(dict_rows)
 
     results = [_shape_row(r) for r in dict_rows]
+    _shape_indexed_from_graph(results, safe_lang(lang))
     _localise_titles(results, safe_lang(lang), contracts)
     _register_cards(results, safe_lang(lang), contracts)
     return {

@@ -234,6 +234,19 @@ osmPlaces:
   deadlineSeconds: 43200
   nodeSelector: {}
 
+# Legal acts and Wikidata items in search (src/etl/search_graph_index.py),
+# nightly before the ranks. Off by default; needs the same search store.
+searchIndex:
+  enabled: false
+  schedule: "15 0 * * *"
+  suspended: false
+  # The image this job runs, when it should not follow `version`. Empty: `version`.
+  version: ""
+  # The shared linguistics service (the same model every search row is
+  # embedded with) and the Wikidata mirror, which lives in prod Virtuoso.
+  linguisticsUrl: "http://fontem-linguistics.linguistics-service.svc.cluster.local:8080"
+  wikidataSparqlUrl: "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"
+
 # Search ranks + the thin search table (src/etl/search_rank.py). Off by
 # default; needs fontem-api's searchMigrate.lex on in the same database.
 searchRank:

@@ -64,3 +64,21 @@ class LinguisticsClient:
         except Exception as exc:  # pylint: disable=broad-exception-caught
             logger.warning("linguistics /embed unavailable: %s", exc)
             return None
+
+    def embed_batch(self, texts: list[str], backend: str = "minilm-local",
+                    timeout: float = 120.0) -> list[tuple[list[float], str]]:
+        """Vectors for ``texts``, in order, from ``POST /embed_batch``.
+
+        For indexing jobs, not the interactive path: a long timeout, and a
+        failure raises (a job retries a page; a search would rather degrade).
+        """
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(
+                f"{self.base_url}/embed_batch",
+                json={"texts": [t[:8000] for t in texts], "backend": backend},
+            )
+            resp.raise_for_status()
+            results = resp.json()["results"]
+        if len(results) != len(texts):
+            raise ValueError(f"embed_batch returned {len(results)} vectors for {len(texts)} texts")
+        return [([float(x) for x in r["vector"]], r["encoder_id"]) for r in results]
