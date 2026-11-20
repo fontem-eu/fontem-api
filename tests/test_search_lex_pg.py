@@ -462,6 +462,24 @@ def test_small_types_get_a_vector_index_the_one_type_search_takes(db):
     assert not sr.ensure_type_indexes(db)["built"]
 
 
+def test_each_run_tells_the_planner_how_big_each_type_is(db):
+    _typed_db(db, {"company": 300, "legislation": 40})
+    with psycopg.connect(db, autocommit=True) as conn:
+        conn.execute("ANALYZE search.entity_embeddings")
+        # A bulk load the statistics have not seen (autovacuum waits for 10%).
+        for i in range(40, 140):
+            _put(conn, "legislation", f"legislation{i}", f"act {i}")
+    sr.ensure_type_indexes(db)
+    with psycopg.connect(db) as conn:
+        for table in ("entity_embeddings", "entity_lex"):
+            vals, freqs = conn.execute(
+                "SELECT most_common_vals::text::text[], most_common_freqs FROM pg_stats "
+                "WHERE schemaname = 'search' AND tablename = %s AND attname = 'entity_type'",
+                (table,)).fetchone()
+            share = dict(zip(vals, freqs))["legislation"]
+            assert abs(share - 140 / 440) < 0.01, (table, share)
+
+
 def test_a_build_past_the_budget_waits_and_an_invalid_index_is_built_again(db):
     _typed_db(db, {"company": 200, "legislation": 10, "sanction": 5})
     state = sr.ensure_type_indexes(db, budget_min=-1)

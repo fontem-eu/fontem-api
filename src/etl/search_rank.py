@@ -402,7 +402,9 @@ def ensure_type_indexes(dsn: str, budget_min: float = TYPE_INDEX_BUDGET_MIN) -> 
     The router needs no change: its ``entity_type = ANY(types)`` with one
     type implies the index's predicate, and the planner takes it (checked in
     tests/test_search_lex_pg.py). An index a failed build left invalid is
-    dropped and built again. Recorded in search.lex_state ``type_indexes``.
+    dropped and built again. The type column's statistics are refreshed
+    every run, so the planner sees each type's size. Recorded in
+    search.lex_state ``type_indexes``.
     """
     started = time.monotonic()
     built: list[dict] = []
@@ -430,6 +432,16 @@ def ensure_type_indexes(dsn: str, budget_min: float = TYPE_INDEX_BUDGET_MIN) -> 
                     "USING hnsw (embedding vector_cosine_ops) WHERE entity_type = {}"
                 ).format(sql.Identifier(name), sql.Literal(etype)))
                 built.append({"type": etype, "seconds": round(time.monotonic() - t0, 1)})
+            # The planner picks a type's index only if it knows the type is
+            # big enough to need it. Rows a job adds in bulk (the first fill
+            # of legal acts, 216k on prod in a day) stay under autovacuum's
+            # 10% threshold, and the statistics went on saying one row:
+            # shared and prod, 2026-11-20, legislation and wikidata estimated
+            # at 1 row and read through the btree after their indexes were
+            # built. A sample of the one column, every run: seconds.
+            for table in ("entity_embeddings", "entity_lex"):
+                cur.execute(sql.SQL("ANALYZE search.{} (entity_type)")
+                            .format(sql.Identifier(table)))
         state = {"computed_at": _now_iso(), "types": types, "built": built, "waiting": waiting}
         _set_state(conn, "type_indexes", state)
     logger.info("type indexes: %d types, built %s, waiting %s",
