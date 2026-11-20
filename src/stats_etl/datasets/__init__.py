@@ -184,6 +184,16 @@ SEED_DATASETS: list[Dataset] = [
         "population", [2, 3], update_freq="1 week", time_unit="week"),
     _ds("demo_r_minfind", "Infant mortality × NUTS-2",
         "population", [2]),
+    _ds("demo_pjanind", "Population structure indicators",
+        "population", [0],
+        notes="From 1960. indic_de PC_Y0_17 / PC_Y0_14 share of children "
+              "(%), PC_Y65_MAX share aged 65+, YOUNGDEP1 young-age "
+              "dependency ratio, OLDDEP1 old-age, MEDAGEPOP median age, ..."),
+    _ds("demo_find", "Fertility indicators",
+        "population", [0],
+        notes="From 1960. indic_de TOTFERRT total fertility rate, AGEMOTH "
+              "mean age of women at childbirth (AGEMOTH1 first child), "
+              "NMARPCT share of live births outside marriage (%), ..."),
 
     # ── Life expectancy & health (NUTS-2) ───────────────────────
     _ds("demo_r_mlifexp", "Life expectancy × age × sex × NUTS-2",
@@ -465,6 +475,189 @@ SEED_DATASETS: list[Dataset] = [
               "(vacant, second or seasonal homes), UNK unknown; building TOTAL, RES "
               "residential (RES1 one-dwelling, RES2 two-dwelling, RES_GE3 "
               "three or more), NRES non-residential; unit NR number."),
+
+    # ── Children (NUTS-0; early leavers and pre-school NUTS-2) ───
+    # Are children better off than 10 or 20 years ago: poverty and
+    # deprivation, childcare and school, health and safety, and what
+    # governments spend on families. Most are EU-SILC or LFS shares
+    # with a child age band. Read the series breaks: the EU-SILC
+    # poverty and deprivation measures were redefined for the 2030
+    # targets, so the EU 2020 versions (ilc_peps01, ilc_mddd11, to
+    # 2020) carry the years before 2015, and Eurostat flags breaks
+    # (b), estimates (e) and definition differences (d) per value.
+    _ds("ilc_peps01n", "Children at risk of poverty or social exclusion × age × sex",
+        "children", [0],
+        notes="EU-SILC, EU 2030 definition, from 2015. unit PC % of the age "
+              "group, THS_PER thousand persons; age Y_LT18 children, Y_LT6, "
+              "Y6-11, Y12-17, Y_LT16, also adult bands and TOTAL."),
+    _ds("ilc_peps01", "Children at risk of poverty or social exclusion (EU 2020 definition)",
+        "children", [0],
+        notes="EU-SILC, EU 2020 definition, 2003-2020; discontinued, kept for "
+              "the years before ilc_peps01n. Same age bands and units; "
+              "THS_CD08 change since 2008 (thousand persons)."),
+    _ds("ilc_li02", "At-risk-of-poverty rate × age × sex",
+        "children", [0],
+        notes="EU-SILC (ECHP before 2003). rskpovth B_60 below 60% of the "
+              "national median income (the headline), B_40/B_50/B_70 other "
+              "thresholds, A_* above; statinfo MED_EI threshold on median "
+              "income; unit PC %, THS_PER thousand persons; age Y_LT18, Y_LT6, "
+              "Y6-11, Y12-17, Y_LT16, ... TOTAL; sex."),
+    _ds("ilc_li10", "At-risk-of-poverty rate before social transfers × age × sex",
+        "children", [0],
+        notes="EU-SILC. As ilc_li02 but on income before social transfers "
+              "(pensions counted as income): the gap to ilc_li02 is what "
+              "benefits do for child poverty. rskpovth B_60; age Y_LT18, "
+              "Y_LT16, TOTAL, ...; unit PC."),
+    _ds("ilc_mdsd11", "Severe material and social deprivation × age × sex",
+        "children", [0],
+        notes="EU-SILC, EU 2030 definition, from 2015: lacking at least 7 of "
+              "13 items people can afford. unit PC, THS_PER; age Y_LT18, "
+              "Y_LT6, Y6-11, Y12-17, Y_LT16, TOTAL, ...; sex."),
+    _ds("ilc_mddd11", "Severe material deprivation × age × sex (EU 2020 definition)",
+        "children", [0],
+        notes="EU-SILC, 2003-2020; discontinued: lacking at least 4 of 9 "
+              "items. Kept for the years before ilc_mdsd11. unit PC, THS_PER; "
+              "same age bands."),
+    _ds("ilc_chmd01", "Child-specific material deprivation × age",
+        "children", [0],
+        notes="EU-SILC, from 2021: children lacking at least 3 of 17 "
+              "child-specific items (books, outdoor leisure equipment, school "
+              "trips, a meal with protein a day, ...). unit PC; age Y1-15 the "
+              "headline, Y1-5, Y5-9, Y10-15, Y_LT16, ..."),
+    _ds("lfsi_jhh_a", "Children living in jobless households",
+        "children", [0],
+        notes="LFS, % of persons in private households where no one works. "
+              "indic_em SC071 children aged 0-17, SC072 people aged 18-59 "
+              "(SC073 women, SC074 men)."),
+    _ds("ilc_mdho06a", "Severe housing deprivation × age × sex × poverty",
+        "children", [0],
+        notes="EU-SILC to 2023: an overcrowded dwelling with at least one "
+              "housing deprivation (leaking roof, no bath or toilet, too "
+              "dark). unit PC; age Y_LT18, Y_LT6, Y6-11, Y12-17, TOTAL, ...; "
+              "rskpovth TOTAL, B_60 below / A_60 above the poverty threshold."),
+    _ds("ilc_mdho01c", "Children in a dwelling with a leaking roof, damp or rot",
+        "children", [0],
+        notes="EU-SILC to 2023, % of children. age Y_LT18, Y_LT6, Y6-11, "
+              "Y12-17; rskpovth TOTAL, B_60, A_60."),
+    _ds("ilc_caindformal", "Children in formal childcare or education × age × hours",
+        "children", [0],
+        notes="EU-SILC, from 2005, % of the age group. age Y_LT3 under 3 (the "
+              "Barcelona target), Y3-CSA 3 to compulsory school age, CSA1-Y12; "
+              "duration H0 none, H1-29 1 to 29 hours a week, H_GE30 30 hours "
+              "or more. Participation = 100 - H0."),
+    _ds("ilc_caparents", "Children cared for only by their parents × age",
+        "children", [0],
+        notes="EU-SILC, from 2005, % of the age group. age Y_LT3, Y3-CSA, "
+              "CSA-Y12, CSA1-Y12."),
+    _ds("educ_uoe_enra10", "Pupils aged 4 to compulsory school age in early education",
+        "children", [0],
+        notes="UOE, from 1998, % of the age group; sex. The long series; "
+              "educ_uoe_enra21 is the same from age 3 (the 2030 target), from "
+              "2013."),
+    _ds("educ_uoe_enra21", "Pupils aged 3 to compulsory school age in early education",
+        "children", [0],
+        notes="UOE, from 2013, % of the age group (EU 2030 target 96%); sex."),
+    _ds("educ_uoe_enra22", "Pupils aged 3 to compulsory school age in early education × NUTS-2",
+        "children", [2],
+        notes="UOE, from 2013, % of the age group; countries and NUTS-1 "
+              "regions included."),
+    _ds("educ_outc_pisa", "Low-achieving and top-performing 15-year-olds (PISA)",
+        "children", [0],
+        notes="OECD PISA via Eurostat, waves 2000 to 2025, % of 15-year-olds. "
+              "levels LOW below level 2 (the EU target is under 15%), HIGH "
+              "level 5 or above; field READ reading, EF461 mathematics, SCI "
+              "science; sex."),
+    _ds("edat_lfse_14", "Early leavers from education and training × labour status",
+        "children", [0],
+        notes="LFS, from 1992, % of 18-24 year-olds with at most lower "
+              "secondary education and not in education or training. "
+              "wstatus POP all (the headline), EMP employed, NEMP not "
+              "employed (WANT / NWANT wanting work or not); sex."),
+    _ds("edat_lfse_16", "Early leavers from education and training × NUTS-2",
+        "children", [2],
+        notes="LFS, from 2000, % of 18-24 year-olds; sex. Countries and "
+              "NUTS-1 regions included."),
+    _ds("lfsi_neet_a", "Young people neither in employment nor in education (NEET)",
+        "children", [0],
+        notes="LFS, from 2003 (EU from 2009). age Y15-24, Y15-29; unit "
+              "PC_POP % of the age group, THS_PER thousand persons; sex."),
+    _ds("educ_uoe_perp04", "Pupils per teacher × education level",
+        "children", [0],
+        notes="UOE, from 2013, ratio (RT). isced11 ED0 early childhood "
+              "(ED01 under 3, ED02 pre-primary), ED1 primary, ED2 lower "
+              "secondary, ED3 upper secondary, ..."),
+    _ds("educ_uoe_fini04", "Spending per pupil × education level",
+        "children", [0],
+        notes="UOE, from 2012, on educational institutions per full-time "
+              "pupil. unit EUR, PPS (comparable across countries), NAC "
+              "national currency, GDP_HAB relative to GDP per head; sector "
+              "PUB public, TOT_SEC all; isced11 ED0, ED1, ED2, ED3_4, ED5-8, ..."),
+    _ds("educ_uoe_fine06", "Public spending on education (% of GDP) × level",
+        "children", [0],
+        notes="UOE, from 2012. unit PC_GDP; isced11 ED0 early childhood, "
+              "ED1 primary, ED2 lower and ED3 upper secondary, ED5-8 "
+              "tertiary, ... gov_10a_exp (COFOG GF09) has the general "
+              "government series back to 1995."),
+    _ds("demo_minfind", "Infant mortality rates",
+        "children", [0],
+        notes="From 1960, per 1,000 live births (RT). indic_de INFMORRT "
+              "infant (under 1), NEOMORRT neonatal (under 28 days), "
+              "ENEOMORRT early neonatal, PERIMORRT perinatal, LFOEMORRT late "
+              "foetal. demo_r_minfind has infant mortality by NUTS-2 from "
+              "1990."),
+    _ds("ilc_hch12a", "Children's general health × poverty",
+        "children", [0],
+        notes="EU-SILC child health module (2017, 2021, 2024), % of children "
+              "under 16 by health reported for them. levels VGOOD, GOOD, "
+              "FAIR, BAD, VBAD; yn_arope TOTAL, YES_AROPE / NO_AROPE at risk "
+              "of poverty or social exclusion or not."),
+    _ds("ilc_hch14a", "Children with unmet medical or dental needs × poverty",
+        "children", [0],
+        notes="EU-SILC child health module (2017, 2021, 2024). hlthcare "
+              "HC_MED medical, HC_DENT dental; unit PC % of children with a "
+              "need, PC_POP % of all children; yn_arope TOTAL, YES_AROPE, "
+              "NO_AROPE."),
+    _ds("tran_sf_roadus", "Persons killed in road accidents × age × sex × role",
+        "children", [0],
+        notes="CARE database, from 1999. age Y_LT15 children, Y15-17, "
+              "Y18-24, ... TOTAL; pers_cat DRIV driver, PAS passenger, PED "
+              "pedestrian, TOTAL; unit NR deaths, P_MHAB per million "
+              "inhabitants; sex."),
+    _ds("crim_hom_vage", "Victims of homicide and sexual exploitation × age × sex",
+        "children", [0],
+        notes="Police-recorded, from 2008. iccs ICCS0101 intentional "
+              "homicide, ICCS0302 sexual exploitation; age Y_LT15, Y_LT18, "
+              "Y_GE18, ... TOTAL; unit NR, P_HTHAB per 100,000. Recording "
+              "rules differ between countries: compare a country with its "
+              "own past."),
+    _ds("crim_thb_vsage", "Registered victims of trafficking in human beings × age × sex",
+        "children", [0],
+        notes="From 2013, number (NR). age Y_LT18 children, Y_GE18, TOTAL; "
+              "sex. Registered victims: identification effort drives the "
+              "count."),
+    _ds("gbv_ch_age", "Women who experienced sexual violence in childhood × age",
+        "children", [0],
+        notes="EU-GBV survey, one wave (2021): % of women by their age now "
+              "(Y18-29 ... Y65-74, Y18-74 all), so younger and older "
+              "cohorts' childhoods can be compared. No EU aggregate."),
+    _ds("gbv_ch_phps",
+        "Women who experienced physical or psychological violence by parents in childhood",
+        "children", [0],
+        notes="EU-GBV survey, one wave (2021), % of women aged 18-74. perp "
+              "FAT father, MOT mother, PAR either parent."),
+    _ds("migr_asyunaa", "Unaccompanied minors applying for asylum × citizenship",
+        "children", [0],
+        notes="From 2008, persons (PER). age Y_LT14, Y14-15, Y16-17, TOTAL; "
+              "citizen ISO-2 or TOTAL; sex."),
+    _ds("spr_exp_ffa", "Social protection spending on families and children × benefit",
+        "children", [0],
+        notes="ESSPROS, from 1990. spdep SPR all family/children benefits, "
+              "CASH (CASH_P_FAM_ALL family or child allowances, "
+              "CASH_P_MNTCHB income around childbirth, CASH_P_PARL parental "
+              "leave, CASH_LUMP_BRTH birth grants, ...), KND in kind "
+              "(KND_CHDC child day care, KND_ACCOM accommodation, KND_HOM "
+              "home help, ...); spdepm MT means-tested, NMT not, TOTAL; unit "
+              "PC_GDP % of GDP, PPS_HAB per inhabitant, MIO_EUR, ..."),
 
     # ── Tax revenue (NUTS-0, OECD) ──────────────────────────────
     # Which countries collect a wealth tax and how much it raises, and the

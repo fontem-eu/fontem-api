@@ -26,7 +26,7 @@ def test_seed_themes_cover_expected_buckets():
     themes = {d.theme for d in SEED_DATASETS}
     expected = {"population", "health", "economy", "labour", "education",
                 "rd", "social", "digital", "tourism", "transport", "geometry",
-                "migration", "crime", "housing"}
+                "migration", "crime", "housing", "children"}
     missing = expected - themes
     assert not missing, f"themes missing from seed: {missing}"
 
@@ -142,3 +142,29 @@ def test_eu_gbv_datasets_warn_they_are_a_single_wave():
         notes = (find(code).notes or "").lower()
         assert "2021" in notes, f"{code}: notes must name the wave"
         assert "subset" in notes, f"{code}: notes must flag partial country coverage"
+
+
+def test_children_seeds_answer_then_and_now():
+    """The children theme (2026-11-20): each question has a series that
+    reaches back at least 20 years, next to its current definition where
+    Eurostat redefined it, and every seed is a Eurostat dataset by country
+    except the two regional maps."""
+    children = {d.code: d for d in SEED_DATASETS if d.theme == "children"}
+    for code in (
+            # poverty and deprivation: the 2030 measure, and the 2020 one
+            # that reaches back before 2015
+            "ilc_peps01n", "ilc_peps01", "ilc_mdsd11", "ilc_mddd11",
+            "ilc_li02", "ilc_li10", "lfsi_jhh_a",
+            # childcare and school
+            "ilc_caindformal", "educ_uoe_enra10", "educ_uoe_enra21",
+            "educ_outc_pisa", "edat_lfse_14", "lfsi_neet_a",
+            # health and safety
+            "demo_minfind", "ilc_hch14a", "tran_sf_roadus", "crim_hom_vage",
+            # spending on families
+            "spr_exp_ffa"):
+        assert code in children, code
+    for d in children.values():
+        assert d.source == "eurostat", d.code
+        assert d.notes, f"{d.code}: say what its codes mean"
+        regional = d.code in ("edat_lfse_16", "educ_uoe_enra22")
+        assert d.nuts_levels == ([2] if regional else [0]), d.code
