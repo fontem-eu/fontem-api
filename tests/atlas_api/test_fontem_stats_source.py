@@ -276,3 +276,16 @@ def test_points_take_a_set_of_values_per_dimension():
     assert sql.count("dimensions ->> %s = ANY(%s)") == 2
     assert params == ["wid_hweal_dist", ["FR"], 2015, "percentile", ["p99p100", "p0p50"],
                       "series", ["shweal"], 20_000]
+
+
+def test_reads_run_without_jit_and_with_a_statement_timeout():
+    """JIT compiled a never-run fallback scan for a second on every
+    catalogue read (1186 ms against 1.7 ms without, shared, 2026-11-21)."""
+    src = FontemStatsSource(DSN)
+    with patch("src.atlas_api.sources.fontem_stats.ConnectionPool") as pool:
+        pool.return_value.connection.return_value.__enter__.return_value = MagicMock()
+        with src._read():
+            pass
+    options = pool.call_args.kwargs["kwargs"]["options"]
+    assert "-c jit=off" in options
+    assert "-c statement_timeout=30000" in options

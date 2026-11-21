@@ -55,6 +55,14 @@ SLICE_STATS_DEFAULT_LIMIT = 5_000
 #: healthy.
 STATEMENT_TIMEOUT_MS = 30_000
 
+#: Session settings for every Atlas read. JIT is off: these are short reads,
+#: and Postgres compiles a plan whose estimated cost passes jit_above_cost
+#: even when the costly branch never runs. The catalogue took 1186 ms with
+#: JIT and 1.7 ms without on the shared stats store (2026-11-21), all of it
+#: compiling a fallback scan that the one-time filter skipped; prod showed
+#: 171 ms of the same. The sync keeps JIT for its big aggregates.
+READ_SESSION_OPTIONS = f"-c statement_timeout={STATEMENT_TIMEOUT_MS} -c jit=off"
+
 
 #: The condition every observation read starts from.
 _OF_DATASET = "dataset_code = %s"
@@ -233,7 +241,7 @@ class FontemStatsSource:
                     self._dsn, min_size=1, max_size=POOL_MAX, timeout=30,
                     kwargs={
                         "connect_timeout": 5, "autocommit": True,
-                        "options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
+                        "options": READ_SESSION_OPTIONS,
                     },
                     check=ConnectionPool.check_connection,
                     name="fontem-stats", open=True,
