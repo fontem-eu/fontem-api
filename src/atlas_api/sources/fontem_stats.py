@@ -23,6 +23,7 @@ from psycopg_pool import ConnectionPool
 
 from src.api.ttl_cache import cached_by_args
 from src.atlas_api.schemas import Observation, SourceHealth
+from src.stats_etl.datasets import HEADLINES
 
 #: How long an Atlas answer is reused, in seconds. The store changes when the
 #: daily sync lands, and a map view asks for the same catalogue, slices and
@@ -160,6 +161,17 @@ class FontemStatsSource:
                     )
                     """,
                 )
+                # The best year coverage, kept per dataset by the sync
+                # (stats_etl refresh_max_availability) so the catalog does
+                # not take MAX over the 10M-row availability table on every
+                # request. Rows still NULL fall back to that scan, one
+                # dataset at a time, until their next sync fills them.
+                cur.execute(
+                    """
+                    ALTER TABLE fontem_stats.dataset_stats
+                        ADD COLUMN IF NOT EXISTS max_availability_pct double precision
+                    """,
+                )
                 cur.execute(
                     """
                     CREATE TABLE IF NOT EXISTS fontem_stats.dataset_year_availability (
@@ -269,18 +281,23 @@ class FontemStatsSource:
     _DATASETS_CORE_SQL = """
         SELECT d.code, d.label, d.theme, d.nuts_levels, d.time_unit,
                d.update_freq::text AS update_freq, d.enabled,
-               d.notes, d.dim_ids, d.dim_labels,
+               d.notes, d.dim_ids,
+               -- Without the region names: 81% of the catalog on prod
+               -- (1.07 of 1.32 MB), and the picker never reads them.
+               -- The map names regions from the boundaries it draws.
+               d.dim_labels - 'geo' AS dim_labels,
                r.started_at         AS last_sync_started_at,
                r.upstream_modified  AS last_upstream_modified,
                r.rows_total         AS last_sync_rows,
                '[]'::jsonb          AS slice_stats,
                -- The max year-coverage for this dataset across every
                -- (level, slice, year) — feeds the Atlas "hide
-               -- low-coverage datasets" toggle. NULL when no
-               -- availability rows have been computed yet (pre-
+               -- low-coverage datasets" toggle. Kept per dataset by the
+               -- sync; NULL when no availability rows exist yet (pre-
                -- backfill cluster); the frontend treats NULL as
                -- "show everything" so the toggle no-ops gracefully.
-               a.max_availability_pct,
+               COALESCE(s.max_availability_pct, a.max_availability_pct)
+                   AS max_availability_pct,
                -- Per-dataset aggregate value range + observed time
                -- window. Drives the catalog "X spans 0–125 across
                -- 2000–2024" line and the stable colour scale used
@@ -299,12 +316,16 @@ class FontemStatsSource:
             WHERE dataset_code = d.code AND status = 'success'
             ORDER BY started_at DESC LIMIT 1
         ) r ON true
+        LEFT JOIN fontem_stats.dataset_stats s ON s.dataset_code = d.code
+        -- Only for a dataset the sync has not stored it for yet: the
+        -- outer test is a one-time filter, so a stored value skips the
+        -- scan. Taking MAX here for every dataset read 417k pages (3.3
+        -- GB) per request on prod, about a minute from a cold disk.
         LEFT JOIN LATERAL (
             SELECT MAX(availability_pct) AS max_availability_pct
             FROM fontem_stats.dataset_year_availability
-            WHERE dataset_code = d.code
+            WHERE dataset_code = d.code AND s.max_availability_pct IS NULL
         ) a ON true
-        LEFT JOIN fontem_stats.dataset_stats s ON s.dataset_code = d.code
         WHERE d.enabled
         ORDER BY d.theme, d.code
     """
@@ -322,7 +343,10 @@ class FontemStatsSource:
         with self._read() as conn, conn.cursor() as cur:
             cur.execute(self._DATASETS_CORE_SQL)
             cols = [c.name for c in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchall()]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for row in rows:
+            row["headline"] = HEADLINES.get(row["code"])
+        return rows
 
     @cached_by_args(_cache_seconds, maxsize=64,
                     keep=lambda rows: len(rows) <= SERIES_CACHE_MAX_ROWS)

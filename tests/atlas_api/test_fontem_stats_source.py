@@ -133,7 +133,42 @@ def test_list_datasets_maps_rows_onto_column_names():
     src, patched, _ = _source_with_cursor(cur)
     with patched:
         rows = src.list_datasets()
-    assert rows == [{"code": "nama_10_gdp", "label": "GDP"}]
+    assert rows == [{"code": "nama_10_gdp", "label": "GDP", "headline": None}]
+
+
+def test_list_datasets_names_the_slice_a_dataset_opens_on():
+    # Children's poverty opens on children in %, not on its richest slice.
+    cur = _cursor([("ilc_peps01n", "Children at risk")], cols=("code", "label"))
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        rows = src.list_datasets()
+    assert rows[0]["headline"] == {"age": "Y_LT18", "sex": "T", "unit": "PC"}
+
+
+def test_the_catalogue_reads_the_stored_coverage_and_no_region_names():
+    """The catalogue read 417k pages (3.3 GB) per request on prod taking
+    MAX over dataset_year_availability, about a minute from a cold disk.
+    It reads the value the sync stores, scanning only for a dataset not
+    stored yet; and leaves out the region names (81% of the payload),
+    which the picker never reads. The real plan was checked on Postgres:
+    the scan sits under a one-time filter and runs only where needed."""
+    sql = " ".join(FontemStatsSource._DATASETS_CORE_SQL.split())
+    assert "d.dim_labels - 'geo' AS dim_labels" in sql
+    assert ("COALESCE(s.max_availability_pct, a.max_availability_pct) "
+            "AS max_availability_pct") in sql
+    assert "WHERE dataset_code = d.code AND s.max_availability_pct IS NULL" in sql
+    # the stored value has to be joined before the lateral that tests it
+    assert sql.index("LEFT JOIN fontem_stats.dataset_stats s") < sql.index(
+        "FROM fontem_stats.dataset_year_availability")
+
+
+def test_migrate_adds_the_stored_coverage_column():
+    cur = _cursor([])
+    src, patched, _ = _source_with_cursor(cur)
+    with patched:
+        src.migrate()
+    statements = [" ".join(c.args[0].split()) for c in cur.execute.call_args_list]
+    assert any("ADD COLUMN IF NOT EXISTS max_availability_pct" in s for s in statements)
 
 
 def test_year_availability_is_scoped_to_the_dataset():

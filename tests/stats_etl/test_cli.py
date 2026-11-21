@@ -236,3 +236,23 @@ def test_only_the_forced_sweep_reloads_frequent_datasets_in_part(capsys):
     from src.stats_etl.loader import RECENT_YEARS
     assert [c.kwargs["recent_years"] for c in sync.call_args_list] == [RECENT_YEARS, None, None]
     capsys.readouterr()
+
+
+def test_cli_refresh_max_availability_backfills_every_dataset_in_one_pass(capsys):
+    fake_db = MagicMock()
+    fake_db.refresh_max_availability.return_value = 102
+    with patch("src.stats_etl.cli.StatsDatabase", return_value=fake_db):
+        rc = main(["refresh-max-availability"])
+    assert rc == 0
+    fake_db.migrate_dataset_stats.assert_called_once()
+    fake_db.refresh_max_availability.assert_called_once_with()
+    assert "best coverage stored for 102 dataset(s)" in capsys.readouterr().out
+
+
+def test_cli_recompute_availability_also_stores_the_best_coverage():
+    fake_db = MagicMock()
+    fake_db.list_datasets.return_value = [MagicMock(code="a")]
+    fake_db.recompute_year_availability.return_value = 3
+    with patch("src.stats_etl.cli.StatsDatabase", return_value=fake_db):
+        assert main(["recompute-availability"]) == 0
+    fake_db.refresh_max_availability.assert_called_once_with("a")

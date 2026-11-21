@@ -3,7 +3,7 @@ from __future__ import annotations
 
 # pylint: disable=missing-function-docstring
 
-from src.stats_etl.datasets import OWN_JOB_SOURCES, SEED_DATASETS, find
+from src.stats_etl.datasets import HEADLINES, OWN_JOB_SOURCES, SEED_DATASETS, find
 from src.stats_etl.ecb_source import ECB_DATASETS
 from src.stats_etl.oecd_source import OECD_DATASETS
 from src.stats_etl.taxobs_source import TAXOBS_DATASETS
@@ -168,3 +168,13 @@ def test_children_seeds_answer_then_and_now():
         assert d.notes, f"{d.code}: say what its codes mean"
         regional = d.code in ("edat_lfse_16", "educ_uoe_enra22")
         assert d.nuts_levels == ([2] if regional else [0]), d.code
+
+
+def test_every_headline_names_a_seeded_dataset_and_whole_codes():
+    """A headline for a code that is not seeded, or with an empty code,
+    would open the Atlas on nothing. (Each was checked against the
+    Eurostat files when written: the slice exists.)"""
+    for code, slice_ in HEADLINES.items():
+        assert find(code) is not None, code
+        assert slice_ and all(k and v for k, v in slice_.items()), code
+    assert HEADLINES["ilc_peps01n"]["age"] == "Y_LT18"

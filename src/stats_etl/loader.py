@@ -289,6 +289,10 @@ class EurostatLoader:
                 )
                 logger.info("%s: recomputed availability for %d (level,slice,year) row(s)",
                             code, avail_rows)
+                # The catalog reads the best coverage from here rather
+                # than taking MAX over the availability table per request.
+                # (The dataset-stats step above migrated its table.)
+                self._db.refresh_max_availability(code)
             except Exception as avail_exc:  # pylint: disable=broad-except
                 logger.warning(
                     "%s: year-availability recompute failed (%s); "

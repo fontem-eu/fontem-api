@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from src.stats_etl.eurostat_source import (
+    DIMENSION_NAMES_KEY,
     EurostatSource,
     Observation,
     _parse_cell,
@@ -352,3 +353,35 @@ def test_no_fallback_keeps_every_period_in_the_response():
     src._http = _Http()  # pylint: disable=protected-access
     obs = [o for b in src.iter_observations("narrow") for o in b]
     assert sorted({o.time.year for o in obs}) == [2023, 2024]
+
+
+def test_fetch_metadata_keeps_the_dimensions_own_names():
+    """The Atlas names each slice control: "rskpovth" is "Poverty
+    threshold". They go under DIMENSION_NAMES_KEY, which no Eurostat
+    dimension is called, beside the code labels."""
+    body = {
+        "label": "At-risk-of-poverty rate",
+        "updated": "2026-10-20T09:00:00+0000",
+        "id": ["freq", "rskpovth", "age", "geo", "time"],
+        "size": [1, 2, 2, 2, 1],
+        "dimension": {
+            "freq": {"label": "Time frequency", "category": {"label": {"A": "Annual"}}},
+            "rskpovth": {"label": "Poverty threshold", "category": {"label": {
+                "B_60": "Below 60% of median equivalised income"}}},
+            "age": {"label": "Age class", "category": {"label": {
+                "Y_LT18": "Less than 18 years"}}},
+            "geo": {"label": "Geopolitical entity (reporting)",
+                    "category": {"label": {"BE": "Belgium"}}},
+            "time": {"label": "Time", "category": {"label": {"2024": "2024"}}},
+        },
+    }
+    http = MagicMock()
+    http.get.return_value = _fake_meta_response(body)
+    meta = EurostatSource(http=http).fetch_metadata("ilc_li02")
+
+    assert meta.dim_labels[DIMENSION_NAMES_KEY] == {
+        "rskpovth": "Poverty threshold",
+        "age": "Age class",
+        "geo": "Geopolitical entity (reporting)",
+    }
+    assert meta.dim_labels["age"]["Y_LT18"] == "Less than 18 years"

@@ -708,6 +708,50 @@ SEED_DATASETS: list[Dataset] = [
 ]
 
 
+#: The slice the Atlas opens a dataset on, as {dimension: code}, where the
+#: picker's own choice (totals first, rates over counts, then the richest
+#: slice) would not be the one a reader means. Children's poverty is about
+#: age Y_LT18 in %, but the richest slice is everyone in thousands. Partial
+#: entries are fine: the dimensions left out are the picker's.
+HEADLINES: dict[str, dict[str, str]] = {
+    "ilc_peps01n": {"age": "Y_LT18", "sex": "T", "unit": "PC"},
+    "ilc_peps01": {"age": "Y_LT18", "sex": "T", "unit": "PC"},
+    "ilc_li02": {"age": "Y_LT18", "sex": "T", "unit": "PC",
+                 "rskpovth": "B_60", "statinfo": "MED_EI"},
+    "ilc_li10": {"age": "Y_LT18", "sex": "T", "unit": "PC",
+                 "rskpovth": "B_60", "statinfo": "MED_EI"},
+    "ilc_mdsd11": {"age": "Y_LT18", "sex": "T", "unit": "PC"},
+    "ilc_mddd11": {"age": "Y_LT18", "sex": "T", "unit": "PC"},
+    "ilc_chmd01": {"age": "Y1-15"},
+    "lfsi_jhh_a": {"indic_em": "SC071"},
+    "ilc_mdho06a": {"age": "Y_LT18", "sex": "T", "rskpovth": "TOTAL"},
+    "ilc_mdho01c": {"age": "Y_LT18", "rskpovth": "TOTAL"},
+    "ilc_caindformal": {"age": "Y_LT3", "duration": "H0"},
+    "ilc_caparents": {"age": "Y_LT3"},
+    "educ_outc_pisa": {"levels": "LOW", "field": "EF461", "sex": "T"},
+    "edat_lfse_14": {"wstatus": "POP", "sex": "T"},
+    "lfsi_neet_a": {"age": "Y15-29", "sex": "T", "unit": "PC_POP"},
+    "educ_uoe_perp04": {"isced11": "ED1"},
+    "educ_uoe_fini04": {"isced11": "ED1", "sector": "TOT_SEC", "unit": "PPS"},
+    "educ_uoe_fine06": {"isced11": "ED02-8"},
+    "demo_minfind": {"indic_de": "INFMORRT"},
+    "ilc_hch12a": {"levels": "VGOOD", "yn_arope": "TOTAL"},
+    "ilc_hch14a": {"hlthcare": "HC_MED", "yn_arope": "TOTAL", "unit": "PC_POP"},
+    "tran_sf_roadus": {"age": "Y_LT15", "sex": "T", "pers_cat": "TOTAL",
+                       "unit": "P_MHAB"},
+    "crim_hom_vage": {"iccs": "ICCS0101", "age": "Y_LT18", "sex": "T",
+                      "unit": "P_HTHAB"},
+    "crim_thb_vsage": {"age": "Y_LT18", "sex": "T"},
+    "gbv_ch_age": {"age": "Y18-74"},
+    "gbv_ch_phps": {"perp": "PAR"},
+    "migr_asyunaa": {"age": "TOTAL", "sex": "T", "citizen": "TOTAL"},
+    "spr_exp_ffa": {"spdep": "SPR", "spdepm": "TOTAL", "spscheme": "TOTAL",
+                    "unit": "PC_GDP"},
+    "demo_pjanind": {"indic_de": "PC_Y0_17"},
+    "demo_find": {"indic_de": "TOTFERRT"},
+}
+
+
 def find(code: str) -> Dataset | None:
     for d in SEED_DATASETS:
         if d.code == code:

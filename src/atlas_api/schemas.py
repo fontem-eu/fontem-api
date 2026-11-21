@@ -121,6 +121,11 @@ class DatasetSummary(BaseModel):
     time_min: datetime | None = None
     time_max: datetime | None = None
     value_kind: str | None = None
+    # The slice the map opens on, as {dimension: code}, where the richest
+    # slice is not the one a reader means (children's poverty is about
+    # age Y_LT18 in %, not everyone in thousands). Partial: dimensions it
+    # leaves out are the picker's to choose. None for most datasets.
+    headline: dict[str, str] | None = None
 
 
 # ── Observations ────────────────────────────────────────────────────

@@ -40,6 +40,9 @@ CATALOGUE_TOC = (
     "https://ec.europa.eu/eurostat/api/dissemination/catalogue/toc/txt"
 )
 
+#: dim_labels key holding the dimensions' own names, {dim: name}.
+DIMENSION_NAMES_KEY = "_dims"
+
 
 @dataclass(frozen=True)
 class DatasetMetadata:
@@ -150,13 +153,21 @@ class EurostatSource:
             upstream_modified = datetime.now(timezone.utc)
         dim_ids = list(data.get("id", []))
         dim_labels: dict[str, dict[str, str]] = {}
+        names: dict[str, str] = {}
         for dim in dim_ids:
             if dim in ("freq", "time"):
                 continue
-            cat = data.get("dimension", {}).get(dim, {}).get("category", {})
-            labels = cat.get("label") or {}
+            meta = data.get("dimension", {}).get(dim, {})
+            labels = meta.get("category", {}).get("label") or {}
             if labels:
                 dim_labels[dim] = {str(k): str(v) for k, v in labels.items()}
+            if meta.get("label"):
+                names[dim] = str(meta["label"])
+        # The dimensions' own names ("rskpovth" is "Poverty threshold"),
+        # under a key no Eurostat dimension has, so the Atlas can name
+        # each slice control.
+        if names:
+            dim_labels[DIMENSION_NAMES_KEY] = names
         return DatasetMetadata(
             code=code,
             label=data.get("label", ""),

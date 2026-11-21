@@ -626,3 +626,24 @@ def test_oecd_and_tax_observatory_datasets_use_their_clients(source, client):
         (result,) = sync_many(["x"])
     assert result.status == "success"
     src.iter_observations.assert_called_once()
+
+
+def test_sync_stores_the_best_coverage_after_rewriting_availability():
+    """The Atlas catalog reads a dataset's best year coverage from
+    dataset_stats instead of taking MAX over the availability table per
+    request, so the sync stores it right after the rewrite."""
+    src = MagicMock()
+    src.fetch_metadata.return_value = _meta()
+    src.iter_observations.return_value = iter([_obs(3)])
+    db = MagicMock()
+    db.get_dataset.return_value = _ds()
+    db.last_successful_run.return_value = (None, None)
+    db.bulk_upsert_observations.return_value = (3, 0)
+    order = []
+    db.recompute_year_availability.side_effect = lambda *a, **k: order.append("availability") or 7
+    db.refresh_max_availability.side_effect = lambda code: order.append(("best", code)) or 1
+
+    result = EurostatLoader(src, db).sync("demo_test")
+
+    assert result.status == "success"
+    assert order == ["availability", ("best", "demo_test")]

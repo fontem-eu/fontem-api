@@ -21,7 +21,13 @@ HTTP fetching the bulk TSV, not the Postgres write.
 # Inside `connect()`, pylint infers the @contextmanager generator return as a
 # `Class 'value'` instead of a psycopg.Connection, hence the spurious no-member
 # (E1101) on commit/rollback/close.
+#
+# One method per repo verb, each mostly SQL, all in one place by design (the
+# public-methods note above): the module passed 1000 lines with the stored
+# best coverage (2026-11-21), and splitting the class would scatter the
+# schema's one source of truth. Hence too-many-lines (C0302).
 # pylint: disable=too-many-instance-attributes,too-many-public-methods,too-many-arguments,no-member
+# pylint: disable=too-many-lines
 from __future__ import annotations
 
 import json
@@ -655,6 +661,48 @@ class StatsDatabase:
                 )
                 """,
             )
+            cur.execute(
+                """
+                ALTER TABLE fontem_stats.dataset_stats
+                    ADD COLUMN IF NOT EXISTS max_availability_pct double precision
+                """,
+            )
+
+    def refresh_max_availability(self, dataset_code: str | None = None) -> int:
+        """Store a dataset's best year coverage on its dataset_stats row.
+
+        The Atlas catalog shows it for every dataset on every load, and
+        taking MAX over dataset_year_availability there read 417k pages
+        (3.3 GB) per request on prod: about a minute from a cold disk. So
+        the sync keeps it, right after it rewrites the availability rows.
+        One dataset, or every dataset (None: the one-off backfill).
+        Returns the number of dataset_stats rows updated.
+        """
+        with self.connect() as conn, conn.cursor() as cur:
+            if dataset_code is not None:
+                cur.execute(
+                    """
+                    UPDATE fontem_stats.dataset_stats
+                    SET max_availability_pct = (
+                        SELECT max(availability_pct)
+                        FROM fontem_stats.dataset_year_availability
+                        WHERE dataset_code = %s)
+                    WHERE dataset_code = %s
+                    """,
+                    (dataset_code, dataset_code),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE fontem_stats.dataset_stats s
+                    SET max_availability_pct = a.best
+                    FROM (SELECT dataset_code, max(availability_pct) AS best
+                          FROM fontem_stats.dataset_year_availability
+                          GROUP BY dataset_code) a
+                    WHERE s.dataset_code = a.dataset_code
+                    """,
+                )
+            return cur.rowcount or 0
 
     def recompute_dataset_stats(self, dataset_code: str) -> int:
         """Recompute the dataset-level aggregate row for one dataset.

@@ -226,6 +226,24 @@ def cmd_recompute_dataset_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_refresh_max_availability(args: argparse.Namespace) -> int:
+    """Store every dataset's best year coverage on dataset_stats at once.
+
+    The one-off backfill for the column the Atlas catalog reads; after it
+    each sync keeps its own dataset's value. One pass over
+    dataset_year_availability (a few seconds warm, about a minute cold).
+    """
+    db = StatsDatabase()
+    db.migrate_dataset_stats()
+    codes = list(args.codes)
+    if codes:
+        n = sum(db.refresh_max_availability(code) for code in codes)
+    else:
+        n = db.refresh_max_availability()
+    print(f"summary: best coverage stored for {n} dataset(s)")
+    return 0
+
+
 def cmd_recompute_availability(args: argparse.Namespace) -> int:
     """One-shot backfill of `dataset_year_availability` from observations.
 
@@ -249,8 +267,10 @@ def cmd_recompute_availability(args: argparse.Namespace) -> int:
     lu_n = db.recompute_level_universe()
     print(f"  level_universe refreshed ({lu_n} level row(s))")
     total = 0
+    db.migrate_dataset_stats()
     for code in codes:
         n = db.recompute_year_availability(code)
+        db.refresh_max_availability(code)
         total += n
         print(f"  {code:24} {n:5} (level,slice,year) row(s)")
     print(f"summary: {len(codes)} dataset(s), {total} availability row(s) written")
@@ -325,6 +345,16 @@ def main(argv: list[str] | None = None) -> int:
         help="dataset codes (default: every registered dataset)",
     )
     p_avail.set_defaults(func=cmd_recompute_availability)
+
+    p_maxav = sub.add_parser(
+        "refresh-max-availability",
+        help="store each dataset's best year coverage for the Atlas catalog",
+    )
+    p_maxav.add_argument(
+        "codes", nargs="*",
+        help="dataset codes (default: every dataset, in one pass)",
+    )
+    p_maxav.set_defaults(func=cmd_refresh_max_availability)
 
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
