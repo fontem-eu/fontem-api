@@ -160,3 +160,17 @@ def test_a_template_that_pins_nodes_also_tolerates_their_taints():
         "these templates pin pods to nodes but never render tolerations, so "
         "they cannot schedule onto tainted nodes: " + ", ".join(offenders)
     )
+
+
+def test_the_stats_postgres_gets_the_settings_its_values_name():
+    """Until 2026-11-21 nothing rendered values pgConfig: prod's
+    shared_buffers "512MB" never reached Postgres, which ran on the image's
+    128MB. The image ignores conf.d, so each setting has to be a `-c`
+    argument, and the defaults must stay empty so an env that sets nothing
+    keeps the image's postgresql.conf."""
+    template = pathlib.Path(
+        "deployment-stats/templates/statefulset.yaml").read_text(encoding="utf-8")
+    assert "range $name, $value := .Values.pgConfig" in template
+    assert 'printf "%s=%v" $name $value' in template
+    values = pathlib.Path("deployment-stats/values.yaml").read_text(encoding="utf-8")
+    assert re.search(r"^pgConfig: \{\}$", values, re.M)

@@ -113,11 +113,8 @@ spec:
             # hypopg itself doesn't need preloading.
             - -c
             - shared_preload_libraries=timescaledb,pg_stat_statements,auto_explain,pg_qualstats
-            # Memory + connections — keep the chart's default values
-            # in lockstep with values.yaml's pgConfig.* (omitted here:
-            # the timescaledb-ha image already picks reasonable
-            # defaults from postgresql.conf, our custom settings only
-            # override what we want different).
+            # Memory + connections come from values pgConfig, rendered
+            # at the end of this list.
             # I/O timing — splits CPU vs disk read time in stats.
             - -c
             - track_io_timing=on
@@ -155,6 +152,11 @@ spec:
             - auto_explain.log_format=json
             - -c
             - auto_explain.sample_rate=1.0
+            # The env's memory and connection settings (values pgConfig).
+            {{- range $name, $value := .Values.pgConfig }}
+            - -c
+            - {{ printf "%s=%v" $name $value | quote }}
+            {{- end }}
           ports:
             - name: postgres
               containerPort: 5432
@@ -176,6 +178,10 @@ spec:
             - name: init-sql
               mountPath: /docker-entrypoint-initdb.d
               readOnly: true
+            {{- if .Values.shmSize }}
+            - name: dshm
+              mountPath: /dev/shm
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           livenessProbe:
@@ -194,6 +200,12 @@ spec:
         - name: init-sql
           configMap:
             name: fontem-stats-init-sql
+        {{- if .Values.shmSize }}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.shmSize }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

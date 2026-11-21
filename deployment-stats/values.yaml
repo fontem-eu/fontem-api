@@ -44,20 +44,19 @@ resources:
     cpu: 500m
     memory: 768Mi
 
-# Postgres tunables; mounted as postgresql.conf via ConfigMap. Kept
-# tiny on purpose — the workload is bulk inserts + occasional aggregate
-# scans, not high-concurrency OLTP.
-pgConfig:
-  shared_buffers: "128MB"
-  work_mem: "8MB"
-  maintenance_work_mem: "64MB"
-  effective_cache_size: "384MB"
-  max_connections: "50"
-  # WAL settings — small DB, infrequent writes, recovery time not
-  # critical (this is derivative data; we can rebuild from Eurostat).
-  wal_level: "minimal"
-  max_wal_senders: "0"
-  archive_mode: "off"
+# Postgres settings, each passed as `-c name=value` on the postgres
+# command line (the timescaledb-ha image ignores conf.d). Empty here: an
+# env gets the image's postgresql.conf (shared_buffers 128MB, work_mem
+# 4MB) unless its values set more. Until 2026-11-21 this map was never
+# rendered at all, so prod's "512MB" was never applied and the stats
+# store ran on 128MB of buffers (fontem-api #670 has the cost of that).
+pgConfig: {}
+
+# Size of a memory-backed /dev/shm for parallel queries' shared memory
+# (dynamic_shared_memory_type posix). Unset: the container default, 64MB,
+# which a parallel hash over a large work_mem can run out of. Counts
+# against the memory limit while in use.
+shmSize: ""
 
 # Database / role / extensions installed on first boot. The image runs
 # any SQL files in /docker-entrypoint-initdb.d/ exactly once on a fresh
