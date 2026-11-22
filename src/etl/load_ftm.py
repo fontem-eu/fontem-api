@@ -169,6 +169,10 @@ class Profile:
     #: Load only the legal entities that own, control or direct another:
     #: a register's other companies add nodes and no relationship.
     only_linked: bool = False
+    #: Where a legal entity's VAT number is this prefix + its register
+    #: number (Latvia: LV + the 11-digit code), the derived VAT finds a
+    #: company another source holds only by VAT. Lookup only: never stored.
+    vat_prefix: str | None = None
 
 
 PROFILES: dict[str, Profile] = {
@@ -177,6 +181,9 @@ PROFILES: dict[str, Profile] = {
     "lv_business_register": Profile(
         country="LVA",
         only_linked=True,
+        # 53 of the 16,430 companies the first shared run minted had a VAT
+        # twin (LV + register number), 34 of them later fuzzy-linked.
+        vat_prefix="LV",
         person_forms=frozenset({
             "Individuālais komersants", "Individuālais uzņēmums", "Zemnieku saimniecība",
             "Zvejnieku saimniecība", "Ģimenes uzņēmums",
@@ -434,10 +441,24 @@ def mint(org: Org) -> tuple[str, str]:
     return gmr_id.from_name("XX", f"ftm:{org.ftm_id}"), "new_ftm_id"
 
 
-def resolve_org(org: Org, *, resolver=None,
-                client: httpx.Client | None = None) -> Resolved:
+def vat_hint(org: Org, profile: Profile) -> str | None:
+    """The VAT number a register entry implies, where the profile says the
+    country derives it from the register number; None otherwise."""
+    if (profile.vat_prefix and not org.vat and org.registered_as
+            and org.country == profile.country):
+        return canon_vat(profile.vat_prefix + org.registered_as)
+    return None
+
+
+def resolve_org(org: Org, *, resolver=None, client: httpx.Client | None = None,
+                derived_vat: str | None = None) -> Resolved:
     """An existing company via /resolve, else a minted id. Fuzzy
-    candidates are never taken; exact twins go to the LEI-bearing node."""
+    candidates are never taken; exact twins go to the LEI-bearing node.
+
+    ``derived_vat`` is asked only when the plain lookup would mint, and only
+    a VAT match is taken from it. Asked first, it would outrank the register
+    number and move a company this loader minted on an earlier run (found by
+    its register number) to the VAT node, stranding the earlier edges."""
     resolver = resolver or resolve_entity
     result = resolver(entity_type="Company", name=org.name, country=org.country,
                       lei=org.lei, vat=org.vat, registered_as=org.registered_as,
@@ -449,6 +470,12 @@ def resolve_org(org: Org, *, resolver=None,
     if exact:
         pick = next((c for c in exact if c.lei), exact[0])
         return Resolved(pick.gmr_id, f"{pick.tier}_twins", False)
+    if derived_vat and result is not None:
+        hinted = resolver(entity_type="Company", name=org.name, country=org.country,
+                          vat=derived_vat, client=client)
+        if (hinted is not None and hinted.hint == "matched" and hinted.match is not None
+                and hinted.match.tier == "vat"):
+            return Resolved(hinted.match.gmr_id, "vat_from_register", False)
     gid, tier = mint(org)
     return Resolved(gid, tier + ("_unresolved" if result is None else ""), True)
 
@@ -504,7 +531,8 @@ def resolve_orgs(entities, wanted: set[str] | None, profile: Profile, *,
             continue
         org = org_from_entity(entity, profile)
         orgs.append(org)
-        resolved.append(resolve_org(org, resolver=resolver, client=client))
+        resolved.append(resolve_org(org, resolver=resolver, client=client,
+                                    derived_vat=vat_hint(org, profile)))
         if len(orgs) % 5000 == 0:
             logger.info("  %d companies resolved (%.0f/s)", len(orgs),
                         len(orgs) / max(time.time() - t0, 1e-6))

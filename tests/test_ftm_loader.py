@@ -228,6 +228,50 @@ class TestIdentity:
     def test_unreachable_resolver_is_marked(self):
         assert ftm.resolve_org(_org(), resolver=lambda **_: None).tier == "new_name_unresolved"
 
+    def test_a_latvian_register_number_implies_its_vat(self):
+        lv = ftm.PROFILES["lv_business_register"]
+        assert ftm.vat_hint(_org(registered_as="40003353498"), lv) == "LV40003353498"
+        assert ftm.vat_hint(_org(registered_as="40003353498", vat="LV1"), lv) is None
+        assert ftm.vat_hint(_org(registered_as="40003353498", country="EST"), lv) is None
+        assert ftm.vat_hint(_org(), lv) is None
+        assert ftm.vat_hint(_org(registered_as="40003353498"), ftm.Profile()) is None
+
+    def test_the_derived_vat_finds_a_company_held_only_by_vat(self):
+        calls = []
+
+        def resolver(**kw):
+            calls.append(kw)
+            if kw.get("vat") == "LV40003353498":
+                return _result("matched", _match("vat-node", "vat"))
+            return _result("no_match")
+        res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
+                              derived_vat="LV40003353498")
+        assert (res.gmr_id, res.tier, res.created) == ("vat-node", "vat_from_register", False)
+        assert calls[0].get("vat") is None and len(calls) == 2
+        # The derived number is a lookup only: it never reaches a minted id.
+        assert ftm.mint(_org(registered_as="40003353498"))[1] == "new_national_id"
+
+    def test_the_register_number_outranks_the_derived_vat(self):
+        # A company an earlier run minted by register number keeps its node:
+        # asking the derived VAT first would move its edges to a VAT twin.
+        calls = []
+
+        def resolver(**kw):
+            calls.append(kw)
+            return _result("matched", _match("minted-earlier", "registered_as"))
+        res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
+                              derived_vat="LV40003353498")
+        assert res.gmr_id == "minted-earlier" and len(calls) == 1
+
+    def test_only_a_vat_match_is_taken_from_the_derived_lookup(self):
+        def resolver(**kw):
+            if kw.get("vat"):
+                return _result("matched", _match("same-name", "name_country"))
+            return _result("no_match")
+        res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
+                              derived_vat="LV40003353498")
+        assert res.created and res.tier == "new_national_id"
+
 
 class TestEmit:
     def test_new_companies_then_edges_and_every_payload_validates(self):
