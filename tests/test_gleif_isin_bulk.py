@@ -123,6 +123,32 @@ def test_load_isin_mapping_target_empty_short_circuits(monkeypatch):
     spy.assert_not_called()
 
 
+def test_load_isin_owners_keeps_every_issuer_of_the_target_isins(tmp_path, monkeypatch):
+    zp = _write_zip(tmp_path, [("L1", "I1"), ("L2", "I1"), ("L1", "I2"), ("L3", "I3")])
+    monkeypatch.setattr(_gleif_isin_bulk, "fetch_latest_zip",
+                        lambda cache_dir=None, http_client=None: zp)
+    assert _gleif_isin_bulk.load_isin_owners({"I1", "I2", "I9"}) == {
+        "I1": frozenset({"L1", "L2"}), "I2": frozenset({"L1"})}
+
+
+def test_load_isin_owners_empty_cohort_does_not_fetch(monkeypatch):
+    spy = MagicMock(side_effect=AssertionError("must not fetch"))
+    monkeypatch.setattr(_gleif_isin_bulk, "fetch_latest_zip", spy)
+    assert not _gleif_isin_bulk.load_isin_owners(set())
+
+
+@pytest.mark.parametrize(("isin", "lei", "expected"), [
+    ("GB0002869419", "969500MOCLNQFNZN0D63", True),    # Big Yellow's ISIN, Bouygues' LEI
+    ("GB0002869419", "213800W7Q4V2ZI8LIW31", False),   # Big Yellow's own
+    ("US0000000000", "969500MOCLNQFNZN0D63", False),   # GLEIF does not know the ISIN
+    ("GB0002869419", None, False),                     # company has no LEI
+    (None, "969500MOCLNQFNZN0D63", False),
+])
+def test_owned_elsewhere(isin, lei, expected):
+    owners = {"GB0002869419": frozenset({"213800W7Q4V2ZI8LIW31"})}
+    assert _gleif_isin_bulk.owned_elsewhere(isin, lei, owners) is expected
+
+
 # ── fetch_latest_zip ──────────────────────────────────────────────
 
 
