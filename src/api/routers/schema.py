@@ -19,6 +19,8 @@ import time
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException
+from neo4j import Query
+from neo4j.exceptions import Neo4jError
 
 from src.api.agent_tools import agent_tool
 from src.data.graph.neo4j_client import Neo4jClient
@@ -31,10 +33,18 @@ router = APIRouter(prefix="/schema", tags=["schema"])
 #: labels and edge types change on deploy timescales, only the counts drift.
 CACHE_TTL_SECONDS = 6 * 3600
 
-#: How many relationship instances to sample when deriving endpoint labels.
-#: One would miss types that connect several label pairs; a full scan of a
-#: multi-million-edge type timed out a shell session while this was designed.
-_ENDPOINT_SAMPLE = 25
+#: How many relationship instances to sample per (label, edge type) when
+#: deriving endpoint labels. The labels an edge type leaves from come from
+#: the count store first, so every source label is sampled on its own: one
+#: sample per edge type (25 edges, until 2026-11) saw only the commonest
+#: pair, and the assistant never learned that a Disclosure is FILED_BY its
+#: Company because the first 25 FILED_BY edges were a lobbyist's.
+_ENDPOINT_SAMPLE = 3
+
+#: A sample that runs longer than this is skipped rather than waited for; the
+#: count store already said the pattern exists. The whole pass took 4 s on
+#: the shared graph (2026-11-22).
+_SAMPLE_TIMEOUT_S = 5.0
 
 #: How many nodes to sample per label for the property-key union.
 _KEY_SAMPLE = 5
@@ -104,6 +114,16 @@ CONVENTIONS = (
     "over time, sum only today's 27 (reporter <> 'GBR'), and note the "
     "jump in 1999. The Soviet Union is partner 'SUN' until 1992, then "
     "'RUS'; other former partners: 'DDR', 'CSK', 'YUG', 'SCG'.",
+    # The money that is not a contract. A Disclosure's figures are
+    # detail_* properties, not value_eur, and the model looked for value_eur.
+    "Public money other than contracts is a (Disclosure {system}) "
+    "-[:FILED_BY]->(Company), its figures in detail_* properties: system "
+    "'eu-rrf' is the EU Recovery Fund's 100 largest recipients per member "
+    "state (amount in detail_amount_eur, country in detail_country, "
+    "export date in detail_snapshot_date); 'eu-cohesion' is a Kohesio "
+    "cohesion beneficiary. Both reach their fund as (Disclosure)"
+    "-[:UNDER_PROGRAMME]->(Programme)-[:FINANCED_BY]->(Fund {label}); "
+    "the RRF fund is labelled 'Recovery and Resilience Facility'.",
 )
 
 _cache: dict = {"at": 0.0, "payload": None}
@@ -122,6 +142,35 @@ def _narrowest(node_labels: list[str], counts: dict[str, int]) -> str:
     if not node_labels:
         return "?"
     return min(node_labels, key=lambda label: counts.get(label, 0))
+
+
+def _endpoint_pairs(session, rel: str, labels: list[str],
+                    counts: dict[str, int]) -> set[tuple[str, str]]:
+    """Every (from, to) label pair the edge type connects, named narrowest.
+
+    The count store says, in O(1), which labels the edge type leaves from.
+    Each of those is sampled twice: any node, and nodes carrying only that
+    label. The second matters where most nodes of a label also carry a
+    narrower one: 280k Disclosures are also CohesionProject or Lobbyist,
+    and the 2,678 Recovery Fund disclosures that are only Disclosure never
+    came up in a sample of the label.
+    """
+    pairs: set[tuple[str, str]] = set()
+    for label in labels:
+        row = session.run(
+            f"MATCH (a:`{label}`)-[:`{rel}`]->() RETURN count(*) AS c").single()
+        if not row or not row["c"]:
+            continue
+        for only in ("", "WHERE size(labels(a)) = 1 "):
+            query = (f"MATCH (a:`{label}`)-[:`{rel}`]->(b) {only}"
+                     f"RETURN labels(a) AS f, labels(b) AS t LIMIT {_ENDPOINT_SAMPLE}")
+            try:
+                for sample in session.run(Query(query, timeout=_SAMPLE_TIMEOUT_S)):
+                    pairs.add((_narrowest(sample["f"], counts),
+                               _narrowest(sample["t"], counts)))
+            except Neo4jError:
+                continue  # too slow to sample; the pattern exists, the pair is unnamed
+    return pairs
 
 
 def _derive(client: Neo4jClient) -> dict:
@@ -159,13 +208,7 @@ def _derive(client: Neo4jClient) -> dict:
             count = session.run(
                 f"MATCH ()-[r:`{rel}`]->() RETURN count(r) AS c"
             ).single()["c"]
-            pairs = set()
-            for row in session.run(
-                    f"MATCH (a)-[:`{rel}`]->(b) "
-                    f"RETURN labels(a) AS f, labels(b) AS t "
-                    f"LIMIT {_ENDPOINT_SAMPLE}"):
-                pairs.add((_narrowest(row["f"], counts),
-                           _narrowest(row["t"], counts)))
+            pairs = _endpoint_pairs(session, rel, labels, counts)
             for f, t in sorted(pairs):
                 relationships.append({
                     "pattern": f"({f})-[:{rel}]->({t})",

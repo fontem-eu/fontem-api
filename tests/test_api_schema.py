@@ -34,14 +34,20 @@ _ANSWERS = (
     ("db.relationshipTypes", [{"relationshipType": "AWARDED_TO"}]),
     ("count(n)", [{"c": 42}]),
     ("count(r)", [{"c": 188}]),
+    ("count(*)", [{"c": 188}]),
     ("keys(n)", [{"k": ["name", "country"]}, {"k": ["name", "gmr_id"]}]),
     ("labels(a) AS f", [{"f": ["Contract"], "t": ["Company"]}]),
 )
 
 
+def _text(query) -> str:
+    """The Cypher of a plain string or of a neo4j.Query (which carries a timeout)."""
+    return getattr(query, "text", query)
+
+
 def _handler(query, **_):
     for marker, rows in _ANSWERS:
-        if marker in query:
+        if marker in _text(query):
             return _Result(rows)
     return _Result([])
 
@@ -87,7 +93,8 @@ def test_an_edge_names_the_specific_label_not_the_shared_base():
     # assistant every trade edge pointed at (TaxonomyCode).
     counts = {"TradeFlow": 15_000_000, "TaxonomyCode": 13_000, "Country": 246}
 
-    def handler(query, **_):
+    def handler(query, **_):  # pylint: disable=too-many-return-statements
+        query = _text(query)
         if "db.labels" in query:
             return _Result([{"label": label} for label in sorted(counts)])
         if "db.relationshipTypes" in query:
@@ -97,6 +104,8 @@ def test_an_edge_names_the_specific_label_not_the_shared_base():
             return _Result([{"c": counts[label]}])
         if "count(r)" in query:
             return _Result([{"c": 15_000_000}])
+        if "count(*)" in query:
+            return _Result([{"c": 15_000_000 if "TradeFlow" in query else 0}])
         if "labels(a) AS f" in query:
             return _Result([{"f": ["TradeFlow"],
                              "t": ["TaxonomyCode", "Country"]}])
@@ -108,6 +117,73 @@ def test_an_edge_names_the_specific_label_not_the_shared_base():
     cleanup_dishka()
     assert [r["pattern"] for r in resp.json()["relationships"]] == [
         "(TradeFlow)-[:WITH_PARTNER]->(Country)"]
+
+
+def test_a_label_mostly_shared_with_a_narrower_one_keeps_its_own_pattern():
+    # 280k Disclosures are also CohesionProject or Lobbyist; the 2,678
+    # Recovery Fund disclosures are only Disclosure. One sample per edge
+    # type saw the lobbyists' FILED_BY and never the Disclosure's, so the
+    # assistant was not told that (Disclosure)-[:FILED_BY]->(Company).
+    counts = {"Company": 3_700_000, "Disclosure": 282_000, "Lobbyist": 17_000}
+
+    def handler(query, **_):  # pylint: disable=too-many-return-statements
+        query = _text(query)
+        if "db.labels" in query:
+            return _Result([{"label": label} for label in sorted(counts)])
+        if "db.relationshipTypes" in query:
+            return _Result([{"relationshipType": "FILED_BY"}])
+        if "count(n)" in query:
+            return _Result([{"c": counts[query.split("`")[1]]}])
+        if "count(r)" in query:
+            return _Result([{"c": 270_000}])
+        if "count(*)" in query:
+            return _Result([{"c": 0 if "(a:`Company`)" in query else 270_000}])
+        if "labels(a) AS f" in query:
+            if "size(labels(a)) = 1" in query:
+                rows = [] if "(a:`Lobbyist`)" in query else [
+                    {"f": ["Disclosure"], "t": ["Company"]}]
+            else:
+                rows = [{"f": ["Disclosure", "Lobbyist"], "t": ["Company"]}]
+            return _Result(rows)
+        return _Result([])
+
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient(handler))
+    resp = client.get("/schema/graph")
+    cleanup_dishka()
+    assert [r["pattern"] for r in resp.json()["relationships"]] == [
+        "(Disclosure)-[:FILED_BY]->(Company)",
+        "(Lobbyist)-[:FILED_BY]->(Company)",
+    ]
+
+
+def test_a_sample_that_times_out_is_skipped_not_fatal():
+    from neo4j.exceptions import ClientError  # pylint: disable=import-outside-toplevel
+
+    def handler(query, **_):
+        if "labels(a) AS f" in _text(query) and "(a:`Contract`)" in _text(query) \
+                and "size(labels(a))" in _text(query):
+            raise ClientError("The transaction has been terminated (timeout)")
+        return _handler(query)
+
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient(handler))
+    resp = client.get("/schema/graph")
+    cleanup_dishka()
+    assert resp.status_code == 200
+    assert [r["pattern"] for r in resp.json()["relationships"]] == [
+        "(Contract)-[:AWARDED_TO]->(Company)"]
+
+
+def test_the_conventions_say_where_disclosure_money_lives():
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient())
+    conventions = " ".join(client.get("/schema/graph").json()["conventions"])
+    cleanup_dishka()
+    assert "detail_amount_eur" in conventions
+    assert "'eu-rrf'" in conventions
+    assert "(Disclosure)-[:UNDER_PROGRAMME]->(Programme)-[:FINANCED_BY]->(Fund" \
+        in conventions.replace('"', "")
 
 
 def test_conventions_lead_the_payload():
