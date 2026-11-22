@@ -21,6 +21,7 @@ from src.analysis.person_data_source import PersonDataSource
 from src.api import graph_schema
 from src.api.lang import authority_name_expr, safe_lang
 from src.api.listed_companies import ListedCompanies
+from src.data.graph.identity import authority_twin
 from src.data.graph.wikidata_link import linked_qid
 from src.data.graph.neo4j_client import Neo4jClient
 from src.services.ted_lookup import (
@@ -201,6 +202,7 @@ def company_profile(
             gid=gmr_id,
         ).data()
         wikidata_qid = linked_qid(session, "Company", gmr_id)
+        twin_authority_id = authority_twin(session, gmr_id)
         if group_data and len(group_data) > 1:
             group = {
                 "root_name": group_data[0]["root_name"],
@@ -231,6 +233,10 @@ def company_profile(
         "group": group,
         # The Wikidata item this company is; facts at /wikidata/{qid}.
         "wikidata_qid": wikidata_qid,
+        # Set when this record is one public body with an :Authority
+        # (SAME_AS across the labels): the class is an authority, and its
+        # page is /authority/<authority_id> (fontem/gitops#765).
+        "authority_id": twin_authority_id,
     }
 
 

@@ -73,3 +73,24 @@ def identity_class(
         f"relationshipFilter: '{SAME_AS}', maxLevel: -1"
         f"}}) YIELD node AS {out} "
     )
+
+
+def authority_twin(session, gmr_id: str) -> str | None:
+    """The :Authority in this company's identity class, if there is one.
+
+    A public body the Recovery Fund lists as a recipient is a :Company
+    there and an :Authority in TED; the consolidator's
+    exact_name_country_company_authority rule asserts the two SAME_AS, and
+    the owner's model is that the class is then an authority
+    (fontem/gitops#765). The company profile says which, so a reader
+    landing on the company record is sent to the authority's page. Of
+    several, the one that awarded the most contracts.
+    """
+    record = session.run(
+        identity_class("Company", "gmr_id")
+        + "WITH me WHERE me:Authority "
+        "RETURN me.authority_id AS authority_id "
+        "ORDER BY COUNT { (me)-[:AWARDED]->() } DESC, me.authority_id LIMIT 1",
+        gid=gmr_id,
+    ).single()
+    return record.get("authority_id") if record else None

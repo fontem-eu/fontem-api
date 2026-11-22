@@ -64,7 +64,7 @@ def test_page_query_counts_every_rank_type_and_pages_by_key():
     assert "ORDER BY n.gmr_id LIMIT $page" in q
     for i, t in enumerate(sr.RANK_TYPES):
         assert f"COUNT {{ (n)-[:{t}]-() }} AS c{i}" in q
-    assert "[(n)-[:SAME_AS]-(m) WHERE m:Company" in q
+    assert "[(n)-[:SAME_AS]-(m) WHERE m:Company OR m:Authority" in q
     # Bookkeeping edges never count.
     for t in ("LOCATED_IN", "SAME_AS_CANDIDATE", "NOT_SAME_AS"):
         assert f":{t}]" not in q

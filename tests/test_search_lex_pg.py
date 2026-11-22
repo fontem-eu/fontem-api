@@ -418,6 +418,33 @@ def test_a_wikidata_item_is_one_result_with_its_entity_and_ranks_with_it(db):
     assert got.index("big") < got.index("small")
 
 
+def test_a_public_body_under_two_labels_is_one_result_shown_as_the_authority(db):
+    """The Recovery Fund lists a region as a :Company recipient; TED holds
+    it as an :Authority; the consolidator asserts them SAME_AS
+    (fontem/gitops#765). One result, and it is the authority even when the
+    company record scores higher."""
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _put(conn, "company", "reg-c", "Region Auvergne-Rhone-Alpes", country="FRA",
+             vec=(0, 1, 0))
+        _put(conn, "authority", "reg-a", "Region Auvergne-Rhone-Alpes (Conseil)",
+             country="FRA", vec=(0, 1, 0))
+        _put(conn, "company", "solo", "Rhone Logistics", country="FRA", vec=(0, 1, 0))
+    sr.backfill(db, chunk_blocks=100, max_minutes=5)
+    _rank_with(db, {
+        ("Company", None): [
+            _rec("reg-c", {"FILED_BY": 1, "AWARDED_TO": 40}, same_as=["authority:reg-a"]),
+            _rec("solo", {"AWARDED_TO": 1}),
+        ],
+        ("Authority", None): [_rec("reg-a", {"AWARDED": 900}, same_as=["company:reg-c"])],
+    })
+    got = [i for _, i in _search(db, search_lex.SQL_LEXICAL_ONLY, q="auvergne rhone alpes")]
+    assert "reg-a" in got and "reg-c" not in got
+    # A cluster without an authority is unchanged: its best record.
+    got = [i for _, i in _search(db, search_lex.SQL_LEXICAL_ONLY, q="rhone")]
+    assert "solo" in got and got.index("reg-a") < got.index("solo")
+
+
 # ── A vector index per type ──────────────────────────────────────────
 
 
