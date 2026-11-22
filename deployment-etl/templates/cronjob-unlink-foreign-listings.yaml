@@ -1,0 +1,19 @@
+{{- /*
+  Withdraws companies' links to listings of instruments GLEIF assigns to
+  another issuer (src/etl/unlink_foreign_listings.py): load_openfigi used
+  to list companies on every venue of someone else's instrument. Weekly,
+  after etl-openfigi (Monday 08:00, 2 h deadline). Streams GLEIF's
+  ISIN-to-LEI file (~30 MB zip) like load_openfigi does.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-unlink-foreign-listings"
+      "schedule"        "30 10 * * 1"
+      "module"          "src.etl.unlink_foreign_listings"
+      "args"            (list)
+      "deadlineSeconds" 3600
+      "cpuRequest"      "100m"
+      "cpuLimit"        "1"
+      "memRequest"      "512Mi"
+      "memLimit"        "1536Mi"
+      "Values"          .Values
+      "Release"         .Release) -}}

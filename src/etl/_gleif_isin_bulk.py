@@ -273,9 +273,42 @@ def load_isin_mapping(
     return mapping
 
 
+def load_isin_owners(
+    target_isins: set[str],
+    cache_dir: str | None = None,
+    http_client: httpx.Client | None = None,
+) -> dict[str, frozenset[str]]:
+    """Build ``{isin: {lei, ...}}`` for the ISINs we care about: the
+    issuers GLEIF assigns each ISIN to. An ISIN GLEIF does not know is
+    absent, which says nothing either way about who issued it.
+
+    ``target_isins=set()`` short-circuits: no I/O, ``{}`` returned."""
+    if not target_isins:
+        return {}
+    zip_path = fetch_latest_zip(cache_dir, http_client)
+    owners: dict[str, set[str]] = {}
+    for lei, isin in stream_pairs(zip_path):
+        if isin in target_isins:
+            owners.setdefault(isin, set()).add(lei)
+    logger.info("GLEIF ISIN-LEI owners: %d of %d ISINs known",
+                len(owners), len(target_isins))
+    return {isin: frozenset(leis) for isin, leis in owners.items()}
+
+
+def owned_elsewhere(isin: str | None, lei: str | None,
+                    owners: dict[str, frozenset[str]]) -> bool:
+    """True when GLEIF assigns ``isin`` to issuers and ``lei`` is not one
+    of them: the instrument is someone else's. Unknown ISIN or LEI: False."""
+    if not isin or not lei or isin not in owners:
+        return False
+    return lei not in owners[isin]
+
+
 __all__ = [
     "LATEST_URL",
     "fetch_latest_zip",
     "load_isin_mapping",
+    "load_isin_owners",
+    "owned_elsewhere",
     "stream_pairs",
 ]

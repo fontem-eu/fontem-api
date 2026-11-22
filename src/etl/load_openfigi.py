@@ -774,6 +774,28 @@ def _process_batch(cfg, batch, id_to_company, api_key):
     return results
 
 
+def _drop_foreign_witnesses(
+    rows: list[dict], owners: dict[str, frozenset[str]],
+) -> tuple[list[dict], int]:
+    """Rows with the witness ISINs GLEIF assigns to another issuer
+    removed, and how many went. Witnesses are read back from the graph,
+    where the ticker-keyed Listings attached ISINs to whichever company
+    wrote last; asked about them, OpenFIGI lists the company on every
+    venue of someone else's instrument (Bouygues on Big Yellow's B9Y).
+    A row left without witnesses falls back to GLEIF's own ISINs."""
+    # pylint: disable=import-outside-toplevel
+    from ._gleif_isin_bulk import owned_elsewhere
+
+    out, dropped = [], 0
+    for row in rows:
+        witnesses = row.get("witness_isins") or []
+        kept = [i for i in witnesses
+                if not owned_elsewhere(i, row.get("lei"), owners)]
+        dropped += len(witnesses) - len(kept)
+        out.append({**row, "witness_isins": kept} if len(kept) < len(witnesses) else row)
+    return out, dropped
+
+
 def _run_mode_via_lei(  # pylint: disable=too-many-locals,too-many-branches,too-many-arguments,too-many-positional-arguments,too-many-statements
     mode: str, driver, log: EventLog, limit: int, api_key: str | None,
     bulk_isins_enabled: bool = True,
@@ -815,6 +837,14 @@ def _run_mode_via_lei(  # pylint: disable=too-many-locals,too-many-branches,too-
     logger.info("OpenFIGI tier: %s (batch=%d, sleep=%.2fs)",
                 "keyed" if api_key else "anonymous",
                 batch_size, sleep_s)
+
+    foreign = 0
+    witnesses = {i for r in rows for i in (r.get("witness_isins") or [])}
+    if bulk_isins_enabled and witnesses:
+        rows, foreign = _drop_foreign_witnesses(
+            rows, _gleif_isin_bulk.load_isin_owners(witnesses))
+        logger.info("  %s: %d witness ISINs dropped, GLEIF assigns them "
+                    "to another issuer", cfg["log_label"], foreign)
 
     # Build the GLEIF ISIN→LEI mapping from the daily bulk file
     # (~30 MB zip → 285 MB CSV → ~96 k LEIs total) so each LEI's ISIN
@@ -946,6 +976,7 @@ def _run_mode_via_lei(  # pylint: disable=too-many-locals,too-many-branches,too-
         "emitted": st["emitted"] + st["retired"],
         "errors": 0,
         "funds": st["funds"],
+        "foreign_witnesses": foreign,
     }
 
 
@@ -1044,11 +1075,10 @@ def load_openfigi(  # pylint: disable=too-many-arguments,too-many-positional-arg
         for lei_mode in ("lei", "lei-reeval"):
             if mode in (lei_mode, "both"):
                 rows = _MODES[lei_mode]["fetch"](driver, limit)
-                # Only LEIs without a witness ISIN need GLEIF — witness
-                # rows short-circuit before consulting the bulk mapping.
-                union_leis.update(
-                    r["lei"] for r in rows if not r.get("witness_isins")
-                )
+                # Every LEI: a row whose witness ISINs all belong to
+                # another issuer (_drop_foreign_witnesses) falls back
+                # to GLEIF's own ISINs for it.
+                union_leis.update(r["lei"] for r in rows)
         if union_leis:
             bulk_isins = _gleif_isin_bulk.load_isin_mapping(union_leis)
 
