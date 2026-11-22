@@ -92,13 +92,14 @@ def test_register_links_carry_what_they_mean():
     # only (Zucman Z1). Without the note a model reads "no OWNS edge" as
     # "nobody owns it", when the owner is simply a person the graph omits.
     def handler(query, **_):
+        query = _text(query)
         if "db.labels" in query:
             return _Result([{"label": "Company"}])
         if "db.relationshipTypes" in query:
             return _Result([{"relationshipType": "OWNS"}, {"relationshipType": "DIRECTOR_OF"}])
         if "count(n)" in query:
             return _Result([{"c": 10}])
-        if "count(r)" in query:
+        if "count(r)" in query or "count(*)" in query:
             return _Result([{"c": 5}])
         if "labels(a) AS f" in query:
             return _Result([{"f": ["Company"], "t": ["Company"]}])

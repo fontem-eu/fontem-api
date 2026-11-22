@@ -204,6 +204,25 @@ def _endpoint_pairs(session, rel: str, labels: list[str],
     return pairs
 
 
+def _relationships(session, rel_types: list[str], labels: list[str],
+                   counts: dict[str, int]) -> list[dict]:
+    """One entry per (from, to) pattern of each edge type, with its note."""
+    relationships = []
+    for rel in rel_types:
+        count = session.run(
+            f"MATCH ()-[r:`{rel}`]->() RETURN count(r) AS c"
+        ).single()["c"]
+        for f, t in sorted(_endpoint_pairs(session, rel, labels, counts)):
+            entry = {
+                "pattern": f"({f})-[:{rel}]->({t})",
+                "type": rel, "from": f, "to": t, "count": count,
+            }
+            if rel in RELATIONSHIP_NOTES:
+                entry["description"] = RELATIONSHIP_NOTES[rel]
+            relationships.append(entry)
+    return relationships
+
+
 def _derive(client: Neo4jClient) -> dict:
     """One pass over the graph's metadata, all queries bounded.
 
@@ -234,20 +253,7 @@ def _derive(client: Neo4jClient) -> dict:
                           "keys": sorted(keys)[:12]})
 
         counts = {n["label"]: n["count"] for n in nodes}
-        relationships = []
-        for rel in rel_types:
-            count = session.run(
-                f"MATCH ()-[r:`{rel}`]->() RETURN count(r) AS c"
-            ).single()["c"]
-            pairs = _endpoint_pairs(session, rel, labels, counts)
-            for f, t in sorted(pairs):
-                entry = {
-                    "pattern": f"({f})-[:{rel}]->({t})",
-                    "type": rel, "from": f, "to": t, "count": count,
-                }
-                if rel in RELATIONSHIP_NOTES:
-                    entry["description"] = RELATIONSHIP_NOTES[rel]
-                relationships.append(entry)
+        relationships = _relationships(session, rel_types, labels, counts)
 
     # Order is prompt design. Models weight what comes first, and the
     # first contrast run proved it the hard way: a 30B called this tool,
