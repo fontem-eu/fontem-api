@@ -14,6 +14,7 @@ import pandas as pd
 from ...analysis.gmr_data_source import FinancialDataSource, MarketSnapshot
 from ..north_america.local_edgar_fetcher import LocalEdgarFetcher
 from ..north_america.local_price_fetcher import LocalPriceFetcher
+from ..price_symbols import PriceSymbols
 from .neo4j_client import Neo4jClient
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,11 @@ class GraphDataSource(FinancialDataSource):
         neo4j_client: Neo4jClient,
         price_data_dir: str,
         edgar_data_dir: str | None = None,
+        esef_data_dir: str = "/esef-data/esef",
     ) -> None:
         self._neo4j = neo4j_client
         self._prices = LocalPriceFetcher(price_data_dir)
+        self._symbols = PriceSymbols(price_data_dir, esef_data_dir)
         self._edgar = None
         if edgar_data_dir:
             try:
@@ -151,6 +154,19 @@ class GraphDataSource(FinancialDataSource):
     ) -> pd.DataFrame:
         """Price history from NFS CSV."""
         return self._prices.get_history(ticker, period=period)
+
+    def price_symbol_for(self, gmr_id: str) -> tuple[str | None, str | None]:
+        """(Yahoo symbol, name) of the company's prices: the price
+        universe's choice by gmr_id, else the ESEF filer list by its LEI."""
+        with self._neo4j.session() as session:
+            row = session.run(
+                "MATCH (c:Company|InvestmentFund {gmr_id: $gid}) "
+                "RETURN c.lei AS lei, c.name AS name LIMIT 1",
+                gid=gmr_id,
+            ).single()
+        if row is None:
+            return None, None
+        return self._symbols.for_company(gmr_id, row["lei"]), row["name"]
 
     def get_market_snapshot(self, ticker: str) -> MarketSnapshot:
         """Company metadata from graph + price data from CSV."""

@@ -109,6 +109,12 @@ class FinancialDataSource(ABC):
     def search_tickers(self, query: str, limit: int = 10) -> list[dict]:
         """Search tickers by name, symbol, or keywords (case-insensitive)."""
 
+    def price_symbol_for(self, gmr_id: str) -> tuple[str | None, str | None]:
+        """(Yahoo symbol, name) of a company's prices, by its gmr_id.
+        Sources without a graph cannot answer: (None, None)."""
+        del gmr_id
+        return None, None
+
     @abstractmethod
     def get_data_source_name(self, ticker: str) -> str:
         """

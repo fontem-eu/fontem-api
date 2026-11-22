@@ -104,6 +104,7 @@ class DataSourceProvider(Provider):
             neo4j_client=neo4j,
             price_data_dir=os.environ.get("GMR_PRICE_DATA_DIR", "/edgar-data/prices"),
             edgar_data_dir=os.environ.get("GMR_EDGAR_LOCAL_DATA_DIR", "/edgar-data/full"),
+            esef_data_dir=os.environ.get("GMR_ESEF_DATA_DIR", "/esef-data/esef"),
         )
 
     @provide(scope=Scope.APP)

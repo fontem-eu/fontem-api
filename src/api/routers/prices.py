@@ -4,6 +4,9 @@ Price History Endpoint
 GET /{ticker}/prices
 
 Returns daily OHLCV price bars for a given ticker from local CSV files.
+The ticker may be a company's gmr_id, as a company page asks: it is read
+under the Yahoo symbol the price universe (or the ESEF filer list) files
+that company's prices under, and the response names that symbol.
 
 Query parameters:
   period — one of: 1m, 6m, 1y, 3y, 5y, all  (default: 1y)
@@ -21,6 +24,7 @@ A 404 is returned when no local price data exists for the ticker.
 from __future__ import annotations
 
 import logging
+import re
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException, Query
@@ -31,6 +35,10 @@ from src.api.schemas.prices import PriceBar, PricesResponse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Prices"])
+
+# A company page asks by gmr_id (search results link to /company/<gmr_id>).
+_GMR_ID = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
 # Maps the user-facing period strings to the LocalPriceFetcher period strings.
 _PERIOD_MAP: dict[str, str] = {
@@ -62,6 +70,9 @@ def _lookup_company(
     "/{ticker}/prices",
     response_model=PricesResponse,
     response_model_exclude_none=True,
+    responses={404: {"description": (
+        "No price data for the ticker, or no listed symbol for the company "
+        "the gmr_id names.")}},
     summary="OHLCV Price History",
     description=(
         "Returns daily OHLCV price bars for a given ticker from locally "
@@ -81,7 +92,17 @@ def get_prices(
     *,
     data_source: FromDishka[FinancialDataSource],
 ) -> PricesResponse:
-    """Return OHLCV price bars for a given ticker."""
+    """Return OHLCV price bars for a given ticker, or for a company's gmr_id."""
+    known_name = None
+    if _GMR_ID.match(ticker):
+        # The files are named by Yahoo symbol; a gmr_id never names one.
+        symbol, known_name = data_source.price_symbol_for(ticker.lower())
+        if not symbol:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No listed symbol with prices for company '{ticker}'",
+            )
+        ticker = symbol
     ticker = ticker.upper()
     internal_period = _PERIOD_MAP.get(period, "1y")
 
@@ -97,7 +118,10 @@ def get_prices(
             detail=f"No price data found for ticker '{ticker}'",
         )
 
-    name, exchange = _lookup_company(data_source, ticker)
+    if known_name:
+        name, exchange = known_name, None
+    else:
+        name, exchange = _lookup_company(data_source, ticker)
 
     bars = [
         PriceBar(
