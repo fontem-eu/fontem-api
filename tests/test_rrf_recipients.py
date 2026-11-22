@@ -382,3 +382,17 @@ def test_main_fetch_loads_and_records(monkeypatch, tmp_path):
     assert "UpsertDisclosure" in emitted
     marker = rrf.last_loaded(tmp_path)
     assert marker["file"] == export.name and marker["fingerprint"] == "fp"
+
+
+def test_an_unwritable_archive_fails_before_the_export(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        if __import__("os").access(locked, __import__("os").W_OK):
+            pytest.skip("running as a user that can write anywhere")
+        with pytest.raises(rrf.ArchiveNotWritable, match="owner 1000, group 65532, mode 2775"):
+            rrf.fetch_to_archive(locked / "rrf",
+                                 fetch=lambda p: pytest.fail("must not export first"))
+    finally:
+        locked.chmod(0o755)

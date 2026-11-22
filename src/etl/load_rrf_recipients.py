@@ -589,12 +589,38 @@ def record_loaded(archive: pathlib.Path, path: pathlib.Path, content: str,
     tmp.replace(archive / LOADED_MARKER)
 
 
+class ArchiveNotWritable(RuntimeError):
+    """The archive directory is missing and cannot be made, or is read-only."""
+
+
+def _check_writable(archive: pathlib.Path) -> None:
+    """Fail before the export, not after it, when the archive is unusable.
+
+    The edgar-data share's root belongs to uid 1000 and is not writable by
+    the ETL's uid 65532, so each job's directory there is made once by hand
+    (as lobbying/, petitions/, legislative/ and prices/ were): owner 1000,
+    group 65532, mode 2775. The first shared run on 2026-11-22 died on
+    exactly that, after the export had already been taken.
+    """
+    try:
+        archive.mkdir(parents=True, exist_ok=True)
+        probe = archive / ".write-probe"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        raise ArchiveNotWritable(
+            f"{archive} is not writable by uid {os.getuid()} ({exc.strerror}). Create it on the "
+            f"share as owner 1000, group 65532, mode 2775, like the other job directories "
+            f"there.") from exc
+
+
 def fetch_to_archive(archive: pathlib.Path, *, force: bool = False,
                      today: date | None = None, fetch=fetch_export
                      ) -> tuple[pathlib.Path | None, str]:
     """Export today's table into the archive. Returns (file, fingerprint);
     the file is None when its rows match the last load and ``force`` is off,
     in which case the export is not kept."""
+    _check_writable(archive)
     stamp = (today or date.today()).isoformat()
     incoming = archive / f".incoming-{stamp}.xlsx"
     fetch(incoming)
