@@ -3,6 +3,8 @@ edgartools
 
 # Data & analysis
 pandas
+# The RRF top-100 export is an .xlsx (load_rrf_recipients)
+openpyxl
 numpy
 # Eurostat Comext bulk files are 7z archives (load_eu_trade)
 py7zr
