@@ -8,6 +8,10 @@ Reads the two files the price pipeline maintains on NFS:
 * ``universe_graph.json`` — the graph-exported ticker universe
   (``etl-price-universe`` cron), i.e. what the platform *wants*
   covered.
+* ``universe_graph.stats.json`` — that export's own counts, including
+  the listed entities it skipped because none of their venues maps to
+  a Yahoo suffix. Those never reach the fetcher, so the index cannot
+  show them.
 
 The index parser is deliberately hand-rolled for the fetcher's flat
 two-level ``yaml.safe_dump`` output — PyYAML isn't a dependency of
@@ -83,6 +87,26 @@ def _classify_index(index: dict, today: date) -> dict:
             "never": never, "latest_overall": latest_overall}
 
 
+def _export_counts(data_dir: str) -> dict:
+    """Listed entities the universe export saw, and how many it skipped.
+    None before the first export that writes its counts."""
+    try:
+        with open(os.path.join(data_dir, "universe_graph.stats.json"),
+                  encoding="utf-8") as fh:
+            counts = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        counts = {}
+    entities = counts.get("entities")
+    skipped = counts.get("skipped_no_mappable_venue")
+    return {
+        "universe_entities": entities,
+        "universe_skipped": skipped,
+        "universe_skipped_ratio": (round(skipped / entities, 3)
+                                   if entities and skipped is not None
+                                   else None),
+    }
+
+
 def get_price_stats(data_dir: str, today: date | None = None) -> dict:
     """Freshness + coverage summary for the DQ dashboard and the
     dq-assert prices engine."""
@@ -125,6 +149,7 @@ def get_price_stats(data_dir: str, today: date | None = None) -> dict:
             round(covered / len(universe_symbols), 3)
             if universe_symbols else 0.0
         ),
+        **_export_counts(data_dir),
         "index_present": bool(index),
         "universe_present": bool(universe_symbols),
     }

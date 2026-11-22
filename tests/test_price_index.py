@@ -67,3 +67,24 @@ def test_stats_survive_missing_files(tmp_path: Path):
     assert stats["index_present"] is False
     assert stats["universe_present"] is False
     assert stats["fresh_ratio"] == 0.0
+
+
+def test_stats_carry_the_exports_skipped_share(tmp_path: Path):
+    """The export's skipped entities never reach the index, so the share
+    comes from the export's own counts (2026-11-21: 11,513 of 39,387)."""
+    _write(tmp_path, universe={"g1": {"ticker": "4IG.BD"}})
+    (tmp_path / "universe_graph.stats.json").write_text(json.dumps({
+        "entities": 39387, "symbols": 25605, "funds": 0,
+        "skipped_no_mappable_venue": 11513, "unmapped_venues": {"GW": 5671},
+    }), encoding="utf-8")
+    stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
+    assert stats["universe_entities"] == 39387
+    assert stats["universe_skipped"] == 11513
+    assert stats["universe_skipped_ratio"] == 0.292
+
+
+def test_stats_without_export_counts_say_so(tmp_path: Path):
+    _write(tmp_path, universe={"g1": {"ticker": "4IG.BD"}})
+    stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
+    assert stats["universe_entities"] is None
+    assert stats["universe_skipped_ratio"] is None

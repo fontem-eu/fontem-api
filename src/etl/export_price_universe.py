@@ -36,6 +36,9 @@ from neo4j import GraphDatabase
 
 logger = logging.getLogger(__name__)
 
+# The run's one-line outcome; src.etl._run_wrapper copies it into etl_run.
+LAST_SUMMARY: str | None = None
+
 # ── venue → Yahoo suffix ──────────────────────────────────────────
 #
 # MIC (ISO 10383) → Yahoo Finance suffix. Only venues whose Yahoo
@@ -132,6 +135,27 @@ def pick_symbol(listings: list[dict], unmapped: Counter) -> str | None:
     return _yahoo_symbol(ticker, suffix)
 
 
+def stats_path(output_path: str) -> str:
+    """Where the export's counts go: beside the universe file, never in it,
+    because the fetcher takes every entry of that file for a company.
+
+    The counts are how a drop in coverage gets seen. Listed companies with
+    no venue we can map never reach the fetcher at all; on 2026-11-21 that
+    was 11,513 of 39,387, Mota-Engil among them, and only this run's log
+    said so.
+    """
+    root, _ = os.path.splitext(output_path)
+    return f"{root}.stats.json"
+
+
+def _write_json(path: str, payload: dict) -> None:
+    """Replace *path* in one rename, so readers never see half a file."""
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=0)
+    os.replace(tmp, path)
+
+
 def export_universe(driver, output_path: str) -> dict:
     """Query listed entities, pick one symbol each, write the JSON.
     Returns the summary dict (also logged)."""
@@ -158,16 +182,14 @@ def export_universe(driver, output_path: str) -> dict:
         if row["is_fund"]:
             funds += 1
 
-    tmp = f"{output_path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(out, fh, ensure_ascii=False, indent=0)
-    os.replace(tmp, output_path)
+    _write_json(output_path, out)
 
     summary = {
         "entities": len(rows), "symbols": len(out), "funds": funds,
         "skipped_no_mappable_venue": skipped_entities,
         "unmapped_venues": dict(unmapped.most_common(20)),
     }
+    _write_json(stats_path(output_path), summary)
     logger.info("price universe: %d entities → %d symbols (%d funds), "
                 "%d skipped (no mappable venue)",
                 summary["entities"], summary["symbols"], funds,
@@ -179,6 +201,7 @@ def export_universe(driver, output_path: str) -> dict:
 
 
 def main(argv=None):
+    global LAST_SUMMARY  # pylint: disable=global-statement
     parser = argparse.ArgumentParser(
         description="Export graph listings as a Yahoo ticker universe")
     parser.add_argument(
@@ -200,9 +223,13 @@ def main(argv=None):
     driver = GraphDatabase.driver(
         args.neo4j_uri, auth=(args.neo4j_user, args.neo4j_password))
     try:
-        export_universe(driver, args.output)
+        summary = export_universe(driver, args.output)
     finally:
         driver.close()
+    LAST_SUMMARY = (f"{summary['entities']} listed entities -> "
+                    f"{summary['symbols']} symbols, "
+                    f"{summary['skipped_no_mappable_venue']} skipped "
+                    "(no mappable venue)")
 
 
 if __name__ == "__main__":

@@ -95,3 +95,45 @@ def test_export_output_is_fetcher_compatible(tmp_path):
     data = json.loads(out_path.read_text())
     for entry in data.values():
         assert isinstance(entry, dict) and entry.get("ticker")
+
+
+def test_export_writes_its_counts_beside_the_universe(tmp_path):
+    """Listed entities with no mappable venue never reach the fetcher, so
+    the export's counts are the only place a coverage drop can be seen.
+    They go next to the universe, which itself stays tickers only."""
+    rows = [
+        {"gmr_id": "g1", "name": "Listed in Paris", "country": "FR",
+         "is_fund": False, "has_contracts": True,
+         "listings": [{"ticker": "ABC", "mic": "XPAR", "exchange": None}]},
+        {"gmr_id": "g2", "name": "Venue unknown", "country": "PT",
+         "is_fund": False, "has_contracts": False,
+         "listings": [{"ticker": "EGL", "exchange": "ER", "mic": None}]},
+    ]
+    out_path = tmp_path / "universe_graph.json"
+    ex.export_universe(_driver_with_rows(rows), str(out_path))
+
+    counts = json.loads((tmp_path / "universe_graph.stats.json").read_text())
+    assert counts["entities"] == 2
+    assert counts["symbols"] == 1
+    assert counts["skipped_no_mappable_venue"] == 1
+    assert counts["unmapped_venues"] == {"ER": 1}
+    assert list(json.loads(out_path.read_text())) == ["g1"]
+
+
+def test_a_run_records_its_outcome_for_the_run_log(tmp_path, monkeypatch):
+    """etl_run.summary for this job was always empty: the wrapper copies
+    LAST_SUMMARY, which the export never set."""
+    rows = [
+        {"gmr_id": "g1", "name": "Listed in Paris", "country": "FR",
+         "is_fund": False, "has_contracts": True,
+         "listings": [{"ticker": "ABC", "mic": "XPAR", "exchange": None}]},
+        {"gmr_id": "g2", "name": "Venue unknown", "country": "PT",
+         "is_fund": False, "has_contracts": False,
+         "listings": [{"ticker": "EGL", "exchange": "ER", "mic": None}]},
+    ]
+    monkeypatch.setattr(ex.GraphDatabase, "driver",
+                        lambda uri, auth: _driver_with_rows(rows))
+    monkeypatch.setattr(ex, "LAST_SUMMARY", None)
+    ex.main(["--output", str(tmp_path / "universe_graph.json")])
+    assert ex.LAST_SUMMARY == (
+        "2 listed entities -> 1 symbols, 1 skipped (no mappable venue)")
