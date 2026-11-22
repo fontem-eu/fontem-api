@@ -6,8 +6,13 @@
   runs ask the Qlik engine for the table (src/etl/rrf_scoreboard.py, no
   browser), find the rows unchanged since the last load and stop; that is
   still a successful run, which is what the freshness check watches. A
-  changed table is kept on the edgar-data share under rrf/ with its date
-  and loaded; rrf/loaded.json records what was loaded.
+  changed table is kept on the edgar-data share under rrf/<namespace>/ with
+  its date and loaded; rrf/<namespace>/loaded.json records what was loaded.
+
+  One folder per namespace because every environment mounts the SAME export
+  (10.44.0.6:/srv/nfs/edgar-data): with a single rrf/loaded.json, shared's
+  load of 2026-11-22 made prod's first run report "unchanged" and load
+  nothing. rrf/ itself is 1000:65532 2775, so the job makes its subfolder.
 
   Its own `suspended` lets it run where the chart pauses the loaders.
 */}}
@@ -24,7 +29,7 @@
       "cpuLimit"         "1"
       "memRequest"       "512Mi"
       "memLimit"         "1Gi"
-      "extraEnv"         (list (dict "name" "RRF_ARCHIVE_DIR" "value" "/edgar-data/rrf"))
+      "extraEnv"         (list (dict "name" "RRF_ARCHIVE_DIR" "value" (printf "/edgar-data/rrf/%s" .Release.Namespace)))
       "needsEdgarDataRW" true
       "Values"           .Values
       "Release"          .Release) -}}
