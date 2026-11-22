@@ -72,7 +72,7 @@ def notify_consolidator(entity_type: str, ids: Iterable[str]) -> None:
 # /resolve client
 # ─────────────────────────────────────────────────────────────────────
 
-ResolveTier = Literal["lei", "vat", "cik", "name_country", "fuzzy"]
+ResolveTier = Literal["lei", "vat", "cik", "registered_as", "name_country", "fuzzy"]
 ResolveHint = Literal["matched", "ambiguous", "no_match"]
 
 
@@ -104,16 +104,19 @@ def resolve_entity(  # pylint: disable=too-many-arguments
     lei: str | None = None,
     vat: str | None = None,
     cik: str | None = None,
+    registered_as: str | None = None,
     client: httpx.Client | None = None,
 ) -> ResolveResult | None:
     """POST /resolve. Returns the resolver result, or None on transport
-    failure. Caller decides how to act on each hint."""
+    failure. Caller decides how to act on each hint. ``registered_as`` is a
+    national business-register number; the resolver only uses it together
+    with a country."""
     if not CONSOLIDATOR_URL:
         return None
     body = {
         "entity_type": entity_type,
         "name": name, "country": country,
-        "lei": lei, "vat": vat, "cik": cik,
+        "lei": lei, "vat": vat, "cik": cik, "registered_as": registered_as,
     }
     body = {k: v for k, v in body.items() if v is not None or k == "entity_type"}
     try:

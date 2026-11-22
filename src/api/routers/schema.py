@@ -69,6 +69,11 @@ CONVENTIONS = (
     "RETURN DISTINCT ct. Counting without it under-reports every merged "
     "entity. SAME_AS_CANDIDATE is NOT the same edge: it is mostly "
     "unreviewed proposals and must never be traversed as identity.",
+    "Who owns a company: GLEIF parents are (child)-[:SUBSIDIARY_OF]->(parent); "
+    "national-register shareholdings are (owner)-[:OWNS]->(owned). Ask both, and "
+    "traverse SAME_AS first: the same company often holds an LEI node and a "
+    "register node. Owners that are people are never in the graph, so no owner "
+    "found does not mean the company has none.",
     "CLIENT_OF and SUPPLIER_OF are retired summary edges; any survivors are "
     "stale. Use the per-contract AWARDED / AWARDED_TO edges, which carry a "
     "time dimension.",
@@ -126,6 +131,32 @@ CONVENTIONS = (
     "the RRF fund is labelled 'Recovery and Resilience Facility'.",
 )
 
+#: What a relationship type means, where its name alone would mislead. The
+#: types and their endpoints are derived live; these say what a match is
+#: evidence of. A type without an entry is described by its name.
+RELATIONSHIP_NOTES: dict[str, str] = {
+    "SUBSIDIARY_OF": (
+        "Accounting consolidation reported to GLEIF: (child)-[:SUBSIDIARY_OF]->(parent), "
+        "consolidation_type 'direct' or 'ultimate'. Only companies with an LEI."),
+    "OWNS": (
+        "A company holds shares in another, as a national company register states it: "
+        "(owner)-[:OWNS]->(owned). Properties: role, shares_count, shares_value, "
+        "shares_currency, percentage (when given), valid_from (since when), "
+        "source_dataset (the register). Company-to-company only: people are never "
+        "loaded, so a company owned by a person has no OWNS edge."),
+    "CONTROLS": (
+        "Control not stated as share ownership (voting agreements, appointment rights): "
+        "(controller)-[:CONTROLS]->(controlled), from a national register."),
+    "DIRECTOR_OF": (
+        "A company holds a board or management seat in another, per a national register: "
+        "(company)-[:DIRECTOR_OF]->(company), with role and valid_from. People's "
+        "directorships are not in the graph."),
+    "REPRESENTATIVE_OF": (
+        "A company acts as registered agent or representative of another, per a "
+        "national register or leak dataset: (agent)-[:REPRESENTATIVE_OF]->(client). "
+        "Not lobbying: lobbyist clients are REPRESENTS."),
+}
+
 _cache: dict = {"at": 0.0, "payload": None}
 
 
@@ -173,6 +204,25 @@ def _endpoint_pairs(session, rel: str, labels: list[str],
     return pairs
 
 
+def _relationships(session, rel_types: list[str], labels: list[str],
+                   counts: dict[str, int]) -> list[dict]:
+    """One entry per (from, to) pattern of each edge type, with its note."""
+    relationships = []
+    for rel in rel_types:
+        count = session.run(
+            f"MATCH ()-[r:`{rel}`]->() RETURN count(r) AS c"
+        ).single()["c"]
+        for f, t in sorted(_endpoint_pairs(session, rel, labels, counts)):
+            entry = {
+                "pattern": f"({f})-[:{rel}]->({t})",
+                "type": rel, "from": f, "to": t, "count": count,
+            }
+            if rel in RELATIONSHIP_NOTES:
+                entry["description"] = RELATIONSHIP_NOTES[rel]
+            relationships.append(entry)
+    return relationships
+
+
 def _derive(client: Neo4jClient) -> dict:
     """One pass over the graph's metadata, all queries bounded.
 
@@ -203,17 +253,7 @@ def _derive(client: Neo4jClient) -> dict:
                           "keys": sorted(keys)[:12]})
 
         counts = {n["label"]: n["count"] for n in nodes}
-        relationships = []
-        for rel in rel_types:
-            count = session.run(
-                f"MATCH ()-[r:`{rel}`]->() RETURN count(r) AS c"
-            ).single()["c"]
-            pairs = _endpoint_pairs(session, rel, labels, counts)
-            for f, t in sorted(pairs):
-                relationships.append({
-                    "pattern": f"({f})-[:{rel}]->({t})",
-                    "type": rel, "from": f, "to": t, "count": count,
-                })
+        relationships = _relationships(session, rel_types, labels, counts)
 
     # Order is prompt design. Models weight what comes first, and the
     # first contrast run proved it the hard way: a 30B called this tool,
