@@ -124,9 +124,10 @@ def find_similar(  # pylint: disable=unused-argument,too-many-arguments,too-many
                 "WHERE toLower(c.name) CONTAINS toLower($name) "
                 + ("AND c.country = $country " if country else "")
                 + "OPTIONAL MATCH (c)-[:LISTED_AS]->(l:Listing) "
+                "WITH c, collect(l.ticker)[0] AS ticker "
                 "RETURN c.gmr_id AS id, c.name AS name, "
                 "  c.country AS country, c.lei AS lei, "
-                "  c.vat AS vat, l.ticker AS ticker "
+                "  c.vat AS vat, ticker "
                 "LIMIT $limit",
                 name=name, country=country, limit=limit,
             ).data()

@@ -41,8 +41,9 @@ class GraphPersonSource(PersonDataSource):
             rows = session.run(
                 "MATCH (p:Person {person_id: $pid})-[r:DIRECTS]->(c:Company) "
                 "OPTIONAL MATCH (c)-[:LISTED_AS]->(l:Listing) "
+                "WITH r, c, collect(l.ticker)[0] AS ticker "
                 "RETURN c.gmr_id AS gmr_id, c.name AS company_name, "
-                "  c.country AS country, l.ticker AS ticker, "
+                "  c.country AS country, ticker, "
                 "  r.role AS role, r.start_date AS start_date, "
                 "  r.end_date AS end_date, r.current AS current "
                 "ORDER BY r.current DESC, r.start_date DESC",

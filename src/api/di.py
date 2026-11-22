@@ -188,7 +188,7 @@ def resolve_company_id(identifier: str, neo4j: Neo4jClient) -> dict:
                 row = session.run(
                     "MATCH (l:Listing {ticker: $t})<-[:LISTED_AS]-(c:Company) "
                     "RETURN c.gmr_id AS gmr_id, c.name AS name, "
-                    "  l.ticker AS ticker",
+                    "  l.ticker AS ticker LIMIT 1",
                     t=identifier.upper(),
                 ).single()
             if row:

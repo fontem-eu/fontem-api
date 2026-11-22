@@ -114,10 +114,18 @@ class GraphDataSource(FinancialDataSource):
                     gid=ticker, years=years,
                 ).data()
             else:
+                # One company's years: a ticker can name several companies
+                # (one per venue), and one company several listings; the
+                # join used to repeat each year per listing and mix the
+                # companies' years. The one with the latest year wins.
                 rows = session.run(
                     """
-                    MATCH (l:Listing {ticker: $ticker})<-[:LISTED_AS]-(c)
-                          -[:REPORTED]->(f:FinancialYear)
+                    MATCH (:Listing {ticker: $ticker})<-[:LISTED_AS]-(c)
+                    WITH DISTINCT c
+                    MATCH (c)-[:REPORTED]->(f:FinancialYear)
+                    WITH c, max(f.year) AS latest
+                    ORDER BY latest DESC, c.gmr_id LIMIT 1
+                    MATCH (c)-[:REPORTED]->(f:FinancialYear)
                     RETURN f ORDER BY f.year DESC LIMIT $years
                     """,
                     ticker=ticker, years=years,
@@ -222,10 +230,12 @@ class GraphDataSource(FinancialDataSource):
     def get_available_tickers(self) -> list[dict]:
         """Return all listings from the graph."""
         with self._neo4j.session() as session:
+            # One row per company and ticker, however many venues list it.
             rows = session.run("""
                 MATCH (c:Company)-[:LISTED_AS]->(l:Listing)
+                WITH c, l.ticker AS ticker, collect(l)[0] AS l
                 RETURN c.gmr_id AS gmr_id,
-                       l.ticker AS ticker, l.ticker AS symbol,
+                       ticker, ticker AS symbol,
                        c.name AS name, l.exchange AS exchange,
                        c.country AS country, l.currency AS currency,
                        l.active AS is_active
@@ -255,8 +265,9 @@ class GraphDataSource(FinancialDataSource):
                 MATCH (c:Company)-[:LISTED_AS]->(l:Listing)
                 WHERE toLower(c.name) CONTAINS toLower($q)
                    OR toLower(l.ticker) CONTAINS toLower($q)
+                WITH c, l.ticker AS ticker, collect(l)[0] AS l
                 RETURN c.gmr_id AS gmr_id,
-                       l.ticker AS ticker, l.ticker AS symbol,
+                       ticker, ticker AS symbol,
                        c.name AS name, l.exchange AS exchange,
                        c.country AS country, l.currency AS currency,
                        l.active AS is_active
