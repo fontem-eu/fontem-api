@@ -1,0 +1,31 @@
+{{- /*
+  EU Recovery Fund: the 100 largest final recipients per member state
+  (src/etl/load_rrf_recipients.py, Zucman thread Z0, gitops #765).
+
+  Monthly. Member states update the Scoreboard list twice a year, so most
+  runs ask the Qlik engine for the table (src/etl/rrf_scoreboard.py, no
+  browser), find the rows unchanged since the last load and stop; that is
+  still a successful run, which is what the freshness check watches. A
+  changed table is kept on the edgar-data share under rrf/ with its date
+  and loaded; rrf/loaded.json records what was loaded.
+
+  Its own `suspended` lets it run where the chart pauses the loaders.
+*/}}
+{{- $rrf := default (dict) .Values.rrfRecipients }}
+{{- if $rrf.enabled }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-rrf-recipients"
+      "schedule"         ($rrf.schedule | default "50 9 3 * *")
+      "suspend"          ($rrf.suspended | default false)
+      "module"           "src.etl.load_rrf_recipients"
+      "args"             (list "--fetch")
+      "deadlineSeconds"  1800
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "1Gi"
+      "extraEnv"         (list (dict "name" "RRF_ARCHIVE_DIR" "value" "/edgar-data/rrf"))
+      "needsEdgarDataRW" true
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

@@ -320,6 +320,9 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # the source still answers with what was pinned.
     "etl-ucdp-conflicts": 840,
     "etl-cow-territorial-changes": 840,
+    # Monthly (on the 3rd) Scoreboard fetch; a run whose table is unchanged
+    # still succeeds, so this watches the job, the counts above the data.
+    "etl-rrf-recipients": 840,
     # Daily, after the CELLAR mirror and the legal-act spine.
     "etl-sanctions-regimes": 48,
     # Weekly (Mondays) into the stats store; a day of slack. The sources
@@ -1087,6 +1090,98 @@ ASSERTIONS: list[Assertion] = [
         "missing-name node only when it still spans >1 distinct beneficiary "
         "QID (the collapse signature), not the legitimately-unnamed-but-"
         "distinct nodes that mere emptiness would over-count.",
+    ),
+
+    # ---- EU Recovery Fund top-100 recipients (load_rrf_recipients) ---------
+    # Each member state's newest export is the unit: a recipient that fell
+    # out of a later top-100 keeps its older snapshot date and is not
+    # compared. The loader writes the export's own per-country totals onto
+    # every disclosure, so these checks hold the graph to the file.
+    Assertion(
+        "coverage.rrf_all_member_state_plans", COVERAGE,
+        "EU Recovery Fund recipients cover all 27 member-state plans",
+        WARN, "cypher",
+        "MATCH (d:Disclosure {system:'eu-rrf'})-[:UNDER_PROGRAMME]->(p:Programme)"
+        "-[:FINANCED_BY]->(:Fund {label:'Recovery and Resilience Facility'}) "
+        "RETURN count(DISTINCT p) AS found",
+        at_least("found", 27, "member-state recovery plans with recipients"),
+        "The Scoreboard lists the 100 largest final recipients of all 27 "
+        "member states. Fewer plans means the export or the load lost a "
+        "country (DARC's August 2026 copy had only 20).",
+    ),
+    Assertion(
+        "coverage.rrf_rows_per_member_state", COVERAGE,
+        "Each member state's newest RRF export lists 95-110 recipient rows",
+        WARN, "cypher",
+        "MATCH (d:Disclosure {system:'eu-rrf'}) "
+        "WITH d.detail_country AS c, collect(d) AS ds, "
+        "max(d.detail_snapshot_date) AS latest "
+        "UNWIND ds AS d WITH c, latest, d WHERE d.detail_snapshot_date = latest "
+        "WITH c, sum(coalesce(d.detail_source_rows, 1)) AS rows "
+        "WHERE rows < 95 OR rows > 110 "
+        "RETURN count(*) AS violations, "
+        "reduce(s = '', x IN collect(c + ' ' + toString(rows)) | "
+        "s + CASE s WHEN '' THEN '' ELSE ', ' END + x) AS detail",
+        zero_with_detail("member states outside 95-110 rows"),
+        "Article 25a asks for the 100 largest; the 2026-11-22 export has "
+        "99-106 rows per member state. Rows, not disclosures, because rows "
+        "sharing an ID fold into one disclosure (Finland lists 13 offices "
+        "under one business ID, 88 disclosures).",
+    ),
+    Assertion(
+        "values.rrf_totals_match_the_export", VALUES,
+        "RRF disclosures add up to their export's per-country count and euros (+-1%)",
+        BLOCK, "cypher",
+        "MATCH (d:Disclosure {system:'eu-rrf'}) "
+        "WITH d.detail_country AS c, collect(d) AS ds, "
+        "max(d.detail_snapshot_date) AS latest "
+        "UNWIND ds AS d WITH c, latest, d WHERE d.detail_snapshot_date = latest "
+        "WITH c, count(d) AS n, sum(d.detail_amount_eur) AS eur, "
+        "max(d.detail_plan_recipients) AS want_n, max(d.detail_plan_total_eur) AS want_eur "
+        "WHERE want_eur IS NULL OR n <> want_n OR abs(eur - want_eur) > 0.01 * want_eur "
+        "RETURN count(*) AS violations, "
+        "reduce(s = '', x IN collect(c + ' ' + toString(n) + '/' + "
+        "coalesce(toString(want_n), '?')) | "
+        "s + CASE s WHEN '' THEN '' ELSE ', ' END + x) AS detail",
+        zero_with_detail("member states whose disclosures differ from their export"),
+        "The loader stamps each disclosure with its member state's totals in "
+        "the export it came from. A count or sum that differs means events "
+        "the sink never applied, or a fold that went wrong; a missing total "
+        "means a load that predates the stamp and must be re-run.",
+    ),
+    Assertion(
+        "refs.rrf_disclosure_has_company_and_plan", REFS,
+        "Every RRF disclosure is FILED_BY a Company and UNDER_PROGRAMME an RRF plan",
+        BLOCK, "cypher",
+        "MATCH (d:Disclosure {system:'eu-rrf'}) "
+        "WHERE NOT (d)-[:FILED_BY]->(:Company) "
+        "OR NOT (d)-[:UNDER_PROGRAMME]->(:Programme)-[:FINANCED_BY]->"
+        "(:Fund {label:'Recovery and Resilience Facility'}) "
+        "RETURN count(d) AS violations",
+        zero_violations("RRF disclosures without a company or a plan"),
+        "A recipient with no company cannot be joined to contracts or "
+        "ownership; one with no plan drops out of every per-country total.",
+    ),
+    Assertion(
+        "values.rrf_no_natural_persons", VALUES,
+        "No RRF disclosure is a natural person's (no ID and a person-shaped name)",
+        BLOCK, "cypher",
+        "MATCH (d:Disclosure {system:'eu-rrf'})-[:FILED_BY]->(c:Company) "
+        "WHERE d.detail_vat IS NULL AND d.detail_national_id IS NULL "
+        "AND c.name =~ \"^[A-ZÀ-Ý][a-zà-ÿ'-]+( [A-ZÀ-Ý][a-zà-ÿ'-]+){1,3}$\" "
+        # The loader's _ORG_WORDS (load_rrf_recipients), less its dotted
+        # forms: keep the two lists in step or this flags a "Centre".
+        "AND NOT c.name =~ \"(?i).*\\\\b(ltd|limited|plc|gmbh|ag|sa|spa|srl|bv|nv|oy|ab|as|kg|"
+        "se|sarl|sas|zrt|kft|ministry|ministerium|ministerie|university|universit\\\\w*|"
+        "council|authority|agency|foundation|fund|bank|board|office|department|"
+        "institute|hospital|school|college|association|company|centre|center|"
+        "municipality|city|region|service|services)\\\\b.*\" "
+        "RETURN count(DISTINCT d) AS violations",
+        zero_violations("RRF disclosures that look like a natural person's"),
+        "Dargle stores no natural persons. The Scoreboard's identification "
+        "column is for legal persons only, so a row without one whose name "
+        "is shaped like a person's is dropped by the loader; this holds it "
+        "to that.",
     ),
 
     # ---- Family G: golden facts (BLOCK, known-true ground truth) -----------
