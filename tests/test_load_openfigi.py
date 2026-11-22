@@ -25,6 +25,10 @@ def _stub_gleif_bulk(monkeypatch):
     monkeypatch.setattr(
         _gleif_isin_bulk, "load_isin_mapping", _empty,
     )
+    monkeypatch.setattr(
+        _gleif_isin_bulk, "load_isin_owners",
+        lambda target_isins, cache_dir=None, http_client=None: {},
+    )
 
 
 def _mock_log():
@@ -1330,3 +1334,79 @@ def test_preference_shares_classify_as_company():
     unknown — preference shares are company equity."""
     assert load_openfigi._classify_instrument(
         {"securityType2": "Preference"}) == "company"
+
+
+# ── Witness ISINs GLEIF assigns to another issuer ─────────────────
+
+BOUYGUES_LEI = "969500MOCLNQFNZN0D63"
+BIG_YELLOW_LEI = "213800W7Q4V2ZI8LIW31"
+BOUYGUES_ISIN = "FR0000120503"
+BIG_YELLOW_ISIN = "GB0002869419"
+
+
+def _reeval_run(monkeypatch, witnesses, bulk_isins):
+    """Run lei-reeval for Bouygues with the given witness ISINs; return
+    the ISINs OpenFIGI was asked about and the tickers emitted."""
+    rows = [{"lei": BOUYGUES_LEI, "company_gmr_id": "g-bouygues",
+             "witness_isins": witnesses, "suspect_tickers": []}]
+    monkeypatch.setitem(load_openfigi._MODES["lei-reeval"], "fetch",
+                        lambda _driver, _limit: rows)
+    monkeypatch.setattr(
+        _gleif_isin_bulk, "load_isin_owners",
+        lambda target_isins, cache_dir=None, http_client=None: {
+            BIG_YELLOW_ISIN: frozenset({BIG_YELLOW_LEI}),
+            BOUYGUES_ISIN: frozenset({BOUYGUES_LEI})})
+    asked = []
+    tickers = {BOUYGUES_ISIN: "EN", BIG_YELLOW_ISIN: "B9Y"}
+
+    def fake_query_openfigi(payload, _api_key):
+        asked.extend(e["idValue"] for e in payload)
+        return [{"data": [{"ticker": tickers[e["idValue"]], "exchCode": "GR",
+                           "marketSector": "Equity", "securityType2": "Common Stock"}]}
+                for e in payload]
+
+    monkeypatch.setattr(load_openfigi, "query_openfigi", fake_query_openfigi)
+    monkeypatch.setattr(load_openfigi.time, "sleep", lambda _s: None)
+    log, emit = _mock_log()
+    summary = load_openfigi._run_mode_via_lei(
+        "lei-reeval", driver=MagicMock(), log=log, limit=1, api_key=None,
+        bulk_isins=bulk_isins)
+    emitted = [c.kwargs["payload"]["ticker"] for c in emit.upsert.call_args_list
+               if c.args[0] == "UpsertListing"]
+    return asked, emitted, summary
+
+
+def test_a_witness_isin_of_another_issuer_is_not_asked_about(monkeypatch):
+    """Bouygues held Big Yellow's ISIN through a ticker-keyed Listing;
+    OpenFIGI then listed Bouygues on Big Yellow's B9Y."""
+    asked, emitted, summary = _reeval_run(
+        monkeypatch, [BOUYGUES_ISIN, BIG_YELLOW_ISIN], bulk_isins={})
+    assert asked == [BOUYGUES_ISIN]
+    assert emitted == ["EN"]
+    assert summary["foreign_witnesses"] == 1
+
+
+def test_witnesses_all_of_another_issuer_fall_back_to_gleif(monkeypatch):
+    asked, emitted, _summary = _reeval_run(
+        monkeypatch, [BIG_YELLOW_ISIN], bulk_isins={BOUYGUES_LEI: [BOUYGUES_ISIN]})
+    assert asked == [BOUYGUES_ISIN]
+    assert emitted == ["EN"]
+
+
+def test_the_bulk_build_covers_lei_whose_witnesses_may_all_be_foreign(monkeypatch):
+    """load_openfigi builds GLEIF's LEI→ISINs for every LEI-mode row, so a
+    row stripped of foreign witnesses still has GLEIF to fall back to."""
+    monkeypatch.setitem(load_openfigi._MODES["lei-reeval"], "fetch",
+                        lambda _driver, _limit: [
+                            {"lei": BOUYGUES_LEI, "company_gmr_id": "g",
+                             "witness_isins": [BIG_YELLOW_ISIN], "suspect_tickers": []}])
+    targets = []
+    monkeypatch.setattr(
+        _gleif_isin_bulk, "load_isin_mapping",
+        lambda target_leis=None, cache_dir=None, http_client=None:
+        targets.append(set(target_leis)) or {})
+    monkeypatch.setattr(load_openfigi.time, "sleep", lambda _s: None)
+    log, _emit = _mock_log()
+    load_openfigi.load_openfigi(driver=MagicMock(), log=log, mode="lei-reeval",
+                                limit=1, api_key=None)
+    assert targets == [{BOUYGUES_LEI}]
