@@ -610,6 +610,15 @@ def fetch_to_archive(archive: pathlib.Path, *, force: bool = False,
     return dated, content
 
 
+def _resolve_all(recipients: list[Recipient]) -> list[Resolved]:
+    """Resolve every recipient against the consolidator and log the tiers."""
+    t0 = time.time()
+    with httpx.Client(timeout=30) as client:
+        resolved = [resolve_recipient(r, client=client) for r in recipients]
+    logger.info("resolved in %.1fs: %s", time.time() - t0, _tier_counts(resolved))
+    return resolved
+
+
 def _source(args) -> tuple[pathlib.Path | None, str | None]:
     """The export to load and, when fetched, its fingerprint; (None, …) when a
     fetch found nothing new."""
@@ -649,14 +658,10 @@ def main(argv=None) -> None:
         logger.error("nothing to load")
         sys.exit(1)
 
-    t0 = time.time()
-    with httpx.Client(timeout=30) as client:
-        resolved = [resolve_recipient(r, client=client) for r in recipients]
-    tiers = _tier_counts(resolved)
-    logger.info("resolved in %.1fs: %s", time.time() - t0, tiers)
+    resolved = _resolve_all(recipients)
     if args.dry_run:
         return
-    if sum(n for t, n in tiers.items() if t.endswith("_unresolved")) == len(resolved):
+    if all(res.tier.endswith("_unresolved") for res in resolved):
         logger.error("the consolidator answered no /resolve call; not emitting new ids blind")
         sys.exit(1)
 
