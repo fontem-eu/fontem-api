@@ -7,7 +7,8 @@ of Regulation 2021/241 as amended by REPowerEU). The list sits behind a Qlik
 table on the Scoreboard's disbursements page. ``--fetch`` asks the Qlik
 engine behind it for the same XLSX its "Export all" button gives
 (``src/etl/rrf_scoreboard.py``; no browser), keeps the file in the archive
-directory (``RRF_ARCHIVE_DIR``, the edgar-data share in the cluster) and
+directory (``RRF_ARCHIVE_DIR``: in the cluster ``rrf/<namespace>/`` on the edgar-data
+share, one per environment because they all mount the same export) and
 loads it only when its rows differ from the last load (``loaded.json``
 there). That is the monthly CronJob ``etl-rrf-recipients``. The export of
 2026-11-22 is committed under ``src/etl/data/rrf/`` as the seed, and
