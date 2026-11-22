@@ -155,7 +155,11 @@ def page_query(spec: NodeSpec) -> str:
     if spec.same_as:
         expr = " WHEN ".join(
             f"m:{label} THEN {e}" for label, e in _SAME_AS_EXPR.items())
-        same_as = (f"[(n)-[:SAME_AS]-(m) WHERE m:{spec.label} | "
+        # Company and Authority join across the labels too: a public
+        # body the Recovery Fund lists as a :Company is SAME_AS its TED
+        # :Authority (fontem/gitops#765), and the two are one result.
+        labels = " OR ".join(f"m:{label}" for label in _SAME_AS_EXPR)
+        same_as = (f"[(n)-[:SAME_AS]-(m) WHERE {labels} | "
                    f"CASE WHEN {expr} END] AS same_as")
     else:
         same_as = "[] AS same_as"

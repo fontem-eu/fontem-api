@@ -16,8 +16,10 @@ Ranking, in one place:
 * the two are fused by reciprocal rank as before, and the fused score is
   weighted by importance again — that is what keeps a semantically-near
   but unconnected name ("ENERGOICE" for "energy") under the real ones;
-* records SAME_AS joins are one result, shown by the best-scoring record,
-  and so are a buyer's re-publications of one contract (dedupe_key).
+* records SAME_AS joins are one result, shown by the best-scoring record
+  (an authority rather than a company when the cluster holds both: one
+  public body under two labels), and so are a buyer's re-publications of
+  one contract (dedupe_key).
 
 Importance is the sum over relationship types of ln(1 + count), so being
 connected in many ways counts for more than many links of one kind (DZ Bank
@@ -256,22 +258,35 @@ ranked AS (
   FROM fused f
   LEFT JOIN search.entity_lex x USING (entity_type, entity_id)
 ),
+-- A cluster ranks by its best record. The record shown is that one,
+-- except that a company never stands for a cluster holding an authority:
+-- a public body the Recovery Fund lists as a :Company is SAME_AS its TED
+-- :Authority, and the owner's model is that the two together are an
+-- authority (fontem/gitops#765).
+clustered AS (
+  SELECT r.*,
+         max(r.score) OVER w AS cluster_score,
+         (r.entity_type = 'company'
+          AND bool_or(r.entity_type = 'authority') OVER w) AS demoted
+  FROM ranked r
+  WINDOW w AS (PARTITION BY r.cluster_key)
+),
 one_per_cluster AS (
   SELECT DISTINCT ON (cluster_key) *
-  FROM ranked
-  ORDER BY cluster_key, score DESC, member_importance DESC, entity_type, entity_id
+  FROM clustered
+  ORDER BY cluster_key, demoted, score DESC, member_importance DESC, entity_type, entity_id
 ),
 page AS (
   SELECT * FROM one_per_cluster
-  ORDER BY score DESC, entity_type, entity_id
+  ORDER BY cluster_score DESC, entity_type, entity_id
   LIMIT %(limit_plus_one)s
 )
 SELECT p.entity_type, p.entity_id, e.embed_text, e.country, e.event_date,
        e.nuts, e.sector, e.meta, p.lex_rank, p.vec_rank,
-       p.score AS rrf_score, p.importance
+       p.cluster_score AS rrf_score, p.importance
 FROM page p
 JOIN search.entity_embeddings e USING (entity_type, entity_id)
-ORDER BY p.score DESC, p.entity_type, p.entity_id;
+ORDER BY p.cluster_score DESC, p.entity_type, p.entity_id;
 """
 
 SQL_HYBRID = f"""
