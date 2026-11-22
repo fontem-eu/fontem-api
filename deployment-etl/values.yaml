@@ -255,6 +255,22 @@ searchIndex:
   linguisticsUrl: "http://fontem-linguistics.linguistics-service.svc.cluster.local:8080"
   wikidataSparqlUrl: "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"
 
+# Company registers in FollowTheMoney form (src/etl/load_ftm.py, Zucman
+# thread): company-to-company ownership and board links, people dropped. Off
+# by default, so no environment starts loading a register without saying so;
+# fontem-shared turns it on in gitops. Monthly: OpenSanctions re-exports the
+# registers weekly, and a run re-resolves every linked company (Latvia:
+# 22,558, about six minutes). A new register is one more line in `datasets`.
+ftmDatasets:
+  enabled: false
+  schedule: "20 4 9 * *"
+  # Runs even where cronjobsSuspended pauses the loaders.
+  suspended: false
+  # The image this job runs, when it should not follow `version`. Empty: `version`.
+  version: ""
+  datasets:
+    - lv_business_register
+
 # Search ranks + the thin search table (src/etl/search_rank.py). Off by
 # default; needs fontem-api's searchMigrate.lex on in the same database.
 searchRank:

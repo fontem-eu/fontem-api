@@ -1,0 +1,34 @@
+{{- if .Values.ftmDatasets.enabled }}
+{{- /*
+src/etl/load_ftm.py: company-to-company ownership and board links from the
+FollowTheMoney exports OpenSanctions publishes of national company registers
+(Zucman thread, fontem/gitops#766). One job for every dataset: a new register
+is a line in ftmDatasets.datasets, not a new CronJob. Company-only: people and
+sole traders are dropped before anything is emitted.
+
+Each dataset is downloaded to node-local scratch (Latvia's export is 800 MB)
+and read three times, streaming (148 MB peak for Latvia, measured); a dataset that fails does not stop the others, and the
+run exits non-zero so events.etl_run records the failure.
+*/}}
+{{- $args := list }}
+{{- range .Values.ftmDatasets.datasets }}
+{{- $args = append $args "--dataset" }}
+{{- $args = append $args . }}
+{{- end }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-ftm-datasets"
+      "schedule"         .Values.ftmDatasets.schedule
+      "suspend"          (.Values.ftmDatasets.suspended | default false)
+      "version"          .Values.ftmDatasets.version
+      "module"           "src.etl.load_ftm"
+      "args"             $args
+      "deadlineSeconds"  14400
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "256Mi"
+      "memLimit"         "1Gi"
+      "scratchSize"      "6Gi"
+      "extraEnv"         (list (dict "name" "TMPDIR" "value" "/var/tmp/scratch"))
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

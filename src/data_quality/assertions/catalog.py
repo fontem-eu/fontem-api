@@ -120,6 +120,19 @@ def in_band(key: str, low: float, high: float, label: str) -> Evaluator:
     return _ev
 
 
+def in_band_once_loaded(key: str, low: float, high: float, label: str) -> Evaluator:
+    """As in_band, but an environment that has not loaded the source yet
+    (row[key] == 0) passes: a loader switched on per environment would
+    otherwise warn everywhere it is off. Its freshness check covers a
+    load that never happens."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        v = float(row.get(key) or 0)
+        if v == 0:
+            return True, f"{label}: not loaded in this environment"
+        return low <= v <= high, f"{label}={v:,.0f} (expected {low:,.0f}..{high:,.0f})"
+    return _ev
+
+
 def month_within_days(key: str, max_days: int, label: str) -> Evaluator:
     """OK when the month row[key] (YYYY-MM) ended at most max_days ago."""
     def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
@@ -295,6 +308,11 @@ _ISO_4217 = [
 ]
 _ISO_LIST_CYPHER = "[" + ", ".join(f"'{c}'" for c in _ISO_4217) + "]"
 
+# Company-to-company edges written by src/etl/load_ftm.py (Zucman thread):
+# register ownership, control, board seats and representation, only ever
+# between two legal entities.
+_FTM_EDGES = "OWNS|CONTROLS|DIRECTOR_OF|REPRESENTATIVE_OF"
+
 # Expected max age (hours) between successful runs, per ETL cronjob.
 # Tunable — these are the cadences a healthy staging/prod should hold.
 SOURCE_CADENCE_HOURS: dict[str, int] = {
@@ -332,6 +350,8 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-tax-observatory": 192,
     # The stats store's own sync (deployment-stats): daily at 03:00 with a
     # few hours' slack, and the Sunday reconcile with a day's.
+    # Monthly (the 9th) FollowTheMoney registers; a week of slack.
+    "etl-ftm-datasets": 912,
     "fontem-stats-sync-daily": 30,
     "fontem-stats-sync-weekly": 192,
 }
@@ -724,6 +744,69 @@ ASSERTIONS: list[Assertion] = [
         "A SAME_AS self-loop is a dedup-rule bug; it would let the merge engine collapse a node "
         "into itself. Candidates are covered too: a self-loop is just as wrong as a proposal, "
         "and catching it there catches the rule bug before a reviewer is asked to rule on it.",
+    ),
+    # ---- Company-to-company register links (load_ftm, Zucman Z1) ---------
+    # The graph keeps no natural persons (GDPR decision of 2026-05-01; the
+    # only exception is EU-sanctioned people, as :SanctionedEntity). The FtM
+    # loader drops every Person and every link touching one before it emits;
+    # these hold it to that downstream.
+    Assertion(
+        "refs.no_person_nodes", REFS,
+        "The graph holds no :Person nodes", BLOCK, "cypher",
+        "MATCH (p:Person) RETURN count(p) AS violations",
+        zero_violations(":Person nodes"),
+        "Natural persons are out of scope (GDPR). A :Person node means a loader "
+        "let one through; register links to people must be dropped at source.",
+    ),
+    Assertion(
+        "refs.ftm_edges_between_legal_entities", REFS,
+        "Register ownership and board links join two companies", BLOCK, "cypher",
+        f"MATCH (a)-[r:{_FTM_EDGES}]->(b) "
+        "RETURN count(r) AS total, count(CASE WHEN NOT ((a:Company OR a:InvestmentFund) "
+        "AND (b:Company OR b:InvestmentFund)) THEN 1 END) AS violations",
+        zero_violations("links with an endpoint that is not a company", "total"),
+        "OWNS / CONTROLS / DIRECTOR_OF / REPRESENTATIVE_OF come only from "
+        "company-to-company register statements; any other endpoint means a "
+        "person or a mis-keyed IRI got through.",
+    ),
+    Assertion(
+        "refs.ftm_edges_no_stub_endpoint", REFS,
+        "Register links never point at a placeholder node", BLOCK, "cypher",
+        f"MATCH (a)-[r:{_FTM_EDGES}]->(b) "
+        "RETURN count(r) AS total, "
+        "count(CASE WHEN a._stub OR b._stub THEN 1 END) AS violations",
+        zero_violations("links ending at a {_stub} placeholder", "total"),
+        "The loader upserts every company it links before the link, so an "
+        "endpoint the sink had to stub is an orphan edge: a dropped person or a "
+        "company the loader never emitted.",
+    ),
+    Assertion(
+        "refs.ftm_edges_no_selfloop", REFS,
+        "No company owns, controls or directs itself", BLOCK, "cypher",
+        f"MATCH (a)-[r:{_FTM_EDGES}]->(a) RETURN count(r) AS violations",
+        zero_violations("self-referential register links"),
+        "Two register entries resolving to one node must not become a loop.",
+    ),
+    Assertion(
+        "keys.ftm_edges_have_source", KEYS,
+        "Every register link names its dataset", BLOCK, "cypher",
+        f"MATCH ()-[r:{_FTM_EDGES}]->() "
+        "RETURN count(r) AS total, "
+        "count(CASE WHEN r.source_dataset IS NULL THEN 1 END) AS violations",
+        zero_violations("links without source_dataset", "total"),
+        "The provenance a reader is shown, and the key the per-dataset checks "
+        "count by.",
+    ),
+    Assertion(
+        "coverage.ftm_latvia_links_in_band", COVERAGE,
+        "Latvian register: company links within the measured band", WARN, "cypher",
+        "MATCH ()-[r:OWNS|DIRECTOR_OF]->() "
+        "WHERE r.source_dataset = 'lv_business_register' RETURN count(r) AS links",
+        in_band_once_loaded("links", 12000, 22000, "Latvian register links"),
+        "OpenSanctions' lv_business_register (2026-11-14) gave 16,866 distinct "
+        "company pairs (15,815 ownership, 1,051 board) after people were "
+        "dropped. Far below: a silent drop; far above: people or duplicates "
+        "got through.",
     ),
     Assertion(
         "refs.sameas_confidence_range", REFS,
