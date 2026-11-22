@@ -246,3 +246,139 @@ def test_dry_run_emits_nothing(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "fontem_events",
                         SimpleNamespace(EventLog=None))  # would fail if touched
     rrf.main(["--dry-run"])
+
+
+class TestPlanTotals:
+    def test_each_disclosure_carries_its_member_states_totals(self):
+        emit = MagicMock()
+        folded = rrf.parse_rows([
+            HEADER,
+            ("Finland", "KEHA-keskus", "2296962-1", "• A", 27140166, "D"),
+            ("Finland", "Uudenmaan ELY", "2296962-1", "• B", 20120951, "D"),
+            ("Finland", "Väylävirasto", "1010547-1", "• A", 68788639, "D"),
+            ("Malta", "Enemalta", "C 40707", "• C", 28397870.47, "D"),
+        ])
+        resolved = [rrf.Resolved(str(i), "vat", False) for i in range(len(folded))]
+        rrf.emit_recipients(emit, folded, resolved, "2026-11-22")
+        details = [c.kwargs["payload"]["details"] for c in emit.upsert.call_args_list]
+        fin = [d for d in details if d["country"] == "FIN"]
+        assert {d["plan_recipients"] for d in fin} == {2}
+        assert {d["plan_source_rows"] for d in fin} == {3}
+        assert {d["plan_total_eur"] for d in fin} == {27140166 + 20120951 + 68788639}
+        mlt = [d for d in details if d["country"] == "MLT"]
+        assert mlt[0]["plan_total_eur"] == 28397870.47 and mlt[0]["plan_recipients"] == 1
+        for call in emit.upsert.call_args_list:
+            validate(call.args[0], 1, call.kwargs["payload"])
+
+    def test_the_shipped_export_totals_match_its_rows(self):
+        totals = rrf.plan_totals(rrf.load_export(rrf.latest_export()))
+        assert len(totals) == 27
+        assert sum(t.source_rows for t in totals.values()) == 2706
+        assert sum(t.recipients for t in totals.values()) == 2678
+        assert totals["FIN"].recipients == 88 and totals["FIN"].source_rows == 100
+
+
+def _write_export(path, rows):
+    import openpyxl  # pylint: disable=import-outside-toplevel
+    book = openpyxl.Workbook()
+    for row in rows:
+        book.active.append(list(row))
+    book.save(path)
+
+
+_ROWS = [HEADER, ("Malta", "Enemalta", "C 40707", "• C", 28397870.47, "D")]
+
+
+class TestFetch:
+    def test_first_fetch_is_kept_with_its_date(self, tmp_path):
+        got, content = rrf.fetch_to_archive(
+            tmp_path, today=rrf.date(2026, 12, 3), fetch=lambda p: _write_export(p, _ROWS))
+        assert got == tmp_path / "rrf_top100_2026-12-03.xlsx" and got.exists()
+        assert content == rrf.fingerprint(rrf.read_xlsx(got))
+        assert not list(tmp_path.glob(".incoming-*"))
+
+    def test_unchanged_rows_are_not_kept_or_loaded(self, tmp_path):
+        first, content = rrf.fetch_to_archive(
+            tmp_path, today=rrf.date(2026, 12, 3), fetch=lambda p: _write_export(p, _ROWS))
+        rrf.record_loaded(tmp_path, first, content, rrf.parse_rows(_ROWS))
+        again, _ = rrf.fetch_to_archive(
+            tmp_path, today=rrf.date(2027, 1, 3), fetch=lambda p: _write_export(p, _ROWS))
+        assert again is None
+        assert sorted(p.name for p in tmp_path.iterdir()) == \
+            ["loaded.json", "rrf_top100_2026-12-03.xlsx"]
+
+    def test_force_and_changed_rows_load(self, tmp_path):
+        first, content = rrf.fetch_to_archive(
+            tmp_path, today=rrf.date(2026, 12, 3), fetch=lambda p: _write_export(p, _ROWS))
+        rrf.record_loaded(tmp_path, first, content, rrf.parse_rows(_ROWS))
+        forced, _ = rrf.fetch_to_archive(tmp_path, force=True, today=rrf.date(2027, 1, 3),
+                                         fetch=lambda p: _write_export(p, _ROWS))
+        assert forced is not None
+        changed = _ROWS + [("Malta", "Malta Enterprise", "MT1", "• D", 1e6, "D")]
+        newer, _ = rrf.fetch_to_archive(tmp_path, today=rrf.date(2027, 2, 3),
+                                        fetch=lambda p: _write_export(p, changed))
+        assert newer.name == "rrf_top100_2027-02-03.xlsx"
+
+    def test_the_marker_says_what_was_loaded(self, tmp_path):
+        path = tmp_path / "rrf_top100_2026-12-03.xlsx"
+        _write_export(path, _ROWS)
+        rrf.record_loaded(tmp_path, path, "abc", rrf.parse_rows(_ROWS))
+        marker = rrf.last_loaded(tmp_path)
+        assert marker["file"] == path.name and marker["fingerprint"] == "abc"
+        assert marker["snapshot_date"] == "2026-12-03"
+        assert marker["recipients"] == 1 and marker["total_eur"] == 28397870.47
+
+    def test_a_corrupt_marker_means_load_again(self, tmp_path):
+        (tmp_path / "loaded.json").write_text("{not json")
+        assert rrf.last_loaded(tmp_path) is None
+
+
+def test_main_fetch_needs_an_archive(monkeypatch):
+    monkeypatch.delenv(rrf.ARCHIVE_ENV, raising=False)
+    with pytest.raises(SystemExit):
+        rrf.main(["--fetch"])
+
+
+def test_main_fetch_stops_quietly_when_nothing_changed(monkeypatch, tmp_path):
+    monkeypatch.setattr(rrf, "fetch_to_archive", lambda archive, force=False: (None, "x"))
+    monkeypatch.setattr(rrf, "load_export", lambda path: pytest.fail("must not load"))
+    rrf.main(["--fetch", "--archive-dir", str(tmp_path)])
+
+
+def test_main_fetch_loads_and_records(monkeypatch, tmp_path):
+    export = tmp_path / "rrf_top100_2026-12-03.xlsx"
+    _write_export(export, _ROWS)
+    monkeypatch.setattr(rrf, "fetch_to_archive", lambda archive, force=False: (export, "fp"))
+    monkeypatch.setattr(rrf, "resolve_recipient",
+                        lambda rec, **_: rrf.Resolved("11111111-1111-1111-1111-111111111111",
+                                                      "vat", False))
+    emitted = []
+
+    class _Log:
+        @classmethod
+        def from_env(cls):
+            return cls()
+
+        def batch(self, *_a, **_k):
+            log = self
+
+            class _Batch:
+                def __enter__(self):
+                    emit = MagicMock()
+                    emit.upsert.side_effect = lambda *a, **k: emitted.append(a[0])
+                    return emit
+
+                def __exit__(self, *exc):
+                    return False
+            assert log
+            return _Batch()
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(__import__("sys").modules, "fontem_events",
+                        SimpleNamespace(EventLog=_Log))
+    rrf.main(["--fetch", "--archive-dir", str(tmp_path)])
+    assert "UpsertDisclosure" in emitted
+    marker = rrf.last_loaded(tmp_path)
+    assert marker["file"] == export.name and marker["fingerprint"] == "fp"

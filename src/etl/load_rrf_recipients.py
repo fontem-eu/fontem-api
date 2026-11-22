@@ -4,10 +4,14 @@ RRF final recipients (Recovery and Resilience Scoreboard) → event log
 The Commission publishes, per member state, the 100 final recipients that
 received the most money from the Recovery and Resilience Facility (Art. 25a
 of Regulation 2021/241 as amended by REPowerEU). The list sits behind a Qlik
-table on the Scoreboard's disbursements page; its "Export all" button is the
-only bulk download, so the export is taken with a browser
-(``scripts/rrf_top100_export.cjs``) and the dated XLSX is committed under
-``src/etl/data/rrf/``. That file is this loader's source of record.
+table on the Scoreboard's disbursements page. ``--fetch`` asks the Qlik
+engine behind it for the same XLSX its "Export all" button gives
+(``src/etl/rrf_scoreboard.py``; no browser), keeps the file in the archive
+directory (``RRF_ARCHIVE_DIR``, the edgar-data share in the cluster) and
+loads it only when its rows differ from the last load (``loaded.json``
+there). That is the monthly CronJob ``etl-rrf-recipients``. The export of
+2026-11-22 is committed under ``src/etl/data/rrf/`` as the seed, and
+``scripts/rrf_top100_export.cjs`` (Playwright) is the manual fallback.
 
 Graph shape (the cohesion path, reused): one ``:Disclosure`` per recipient
 per member state (``system='eu-rrf'``) with ``FILED_BY`` to the recipient's
@@ -32,9 +36,15 @@ list's spelling.
 
 Re-running with a newer export updates every disclosure in place
 (``detail_snapshot_date`` says which export it came from). A recipient that
-drops out of a later top-100 keeps its older snapshot date.
+drops out of a later top-100 keeps its older snapshot date. Each disclosure
+also carries its member state's totals in that export
+(``detail_plan_total_eur``, ``detail_plan_recipients``,
+``detail_plan_source_rows``): the data-quality checks compare the graph
+against them, so an event the sink dropped shows up as a gap.
 
 Usage:
+    python -m src.etl.load_rrf_recipients --fetch            # the CronJob
+    python -m src.etl.load_rrf_recipients --fetch --force    # reload unchanged rows
     python -m src.etl.load_rrf_recipients
     python -m src.etl.load_rrf_recipients --file /tmp/rrf_top100_2027-01-15.xlsx
     python -m src.etl.load_rrf_recipients --dry-run
@@ -43,13 +53,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
 import pathlib
 import re
 import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from urllib.parse import quote
 
 import httpx
@@ -59,6 +72,7 @@ from src.etl._hooks import resolve_entity
 from src.etl.cleaning.lookups import vat_prefix_for
 from src.etl.data_description import DataDescription
 from src.etl.identifiers import canon_vat
+from src.etl.rrf_scoreboard import fetch_export, fingerprint
 
 DESCRIPTION = DataDescription(
     producer="load_rrf_recipients",
@@ -74,15 +88,18 @@ DESCRIPTION = DataDescription(
         "Natural persons are left out."
     ),
     upstream="European Commission, Recovery and Resilience Scoreboard",
-    update_freq="twice a year (manual export)",
+    update_freq=("checked monthly; member states update the list twice a year"),
     answers=(
         "Which organisations received the most EU recovery-fund money in a country",
         ("How much Recovery and Resilience Facility money a company received, and for "
          "which measures"),
     ),
     use=("The 100 largest recipients of Recovery and Resilience Facility money in each member "
-         "state, matched to companies: the Scoreboard's \"Export all\" file is saved with its "
-         "date and read into the graph."),
+         "state, matched to companies: once a month the Scoreboard's \"Export all\" table is "
+         "fetched, kept with its date, and read into the graph when it changed. Each recipient "
+         "is a Disclosure (system 'eu-rrf', amount in detail_amount_eur) FILED_BY its Company "
+         "and UNDER_PROGRAMME its member state's recovery plan, which is FINANCED_BY the RRF "
+         "Fund."),
     references=(
         {
             "name": ("Recovery and Resilience Scoreboard: 100 largest final recipients per "
@@ -429,7 +446,28 @@ def disclosure_iri(rec: Recipient) -> str:
     return f"{_IRI}EuRrfDisclosure/{quote(disclosure_id(rec), safe='')}"
 
 
-def disclosure_payload(rec: Recipient, company: str, snapshot_date: str | None) -> dict:
+@dataclass(frozen=True)
+class PlanTotals:
+    """One member state's totals in an export, as the data-quality checks read them."""
+
+    total_eur: float
+    recipients: int
+    source_rows: int
+
+
+def plan_totals(recipients: list[Recipient]) -> dict[str, PlanTotals]:
+    """Per member state: euros, recipients (after folding) and source rows."""
+    out: dict[str, list] = {}
+    for rec in recipients:
+        acc = out.setdefault(rec.alpha3, [0.0, 0, 0])
+        acc[0] += rec.amount_eur
+        acc[1] += 1
+        acc[2] += rec.rows
+    return {a3: PlanTotals(round(t, 2), n, rows) for a3, (t, n, rows) in out.items()}
+
+
+def disclosure_payload(rec: Recipient, company: str, snapshot_date: str | None,
+                       plan: PlanTotals | None = None) -> dict:
     """The UpsertDisclosure payload for one recipient."""
     from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
     details: dict[str, object] = {
@@ -445,6 +483,9 @@ def disclosure_payload(rec: Recipient, company: str, snapshot_date: str | None) 
         "source_rows": rec.rows,
         "snapshot_date": snapshot_date,
         "programme_code": plan_code(rec.alpha3),
+        "plan_total_eur": plan.total_eur if plan else None,
+        "plan_recipients": plan.recipients if plan else None,
+        "plan_source_rows": plan.source_rows if plan else None,
     }
     return builders.upsert_disclosure(
         system=SYSTEM,
@@ -482,6 +523,7 @@ def emit_recipients(emit, recipients: list[Recipient], resolved: list[Resolved],
     """One UpsertCompany per newly minted company, then every disclosure."""
     from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
     created: set[str] = set()
+    totals = plan_totals(recipients)
     for rec, res in zip(recipients, resolved):
         if res.created and res.gmr_id not in created:
             created.add(res.gmr_id)
@@ -490,7 +532,9 @@ def emit_recipients(emit, recipients: list[Recipient], resolved: list[Resolved],
                             gmr_id=res.gmr_id, name=rec.name or None, country=rec.alpha3,
                             vat=rec.identity.vat))
         emit.upsert("UpsertDisclosure", iri=disclosure_iri(rec),
-                    domain="eu_rrf", payload=disclosure_payload(rec, res.gmr_id, snapshot_date))
+                    domain="eu_rrf",
+                    payload=disclosure_payload(rec, res.gmr_id, snapshot_date,
+                                               totals.get(rec.alpha3)))
     return {"companies_created": len(created), "disclosures": len(recipients)}
 
 
@@ -512,6 +556,77 @@ def load_export(path: pathlib.Path) -> list[Recipient]:
     return recipients
 
 
+# ── the monthly fetch ────────────────────────────────────────
+
+#: Where the CronJob keeps every export it fetched and the record of the
+#: last one it loaded (the edgar-data share in the cluster).
+ARCHIVE_ENV = "RRF_ARCHIVE_DIR"
+LOADED_MARKER = "loaded.json"
+
+
+def last_loaded(archive: pathlib.Path) -> dict | None:
+    """What the last successful load in this environment read, if any."""
+    try:
+        return json.loads((archive / LOADED_MARKER).read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def record_loaded(archive: pathlib.Path, path: pathlib.Path, content: str,
+                  recipients: list[Recipient]) -> None:
+    """Remember a load, so next month's fetch can tell whether anything changed."""
+    record = {
+        "file": path.name,
+        "fingerprint": content,
+        "snapshot_date": snapshot_date_of(path),
+        "loaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "recipients": len(recipients),
+        "total_eur": round(sum(r.amount_eur for r in recipients), 2),
+    }
+    archive.mkdir(parents=True, exist_ok=True)
+    tmp = archive / f".{LOADED_MARKER}.tmp"
+    tmp.write_text(json.dumps(record, indent=1))
+    tmp.replace(archive / LOADED_MARKER)
+
+
+def fetch_to_archive(archive: pathlib.Path, *, force: bool = False,
+                     today: date | None = None, fetch=fetch_export
+                     ) -> tuple[pathlib.Path | None, str]:
+    """Export today's table into the archive. Returns (file, fingerprint);
+    the file is None when its rows match the last load and ``force`` is off,
+    in which case the export is not kept."""
+    stamp = (today or date.today()).isoformat()
+    incoming = archive / f".incoming-{stamp}.xlsx"
+    fetch(incoming)
+    content = fingerprint(read_xlsx(incoming))
+    previous = last_loaded(archive)
+    if previous and previous.get("fingerprint") == content and not force:
+        incoming.unlink()
+        logger.info("the Scoreboard table is unchanged since %s (%s); nothing to load",
+                    previous.get("snapshot_date"), previous.get("file"))
+        return None, content
+    dated = archive / f"rrf_top100_{stamp}.xlsx"
+    incoming.replace(dated)
+    return dated, content
+
+
+def _resolve_all(recipients: list[Recipient]) -> list[Resolved]:
+    """Resolve every recipient against the consolidator and log the tiers."""
+    t0 = time.time()
+    with httpx.Client(timeout=30) as client:
+        resolved = [resolve_recipient(r, client=client) for r in recipients]
+    logger.info("resolved in %.1fs: %s", time.time() - t0, _tier_counts(resolved))
+    return resolved
+
+
+def _source(args) -> tuple[pathlib.Path | None, str | None]:
+    """The export to load and, when fetched, its fingerprint; (None, …) when a
+    fetch found nothing new."""
+    if args.fetch:
+        return fetch_to_archive(args.archive_dir, force=args.force)
+    return args.file or latest_export(), None
+
+
 def main(argv=None) -> None:
     """CLI entry point."""
     parser = argparse.ArgumentParser(
@@ -520,24 +635,33 @@ def main(argv=None) -> None:
                         help="An export (default: the newest under src/etl/data/rrf/)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Parse and resolve, print the summary, emit nothing")
+    parser.add_argument("--fetch", action="store_true",
+                        help="Export the current table from the Scoreboard into the archive "
+                             "directory and load it if its rows changed since the last load")
+    parser.add_argument("--archive-dir", type=pathlib.Path,
+                        default=os.environ.get(ARCHIVE_ENV) or None,
+                        help=f"Where fetched exports and {LOADED_MARKER} live "
+                             f"(default: ${ARCHIVE_ENV})")
+    parser.add_argument("--force", action="store_true",
+                        help="With --fetch: load even when the rows match the last load")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    path = args.file or latest_export()
+    if args.fetch and args.archive_dir is None:
+        parser.error(f"--fetch needs --archive-dir or ${ARCHIVE_ENV}")
+    path, content = _source(args)
+    if path is None:
+        return
     snapshot = snapshot_date_of(path)
     recipients = load_export(path)
     if not recipients:
         logger.error("nothing to load")
         sys.exit(1)
 
-    t0 = time.time()
-    with httpx.Client(timeout=30) as client:
-        resolved = [resolve_recipient(r, client=client) for r in recipients]
-    tiers = _tier_counts(resolved)
-    logger.info("resolved in %.1fs: %s", time.time() - t0, tiers)
+    resolved = _resolve_all(recipients)
     if args.dry_run:
         return
-    if sum(n for t, n in tiers.items() if t.endswith("_unresolved")) == len(resolved):
+    if all(res.tier.endswith("_unresolved") for res in resolved):
         logger.error("the consolidator answered no /resolve call; not emitting new ids blind")
         sys.exit(1)
 
@@ -551,6 +675,9 @@ def main(argv=None) -> None:
         log.close()
     logger.info("emitted %d plans, %d new companies, %d disclosures (snapshot %s)",
                 plans, summary["companies_created"], summary["disclosures"], snapshot)
+    if args.archive_dir is not None:
+        record_loaded(args.archive_dir, path,
+                      content or fingerprint(read_xlsx(path)), recipients)
 
 
 if __name__ == "__main__":

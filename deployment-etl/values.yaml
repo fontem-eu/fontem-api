@@ -234,6 +234,14 @@ osmPlaces:
   deadlineSeconds: 43200
   nodeSelector: {}
 
+# EU Recovery Fund top-100 recipients (src/etl/load_rrf_recipients.py):
+# a monthly look at the Commission's Scoreboard, loading only when the table
+# changed. On by default; `suspended` lets it run where the loaders pause.
+rrfRecipients:
+  enabled: true
+  schedule: "50 9 3 * *"    # monthly, the 3rd at 09:50 UTC, after the conflicts jobs
+  suspended: false
+
 # Legal acts and Wikidata items in search (src/etl/search_graph_index.py),
 # nightly before the ranks. Off by default; needs the same search store.
 searchIndex:
