@@ -249,7 +249,7 @@ class TestEmit:
             validate(call.args[0], 1, call.kwargs["payload"])
         company = calls[0].kwargs["payload"]
         assert company["registered_as"] == "40003021786" and company["country"] == "LVA"
-        assert "address" not in company
+        assert "address" not in company and "legal_form" not in company
         own = calls[2].kwargs["payload"]
         assert own["predicate"] == "owns"
         assert own["src_iri"].endswith("Company/11111111-1111-1111-1111-111111111111")
@@ -294,6 +294,35 @@ def test_refuses_to_mint_blind_when_the_consolidator_never_answers(tmp_path, mon
                         SimpleNamespace(EventLog=None))  # would fail if touched
     with pytest.raises(SystemExit):
         ftm.run(path, "lv_business_register", only_linked=False, dry_run=False)
+
+
+def test_the_latvian_profile_loads_only_linked_companies_by_default(tmp_path, monkeypatch):
+    path = _write(tmp_path, LATVIA + [UNLINKED])
+    monkeypatch.setattr(ftm, "resolve_entity", lambda **_: _result("no_match"))
+    assert ftm.run(path, "lv_business_register", dry_run=True)["orgs"] == 8
+    assert ftm.run(path, "lv_business_register", only_linked=False, dry_run=True)["orgs"] == 9
+
+
+def test_several_datasets_run_and_one_failure_fails_the_run(monkeypatch):
+    seen = []
+
+    def fake(name, **_):
+        seen.append(name)
+        if name == "broken":
+            raise RuntimeError("index unreachable")
+        return {"orgs": 1}
+    monkeypatch.setattr(ftm, "run_opensanctions", fake)
+    with pytest.raises(SystemExit):
+        ftm.main(["--dataset", "broken", "--dataset", "lv_business_register", "--dry-run"])
+    assert seen == ["broken", "lv_business_register"]
+    seen.clear()
+    ftm.main(["--dataset", "lv_business_register", "--dry-run"])
+    assert seen == ["lv_business_register"]
+
+
+def test_the_description_says_people_are_left_out():
+    assert "People who own or direct a company are never loaded" in ftm.DESCRIPTION.coverage
+    assert ftm.DESCRIPTION.producer == ftm.PRODUCER
 
 
 def test_main_reads_a_local_file(tmp_path, monkeypatch):

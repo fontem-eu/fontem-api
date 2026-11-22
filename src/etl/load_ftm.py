@@ -71,45 +71,43 @@ from src.services.location_service import LocationService
 
 DESCRIPTION = DataDescription(
     producer="load_ftm",
-    label="Company registers and ownership (FollowTheMoney datasets)",
+    label="Company ownership from national registers (FollowTheMoney)",
     theme="corporate",
-    summary=("Companies and who owns or runs them, from national company registers and "
-             "investigative datasets published in the FollowTheMoney format."),
+    summary=("Which companies own, control or sit on the board of other companies, from "
+             "national company registers republished by OpenSanctions."),
     entities=("Company",),
     coverage=(
-        "Legal entities only: people who own or direct a company are left out, and so are "
-        "sole traders. An ownership or directorship link is kept only when both sides are "
-        "legal entities, so a company owned by a person shows no owner. Which registers are "
-        "loaded is listed in the references."
+        "Company-to-company links only. People who own or direct a company are never "
+        "loaded, and neither are sole traders or family farms, so a company owned by a "
+        "person shows no owner here and a missing owner does not mean the company has "
+        "none. Loaded so far: the Latvian Register of Enterprises (shareholders that are "
+        "companies, and companies on another company's board; about 17,000 links between "
+        "22,500 companies, including foreign parent companies named only by name). "
+        "Ownership carries the share count and value as registered, not a percentage. "
+        "Links are as of the register's last OpenSanctions export, refreshed monthly; "
+        "ended stakes may still show until the register drops them."
     ),
-    upstream="OpenSanctions, from the national registers it republishes",
-    update_freq="per register; on demand",
+    upstream="OpenSanctions, republishing national company registers",
+    update_freq="monthly",
     answers=(
-        "Which companies own a company, and which companies it owns",
-        "Which companies sit on another company's board",
-        "Where a company is registered and under which register number",
+        "Which companies own shares in a Latvian company, and how many shares",
+        "Which Latvian companies a company owns, including foreign parents",
+        "Which companies sit on the board of a Latvian company",
+        "Since when a company has held its stake",
+        "The register number of a Latvian company",
     ),
-    use=("Company-to-company ownership and board links from national registers: the "
-         "FollowTheMoney export of each register is read, people and sole traders are "
-         "removed, and the companies are matched to the ones already in the graph."),
+    use=("Company-to-company ownership and board links: each register's FollowTheMoney "
+         "export from OpenSanctions is read monthly, every person and sole trader is "
+         "removed, and the companies are matched to the ones already in the graph by "
+         "register number, VAT, LEI or exact name."),
     references=(
-        {
-            "name": "OpenSanctions datasets (FollowTheMoney exports)",
-            "publisher": "OpenSanctions Datenbanken GmbH",
-            "url": "https://www.opensanctions.org/datasets/",
-            "licence": "CC BY-NC 4.0",
-            "licence_url": "https://www.opensanctions.org/licensing/",
-        },
         {
             "name": "Latvian Register of Enterprises, via OpenSanctions (lv_business_register)",
             "publisher": "Register of Enterprises of the Republic of Latvia",
+            "maintainer": "OpenSanctions",
             "url": "https://www.opensanctions.org/datasets/lv_business_register/",
-        },
-        {
-            "name": ("Slovak Register of Public Sector Partners, via OpenSanctions "
-                     "(sk_rpvs)"),
-            "publisher": "Ministry of Justice of the Slovak Republic",
-            "url": "https://www.opensanctions.org/datasets/sk_rpvs/",
+            "licence": "CC BY-NC 4.0 (OpenSanctions)",
+            "licence_url": "https://www.opensanctions.org/licensing/",
         },
         {
             "name": "FollowTheMoney data model",
@@ -119,6 +117,7 @@ DESCRIPTION = DataDescription(
         },
     ),
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -167,16 +166,25 @@ class Profile:
     foreign_forms: frozenset[str] = frozenset()
     #: LegalEntity records mix people with companies (ICIJ officers).
     untyped_legal_entities: bool = False
+    #: Load only the legal entities that own, control or direct another:
+    #: a register's other companies add nodes and no relationship.
+    only_linked: bool = False
 
 
 PROFILES: dict[str, Profile] = {
+    # 1.54M entities; 16,874 relationships between legal entities touching
+    # 22,558 of its 403,808 companies (measured 2026-11-22).
     "lv_business_register": Profile(
         country="LVA",
+        only_linked=True,
         person_forms=frozenset({
             "Individuālais komersants", "Individuālais uzņēmums", "Zemnieku saimniecība",
             "Zvejnieku saimniecība", "Ģimenes uzņēmums",
         }),
     ),
+    # The public-sector partners register names beneficial owners, who are
+    # people: 0 relationships survive company-only (measured 2026-11-22).
+    # Kept for its legal-form lists; not worth scheduling.
     "sk_rpvs": Profile(
         country="SVK",
         person_forms=frozenset({
@@ -455,9 +463,11 @@ def company_payload(org: Org, gid: str) -> dict:
         "entity_creation_date": org.created,
         "aliases": list(org.aliases),
     }
+    # No legal_form either: the graph holds GLEIF's ELF codes there
+    # ("8888", "2HBR"), and a register's own label would mix conventions.
     return builders.upsert_company(
         gmr_id=gid, name=org.name, country=org.country, lei=org.lei, vat=org.vat,
-        active=org.active, legal_form=org.legal_form, identity=identity)
+        active=org.active, identity=identity)
 
 
 def edge_payload(edge: Edge, src: str, dst: str, dataset: str) -> dict:
@@ -578,9 +588,13 @@ def emit_to_log(orgs: list[Org], resolved: list[Resolved], edges: list[Edge],
         log.close()
 
 
-def run(path: pathlib.Path, dataset: str, *, only_linked: bool, dry_run: bool) -> dict:
-    """Classify, collect, resolve and (unless dry-run) emit one file."""
+def run(path: pathlib.Path, dataset: str, *, only_linked: bool | None = None,
+        dry_run: bool = False) -> dict:
+    """Classify, collect, resolve and (unless dry-run) emit one file.
+    ``only_linked`` None means the dataset profile decides."""
     profile = PROFILES.get(dataset, Profile())
+    if only_linked is None:
+        only_linked = profile.only_linked
     stats = Stats()
     edges = collect_edges(read_entities(path),
                           classify(read_entities(path), profile, stats), stats)
@@ -602,16 +616,33 @@ def run(path: pathlib.Path, dataset: str, *, only_linked: bool, dry_run: bool) -
     return summary
 
 
+def run_opensanctions(name: str, *, only_linked: bool | None, dry_run: bool) -> dict:
+    """Download one OpenSanctions dataset's current export and run it."""
+    with tempfile.TemporaryDirectory(prefix="ftm-") as tmp, \
+            httpx.Client(timeout=httpx.Timeout(60, read=300), headers=HTTP_HEADERS) as client:
+        url, version = opensanctions_url(name, client)
+        logger.info("%s version %s", name, version)
+        path = pathlib.Path(tmp) / "entities.ftm.json"
+        download(url, path, client)
+        summary = run(path, name, only_linked=only_linked, dry_run=dry_run)
+    summary["version"] = version
+    return summary
+
+
 def main(argv=None) -> None:
-    """CLI entry point."""
-    parser = argparse.ArgumentParser(description="Load an FtM dataset, company-only")
+    """CLI entry point. Several --dataset flags run one after another (the
+    scheduled job lists them); one that fails does not stop the others,
+    but the run exits non-zero so the run log records the failure."""
+    parser = argparse.ArgumentParser(description="Load FtM datasets, company-only")
     src = parser.add_mutually_exclusive_group(required=True)
-    src.add_argument("--dataset", help="An OpenSanctions dataset name, e.g. lv_business_register")
+    src.add_argument("--dataset", action="append",
+                     help="An OpenSanctions dataset name, e.g. lv_business_register; repeatable")
     src.add_argument("--file", type=pathlib.Path, help="A local FtM JSON-lines file")
     parser.add_argument("--dataset-name", help="The dataset a --file belongs to (profile, "
                         "provenance)")
-    parser.add_argument("--only-linked", action="store_true",
-                        help="Load only legal entities that own, control or direct another")
+    parser.add_argument("--only-linked", action="store_true", default=None,
+                        help="Load only legal entities that own, control or direct another "
+                             "(default: the dataset profile decides)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Classify and resolve, print the summary, emit nothing")
     args = parser.parse_args(argv)
@@ -621,13 +652,18 @@ def main(argv=None) -> None:
         dataset = args.dataset_name or args.file.stem.split(".")[0]
         run(args.file, dataset, only_linked=args.only_linked, dry_run=args.dry_run)
         return
-    with tempfile.TemporaryDirectory(prefix="ftm-") as tmp, \
-            httpx.Client(timeout=httpx.Timeout(60, read=300), headers=HTTP_HEADERS) as client:
-        url, version = opensanctions_url(args.dataset, client)
-        logger.info("%s version %s", args.dataset, version)
-        path = pathlib.Path(tmp) / "entities.ftm.json"
-        download(url, path, client)
-        run(path, args.dataset, only_linked=args.only_linked, dry_run=args.dry_run)
+    failed = []
+    for name in args.dataset:
+        try:
+            summary = run_opensanctions(name, only_linked=args.only_linked,
+                                        dry_run=args.dry_run)
+            logger.info("%s done: %s", name, summary)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("%s failed", name)
+            failed.append(name)
+    if failed:
+        logger.error("failed datasets: %s", ", ".join(failed))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

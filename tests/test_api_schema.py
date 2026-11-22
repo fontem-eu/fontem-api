@@ -87,6 +87,35 @@ def test_direction_is_explicit_in_every_relationship():
     }]
 
 
+def test_register_links_carry_what_they_mean():
+    # OWNS / DIRECTOR_OF come from company registers, company-to-company
+    # only (Zucman Z1). Without the note a model reads "no OWNS edge" as
+    # "nobody owns it", when the owner is simply a person the graph omits.
+    def handler(query, **_):
+        if "db.labels" in query:
+            return _Result([{"label": "Company"}])
+        if "db.relationshipTypes" in query:
+            return _Result([{"relationshipType": "OWNS"}, {"relationshipType": "DIRECTOR_OF"}])
+        if "count(n)" in query:
+            return _Result([{"c": 10}])
+        if "count(r)" in query:
+            return _Result([{"c": 5}])
+        if "labels(a) AS f" in query:
+            return _Result([{"f": ["Company"], "t": ["Company"]}])
+        return _Result([])
+
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient(handler))
+    resp = client.get("/schema/graph")
+    cleanup_dishka()
+    body = resp.json()
+    by_type = {r["type"]: r for r in body["relationships"]}
+    assert by_type["OWNS"]["pattern"] == "(Company)-[:OWNS]->(Company)"
+    assert "people are never loaded" in by_type["OWNS"]["description"]
+    assert "board" in by_type["DIRECTOR_OF"]["description"]
+    assert any("[:OWNS]" in c and "SUBSIDIARY_OF" in c for c in body["conventions"])
+
+
 def test_an_edge_names_the_specific_label_not_the_shared_base():
     # Taxonomy nodes list a base label first — a Country is
     # ['TaxonomyCode', 'Country'] — and naming the first label told the
