@@ -229,6 +229,36 @@ def _text(parent, tag):
     return child.text.strip() if child is not None and child.text else None
 
 
+def only_countries(records, countries: set[str] | None):
+    """The records whose legal address is in one of ``countries`` (alpha-3);
+    every record when ``countries`` is empty.
+
+    fontem-shared holds a representative slice, not the whole of GLEIF
+    (owner, 2026-11-23): one country's LEIs are enough to exercise the
+    consolidator's register-number rule against that country's register
+    (gitops#782), at thousands of events instead of ~3.4M."""
+    if not countries:
+        yield from records
+        return
+    for rec in records:
+        if rec.get("country") in countries:
+            yield rec
+
+
+def parse_countries(raw: str | None) -> set[str]:
+    """``--countries LVA,EE`` as alpha-3 codes; alpha-2 accepted."""
+    codes = set()
+    for part in (raw or "").split(","):
+        part = part.strip().upper()
+        if not part:
+            continue
+        code = LocationService.to_alpha3(part) if len(part) == 2 else part
+        if not code:
+            raise ValueError(f"unknown country {part!r}")
+        codes.add(code)
+    return codes
+
+
 def emit_gleif(log: EventLog, records) -> dict:
     """Emit one ``UpsertCompany`` event per LEI record. MERGE-style
     upsert (no bracket); the GLEIF dump is multi-million rows and a
@@ -279,7 +309,13 @@ def main(argv=None):
     parser.add_argument(
         "--file", help="Path to a local GLEIF ZIP file",
     )
+    parser.add_argument(
+        "--countries",
+        help="only these legal-address countries, comma-separated (LVA,EST); "
+             "for a non-prod slice, the whole file is still read",
+    )
     args = parser.parse_args(argv)
+    countries = parse_countries(args.countries)
 
     logging.basicConfig(
         level=logging.INFO,
@@ -305,7 +341,9 @@ def main(argv=None):
         log = EventLog.from_env()
         try:
             with zf.open(xml_name) as xml_stream:
-                records = parse_gleif_xml(xml_stream)
+                records = only_countries(parse_gleif_xml(xml_stream), countries)
+                if countries:
+                    logger.info("Only legal addresses in %s", ", ".join(sorted(countries)))
                 emit_gleif(log, records)
         finally:
             log.close()
