@@ -76,3 +76,12 @@ def test_the_unlinks_check_warns_on_hundreds():
     check = by_id()["pipeline.listing_unlinks_quiet"]
     assert check.evaluate({"n": 4})[0]
     assert not check.evaluate({"n": 16170})[0]
+
+
+def test_the_currency_check_fails_when_the_fetcher_stops_saying():
+    check = by_id()["pipeline.listing_currency_known"]
+    ok, obs = check.evaluate({"listing_currency_ratio": 0.97,
+                              "listing_symbols_with_currency": 970,
+                              "listing_symbols_with_data": 1000})
+    assert ok and "970 of 1000" in obs
+    assert not check.evaluate({"listing_currency_ratio": 0.0})[0]

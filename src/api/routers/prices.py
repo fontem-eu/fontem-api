@@ -182,7 +182,8 @@ def _last_close(data_source: FinancialDataSource, symbol: str) -> tuple[float | 
     description=(
         "Every listing of the company that has a Yahoo Finance symbol, one per "
         "trading venue, home listing first: the venue (MIC, name, country), "
-        "the trading currency and the latest close on file. Ask "
+        "the currency its prices are in, as Yahoo quotes it (GBp: pence "
+        "sterling), and the latest close on file. Ask "
         "`/{gmr_id}/prices?symbol=` for one listing's price history."
     ),
 )
