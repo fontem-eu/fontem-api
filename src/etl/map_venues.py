@@ -18,11 +18,22 @@ MapVenueCodes per venue (:Venue, from load_venues):
 2. Yahoo exchange and suffix. Yahoo's search, asked for a venue's listing
    ticker, answers with that ticker's quotes on several exchanges. Quotes
    whose symbol is the ticker and whose company name starts like the
-   listing company's count as votes for their (exchange, suffix). A pair
-   on at least half the answered samples is a candidate; several candidates
-   (a German share quotes on every German exchange) are told apart by
-   matching Yahoo's exchange name and code against the venue's ISO name,
-   acronym and city, and a venue left ambiguous gets no answer.
+   listing company's count as votes for their (exchange, suffix). The
+   samples are the venue's own country's companies where it has two or
+   more: asked about a foreign company cross-listed there, Yahoo answers
+   with its home quote (Santander in Vienna: SAN.MC). A pair on at least
+   half the answered samples is a candidate; several candidates (a German
+   share quotes on every German exchange) are told apart by matching
+   Yahoo's exchange name and code against the venue's ISO name, acronym
+   and city, and a venue left ambiguous gets no answer. A Yahoo exchange
+   is one venue's (with its segments): claimed by several, it stays with
+   the one whose name it matches best (London's LSE is XLON's, not the
+   trading platforms' that only share its city).
+
+3. Home share. Yahoo's search by ISIN answers with one quote, a company's
+   main one. Asked about a few of each country's companies, the share it
+   answers on each of that country's venues says which is home: German
+   shares quote on eight German venues, and Xetra's share is the largest.
 
 Every answer goes out every run, null where none agreed, with the counts it
 rests on, so a mapping that stops agreeing is cleared. ``--dry-run`` prints
@@ -108,8 +119,9 @@ LAST_SUMMARY: str | None = None
 
 _VENUES = """
 MATCH (v:Venue)
-RETURN v.mic AS mic, v.name AS name, v.acronym AS acronym, v.city AS city,
-       v.country_iso2 AS iso2, v.status AS status,
+RETURN v.mic AS mic, v.operating_mic AS operating_mic, v.name AS name,
+       v.acronym AS acronym, v.city AS city, v.country_iso2 AS iso2,
+       v.country AS country, v.status AS status,
        v.openfigi_codes AS codes, v.yahoo_suffix AS suffix
 """
 
@@ -117,7 +129,7 @@ _LISTINGS = """
 MATCH (c)-[:LISTED_AS]->(l:Listing)
 WHERE (c:Company OR c:InvestmentFund) AND l.active <> false AND l.isin IS NOT NULL
 RETURN l.ticker AS ticker, l.mic AS mic, l.exchange AS exchange,
-       l.isin AS isin, c.name AS name
+       l.isin AS isin, c.name AS name, c.country AS country
 """
 
 _YAHOO_TYPES = {"EQUITY", "ETF", "MUTUALFUND"}
@@ -152,20 +164,24 @@ class _Reservoir:
 class Samples:
     """What the graph's listings say about each venue."""
     mic_isins: dict = field(default_factory=dict)      # mic -> [isin]
-    mic_listings: dict = field(default_factory=dict)   # mic -> [(ticker, isin, name)]
-    code_listings: dict = field(default_factory=dict)  # code -> [(ticker, isin, name)]
+    # mic or code -> [(ticker, isin, company name, company country alpha-3)]
+    mic_listings: dict = field(default_factory=dict)
+    code_listings: dict = field(default_factory=dict)
 
 
-def sample_listings(rows: Iterable[dict], k: int = 6, seed: int = 2026) -> Samples:
-    """Reservoir samples per MIC (ISINs; and real tickers) and per exchange
-    code (real tickers). A ticker that is its ISIN names no symbol."""
+def sample_listings(rows: Iterable[dict], k: int = 6, seed: int = 2026,
+                    pool: int = 30) -> Samples:
+    """Reservoir samples per MIC (k ISINs; and real tickers) and per exchange
+    code (real tickers), the tickers from a larger pool so a venue's own
+    country's companies can be picked from it. A ticker that is its ISIN
+    names no symbol."""
     rng = random.Random(seed)
-    mic_isins, mic_listings, code_listings = (_Reservoir(k, rng), _Reservoir(k, rng),
-                                              _Reservoir(k, rng))
+    mic_isins, mic_listings, code_listings = (_Reservoir(k, rng), _Reservoir(pool, rng),
+                                              _Reservoir(pool, rng))
     for row in rows:
         ticker, isin = (row.get("ticker") or "").strip(), row["isin"]
         real = bool(ticker) and ticker != isin
-        listing = (ticker, isin, row.get("name") or "")
+        listing = (ticker, isin, row.get("name") or "", row.get("country"))
         if row.get("mic"):
             mic_isins.offer(row["mic"], isin)
             if real:
@@ -212,18 +228,28 @@ def probe_mics(samples: Samples, venues: dict, figi: Callable, batch: int = 100)
     return votes
 
 
-def probe_codes(codes: Iterable[str], samples: Samples, venues: dict, figi: Callable,  # pylint: disable=too-many-arguments
-                votes: CodeVotes, *, batch: int = 100) -> None:
-    """For codes no MIC answered with: ask about up to three of the code's
-    ISINs at every current venue in each ISIN's country, and keep what each
-    venue answers."""
+def _current_venues_by_country(venues: dict) -> dict:
+    """Current venues by country, under both its alpha-2 and alpha-3 code."""
     by_country: dict = defaultdict(list)
     for mic, v in venues.items():
-        if v.get("status") != "EXPIRED" and v.get("iso2"):
-            by_country[v["iso2"]].append(mic)
+        if v.get("status") == "EXPIRED":
+            continue
+        for key in (v.get("iso2"), v.get("country")):
+            if key:
+                by_country[key].append(mic)
+    return by_country
+
+
+def probe_codes(codes: Iterable[str], samples: Samples, venues: dict, figi: Callable,  # pylint: disable=too-many-arguments
+                votes: CodeVotes, *, batch: int = 100) -> None:
+    """For codes no MIC answered with: ask about up to six of the code's
+    ISINs at every current venue in the ISIN's country and in its company's,
+    and keep what each venue answers."""
+    by_country = _current_venues_by_country(venues)
     for code in sorted(codes):
-        jobs = [(isin, mic) for _t, isin, _n in samples.code_listings.get(code, [])[:3]
-                for mic in by_country.get(isin[:2], [])]
+        jobs = [(isin, mic) for _t, isin, _n, country in samples.code_listings.get(code, [])[:6]
+                for mic in sorted(set(by_country.get(isin[:2], []))
+                                  | set(by_country.get(country, [])))]
         for (_isin, mic), answered in zip(jobs, _ask(jobs, figi, batch)):
             if answered:
                 votes.probes[mic] += 1
@@ -277,7 +303,7 @@ class YahooVotes:
 def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes) -> None:
     """Search each listing's ticker; vote for the (exchange, suffix) of the
     quotes that are that ticker of that company."""
-    for ticker, _isin, name in listings:
+    for ticker, _isin, name, _country in listings:
         votes.probes[mic] += 1
         wanted = yahoo_ticker(ticker)
         found = set()
@@ -306,18 +332,29 @@ def _ordered_in(code: str, word: str) -> bool:
     return all(ch in it for ch in code)
 
 
-def names_match(pair: tuple[str, str], yahoo_name: str, venue: dict) -> bool:
-    """Does Yahoo's exchange (code, display name) name this venue?"""
-    words = set(_tokens(venue.get("name") or "")) | set(_tokens(venue.get("acronym") or ""))
-    words |= set(_tokens(venue.get("city") or ""))
-    words.add("".join(_tokens(venue.get("name") or "")))
-    words.discard("")
+def _matches(pair: tuple[str, str], yahoo_name: str, words: set) -> bool:
     yahoo_words = set(_tokens(yahoo_name)) | {"".join(_tokens(yahoo_name))}
     yahoo_words.discard("")
     if any(difflib.SequenceMatcher(None, y, w).ratio() >= 0.8
            for y in yahoo_words for w in words if len(y) >= 3 and len(w) >= 3):
         return True
     return any(_ordered_in(pair[0], w) for w in words)
+
+
+def name_score(pair: tuple[str, str], yahoo_name: str, venue: dict) -> int:
+    """How well Yahoo's exchange (code, display name) names this venue:
+    2 by the venue's own name or acronym, 1 by its city only, 0 not at all."""
+    own = set(_tokens(venue.get("name") or "")) | set(_tokens(venue.get("acronym") or ""))
+    own.add("".join(_tokens(venue.get("name") or "")))
+    own.discard("")
+    if _matches(pair, yahoo_name, own):
+        return 2
+    return 1 if _matches(pair, yahoo_name, set(_tokens(venue.get("city") or ""))) else 0
+
+
+def names_match(pair: tuple[str, str], yahoo_name: str, venue: dict) -> bool:
+    """Does Yahoo's exchange (code, display name) name this venue?"""
+    return name_score(pair, yahoo_name, venue) > 0
 
 
 def suffix_of(mic: str, votes: YahooVotes, venue: dict) -> tuple[str, str] | None:
@@ -355,16 +392,93 @@ def yahoo_search(query: str, client: httpx.Client | None = None, pause_s: float 
     return []
 
 
+def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
+                per_country: int = 8) -> dict:
+    """mic -> (share, asked): of the venue's country's sampled companies, the
+    share Yahoo's search by ISIN answers on this venue's exchange."""
+    by_exchange: dict = defaultdict(list)
+    iso2_of: dict = {}
+    for mic, pair in pairs.items():
+        if pair is not None:
+            by_exchange[pair[0]].append(mic)
+            if venues[mic].get("country"):
+                iso2_of[venues[mic]["country"]] = venues[mic].get("iso2")
+    isins = _domestic_isins(samples, iso2_of, per_country)
+    out = {}
+    for country in sorted(iso2_of):
+        home, asked = _yahoo_homes(isins.get(country, []), search, by_exchange,
+                                   venues, country)
+        if not asked:
+            continue
+        for mic, pair in pairs.items():
+            if pair is not None and venues[mic].get("country") == country:
+                out[mic] = (round(home[mic] / asked, 3), asked)
+    return out
+
+
+def _domestic_isins(samples: Samples, iso2_of: dict, per_country: int) -> dict:
+    """Up to per_country ISINs of each country's companies, issued there."""
+    isins: dict = defaultdict(list)
+    for items in list(samples.mic_listings.values()) + list(samples.code_listings.values()):
+        for _t, isin, _n, country in items:
+            mine = isins[country]
+            if (country in iso2_of and isin[:2] == iso2_of[country]
+                    and isin not in mine and len(mine) < per_country):
+                mine.append(isin)
+    return isins
+
+
+def _yahoo_homes(isins: list, search: Callable, by_exchange: dict, venues: dict,
+                 country: str) -> tuple[Counter, int]:
+    """How often Yahoo's search by ISIN answers on each of the country's
+    venues, and how many ISINs it answered at all."""
+    home: Counter = Counter()
+    asked = 0
+    for isin in isins:
+        quotes = [q for q in search(isin) or []
+                  if q.get("quoteType") in _YAHOO_TYPES and q.get("exchange")]
+        if not quotes:
+            continue
+        asked += 1
+        for mic in by_exchange.get(quotes[0]["exchange"], []):
+            if venues[mic].get("country") == country:
+                home[mic] += 1
+    return home, asked
+
+
 # ── the run ──────────────────────────────────────────────────────────────────
 
-def venue_listings(mic: str, codes: list[str], samples: Samples, k: int) -> list:
-    """Up to k of the venue's real-ticker listings, from its MIC and codes."""
+def venue_listings(mic: str, codes: list[str], samples: Samples, k: int,
+                   country: str | None = None) -> list:
+    """Up to k of the venue's real-ticker listings, from its MIC and codes:
+    only its own country's companies when it has two or more of them."""
     out: list = []
     for item in samples.mic_listings.get(mic, []) + [
             x for c in codes for x in samples.code_listings.get(c, [])]:
         if item not in out:
             out.append(item)
-    return out[:k]
+    domestic = [item for item in out if country and item[3] == country]
+    return (domestic if len(domestic) >= 2 else out)[:k]
+
+
+def one_venue_per_exchange(pairs: dict, venues: dict, votes: "YahooVotes") -> dict:
+    """A Yahoo exchange claimed by several venues (other than segments of one
+    operator) stays with the ones whose name it matches best."""
+    claims: dict = defaultdict(list)
+    for mic, pair in pairs.items():
+        if pair is not None:
+            claims[pair[0]].append(mic)
+    out = dict(pairs)
+    for mics in claims.values():
+        if len({venues[m].get("operating_mic") or m for m in mics}) < 2:
+            continue
+        scores = {m: name_score(pairs[m], votes.names.get(pairs[m], ""), venues[m])
+                  for m in mics}
+        best = max(scores.values())
+        for m in mics:
+            if scores[m] < best or best == 0:
+                out[m] = None
+    return out
 
 
 def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable, *,  # pylint: disable=too-many-arguments,too-many-locals
@@ -381,15 +495,19 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
     asked = 0
     codes = {mic: codes_of(votes, mic) for mic in venues}
     for mic in sorted(venues, key=lambda m: -len(codes[m])):
-        listings = venue_listings(mic, codes[mic], samples, yahoo_k)
+        listings = venue_listings(mic, codes[mic], samples, yahoo_k,
+                                  venues[mic].get("country"))
         if not listings or (yahoo_limit is not None and asked >= yahoo_limit):
             continue
         ask_yahoo(mic, listings, search, yv)
         asked += len(listings)
 
+    pairs = one_venue_per_exchange(
+        {mic: suffix_of(mic, yv, venue) for mic, venue in venues.items()}, venues, yv)
+    shares = home_shares(venues, pairs, samples, search)
     out = []
     for mic, venue in sorted(venues.items()):
-        pair = suffix_of(mic, yv, venue)
+        pair = pairs[mic]
         had = bool(venue.get("codes")) or venue.get("suffix") is not None
         if not codes[mic] and pair is None and not had:
             continue
@@ -399,6 +517,8 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
             yahoo_suffix=pair[1] if pair else None,
             openfigi_probes=votes.probes[mic], openfigi_answers=votes.answers[mic],
             yahoo_probes=yv.probes[mic], yahoo_agreeing=yv.pairs[mic][pair] if pair else 0,
+            yahoo_home_share=shares.get(mic, (None, 0))[0],
+            yahoo_home_probes=shares.get(mic, (None, 0))[1],
             mapped_at=today or dt.date.today().isoformat()))
     return out
 

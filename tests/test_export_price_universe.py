@@ -163,3 +163,28 @@ def test_home_weights_count_listings_in_their_own_country():
     venues = ex.VenueIndex(VENUES)
     weights = ex.home_weights([MOTA], venues)
     assert weights == Counter({"XLIS": 2})   # EGL on PL, and the ISIN line on XLIS
+
+
+def test_at_home_the_venue_its_country_s_companies_call_home_wins(tmp_path):
+    """Siemens quotes in Berlin and on Xetra; '.BE' sorts first, but Xetra
+    is where German shares are at home on Yahoo."""
+    venues = [
+        {"mic": "XBER", "name": "BOERSE BERLIN", "country": "DEU", "category": "NSPD",
+         "level": "OPRT", "codes": ["GB"], "suffix": "BE", "home_share": 0.0},
+        {"mic": "XETR", "name": "XETRA", "country": "DEU", "category": "NSPD",
+         "level": "OPRT", "codes": ["GY"], "suffix": "DE", "home_share": 0.9},
+    ]
+    siemens = _entity("g-sie", "DEU", {"ticker": "SIE", "exchange": "GB"},
+                      {"ticker": "SIE", "exchange": "GY"})
+    data, _ = _export(tmp_path, siemens, venues=venues)
+    assert data["g-sie"]["ticker"] == "SIE.DE"
+
+
+def test_a_trading_platform_listing_gets_no_symbol(tmp_path):
+    """OpenFIGI's tickers on trading platforms ('APLEUSD') are not Yahoo's."""
+    venues = VENUES + [{"mic": "BMTF", "name": "BLOOMBERG MTF", "country": "GBR",
+                        "category": "MLTF", "level": "OPRT", "codes": ["B3"], "suffix": "L"}]
+    entity = _entity("g-x", "GBR", {"ticker": "BYG", "exchange": "LN"},
+                     {"ticker": "BYGUSD", "exchange": "B3"})
+    data, _ = _export(tmp_path, entity, venues=venues)
+    assert [li["symbol"] for li in data["g-x"]["listings"]] == ["BYG.L"]

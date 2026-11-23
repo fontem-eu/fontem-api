@@ -7,7 +7,9 @@ them straight off NFS. This exporter writes the graph's listed entities
 fetcher reads, keyed by gmr_id:
 
 * ``ticker``: the entity's primary symbol, its home listing where it has
-  one: a venue in its own country, a regulated market first;
+  one: a venue in its own country, the one most of that country's companies
+  call home on Yahoo first (map_venues' home share: Xetra for German
+  shares, not Berlin);
 * ``listings``: every listing Yahoo quotes, one per venue, with the venue's
   MIC, name and country, so prices can be shown per exchange.
 
@@ -49,7 +51,8 @@ MATCH (v:Venue)
 WHERE v.yahoo_suffix IS NOT NULL OR v.openfigi_codes IS NOT NULL
 RETURN v.mic AS mic, v.name AS name, v.country AS country,
        v.market_category AS category, v.level AS level,
-       v.openfigi_codes AS codes, v.yahoo_suffix AS suffix
+       v.openfigi_codes AS codes, v.yahoo_suffix AS suffix,
+       v.yahoo_home_share AS home_share
 """
 
 FETCH_LISTED_ENTITIES = """
@@ -74,6 +77,12 @@ class VenueIndex:
             for code in v.get("codes") or []:
                 self.by_code.setdefault(code, []).append(v)
 
+    #: ISO 10383 market categories of venues whose listings are priced:
+    #: regulated markets and the exchanges ISO leaves unspecified (NYSE,
+    #: Xetra, Borsa Italiana). Trading platforms and OTC are not: their
+    #: OpenFIGI tickers ('APLEUSD') are not Yahoo symbols.
+    PRICED_CATEGORIES = frozenset({"RMKT", "NSPD"})
+
     def venue_of(self, listing: dict) -> dict | None:
         """The listing's venue: its MIC's, else the one its exchange code
         names. A code on several venues names one only when they share a
@@ -97,6 +106,8 @@ def symbol_of(listing: dict, venue: dict | None) -> str | None:
     Yahoo does not quote."""
     ticker = (listing.get("ticker") or "").strip()
     if not ticker or ticker == listing.get("isin") or venue is None:
+        return None
+    if venue.get("category") not in VenueIndex.PRICED_CATEGORIES:
         return None
     suffix = venue.get("suffix")
     if suffix is None:
@@ -138,12 +149,15 @@ def home_weights(rows: list[dict], venues: VenueIndex) -> Counter:
     return weights
 
 
-def pick_home(listings: list[dict], country: str | None, weights: Counter) -> dict:
-    """The primary listing: in the entity's own country first, then on a
-    regulated market, then on the venue most companies call home."""
+def pick_home(listings: list[dict], country: str | None, weights: Counter,
+              shares: dict | None = None) -> dict:
+    """The primary listing: in the entity's own country first, on the venue
+    most of that country's companies call home on Yahoo, then on a regulated
+    market, then on the venue most of the graph's companies call home."""
+    shares = shares or {}
     return sorted(listings, key=lambda li: (
-        not (country and li["country"] == country), not li["regulated"],
-        -weights[li["mic"]], li["symbol"]))[0]
+        not (country and li["country"] == country), -(shares.get(li["mic"]) or 0),
+        not li["regulated"], -weights[li["mic"]], li["symbol"]))[0]
 
 
 def stats_path(output_path: str) -> str:
@@ -188,6 +202,7 @@ def export_universe(driver, output_path: str) -> dict:  # pylint: disable=too-ma
     # order, and procurement-relevant issuers matter most here.
     rows.sort(key=lambda r: (not r["has_contracts"], r["gmr_id"]))
     weights = home_weights(rows, venues)
+    shares = {mic: v.get("home_share") for mic, v in venues.by_mic.items()}
 
     unmapped: Counter = Counter()
     out: dict[str, dict] = {}
@@ -198,7 +213,7 @@ def export_universe(driver, output_path: str) -> dict:  # pylint: disable=too-ma
         if not listings:
             skipped_entities += 1
             continue
-        home = pick_home(listings, row.get("country"), weights)
+        home = pick_home(listings, row.get("country"), weights, shares)
         if home["symbol"] in seen_symbols:
             continue
         seen_symbols.add(home["symbol"])
