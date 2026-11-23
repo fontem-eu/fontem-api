@@ -332,3 +332,19 @@ def test_only_the_codes_whose_tickers_yahoo_quotes_are_the_venue_s_yahoo_codes()
     mapped = _one_venue(london, rows, {("GB0002869419", "XLON"): {"E1", "LN"}}, yahoo)
     assert mapped["openfigi_codes"] == ["E1", "LN"]
     assert mapped["yahoo_codes"] == ["LN"]
+
+
+def test_a_tied_yahoo_exchange_stays_with_the_operator_yahoo_answered_most():
+    """Fukuoka's few listings are Tokyo quotes; the Japan Exchange keeps JPX."""
+    # Both match Yahoo's "Tokyo" by city only: a tie on names.
+    venues = {"XJPX": {"mic": "XJPX", "operating_mic": "XJPX", "name": "MAIN BOARD",
+                       "city": "TOKYO"},
+              "ODXE": {"mic": "ODXE", "operating_mic": "ODXE", "name": "DIGITAL BOARD",
+                       "city": "TOKYO"}}
+    votes = mv.YahooVotes()
+    votes.names[("JPX", "T")] = "Tokyo"
+    votes.by_isin["XJPX"][("JPX", "T")] = 6
+    votes.pairs["ODXE"][("JPX", "T")] = 1
+    kept = mv.one_venue_per_exchange({"XJPX": ("JPX", "T"), "ODXE": ("JPX", "T")},
+                                     venues, votes)
+    assert kept == {"XJPX": ("JPX", "T"), "ODXE": None}

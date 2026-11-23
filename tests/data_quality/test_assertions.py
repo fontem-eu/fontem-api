@@ -136,6 +136,12 @@ def test_values_block_except_documented_warn():
         # noticed in a dashboard rather than by reading withheld names by
         # hand, which is how the 5.2% one was found.
         "values.supplier_withheld_rate_is_sane",
+        # map_venues keeps a Yahoo exchange with every venue whose name
+        # matches it equally well, so a tie (Xetra and Frankfurt both
+        # "Frankfurt" to Yahoo's FRA) can leave two operators on one
+        # exchange until a sample breaks it. Worth seeing, not a release
+        # stopper.
+        "values.yahoo_exchange_one_operator",
     }
 
 

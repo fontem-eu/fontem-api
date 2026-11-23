@@ -98,12 +98,40 @@ def _export_counts(data_dir: str) -> dict:
         counts = {}
     entities = counts.get("entities")
     skipped = counts.get("skipped_no_mappable_venue")
+    symbols = counts.get("symbols")
+    home = counts.get("home_in_own_country")
     return {
         "universe_entities": entities,
         "universe_skipped": skipped,
         "universe_skipped_ratio": (round(skipped / entities, 3)
                                    if entities and skipped is not None
                                    else None),
+        # Since 2026-11-23 the export keeps every listing Yahoo quotes and
+        # picks a home: what share of the entities it prices are at home
+        # in their own country (a venue-mapping regression drops this).
+        "universe_listings": counts.get("listings"),
+        "universe_home_own_country": home,
+        "universe_home_own_country_ratio": (round(home / symbols, 3)
+                                            if symbols and home is not None
+                                            else None),
+    }
+
+
+def _listing_coverage(universe: dict, index: dict) -> dict:
+    """Every listing symbol the universe names (one per venue), and how many
+    of them the fetcher has started and has prices for."""
+    symbols = {li.get("symbol") for e in universe.values() if isinstance(e, dict)
+               for li in e.get("listings") or [] if isinstance(li, dict) and li.get("symbol")}
+    started = [s for s in symbols if s in index]
+    with_data = [s for s in started
+                 if index[s].get("status") != "no_data"
+                 and _parse_date(index[s].get("latest_date")) is not None]
+    return {
+        "listing_symbols": len(symbols),
+        "listing_symbols_started": len(started),
+        "listing_symbols_with_data": len(with_data),
+        "listing_started_ratio": (round(len(started) / len(symbols), 3)
+                                  if symbols else None),
     }
 
 
@@ -150,6 +178,7 @@ def get_price_stats(data_dir: str, today: date | None = None) -> dict:
             if universe_symbols else 0.0
         ),
         **_export_counts(data_dir),
+        **_listing_coverage(universe, index),
         "index_present": bool(index),
         "universe_present": bool(universe_symbols),
     }
