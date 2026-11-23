@@ -322,6 +322,8 @@ class YahooVotes:
     pairs: dict = field(default_factory=lambda: defaultdict(Counter))
     names: dict = field(default_factory=dict)   # (exchange, suffix) -> Yahoo's name
     by_isin: dict = field(default_factory=lambda: defaultdict(Counter))
+    # mic -> code -> suffixes Yahoo gave that code's sampled listings
+    code_suffixes: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(set)))
 
 
 def main_quote(quotes) -> dict | None:
@@ -351,17 +353,20 @@ def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes,  # 
     """Per listing: the company's main quote by ISIN when it is this venue's;
     else search its ticker and vote for the (exchange, suffix) of the quotes
     that are that ticker of that company."""
-    for ticker, isin, name, _country in listings:
+    for ticker, isin, name, _country, *code in listings:
+        code = code[0] if code else None
         votes.probes[mic] += 1
         by_isin = _isin_vote(ticker, isin, search, venue or {}) if venue is not None else None
         if by_isin is not None:
             votes.by_isin[mic][by_isin[0]] += 1
             votes.names.setdefault(by_isin[0], by_isin[1])
+            votes.code_suffixes[mic][code].add(by_isin[0][1])
             continue
         found = _ticker_pairs(ticker, name, search, votes.names)
         if found:
             votes.answered[mic] += 1
             votes.pairs[mic].update(found)
+            votes.code_suffixes[mic][code].update(suffix for _exchange, suffix in found)
 
 
 def _ticker_pairs(ticker: str, name: str, search: Callable, names: dict) -> set:
@@ -516,9 +521,10 @@ def venue_listings(mic: str, codes: list[str], samples: Samples, k: int,
                    country: str | None = None) -> list:
     """Up to k of the venue's companies' shares, its MIC's and each code's
     in turn (London's LN alongside its currency lines' codes): only its own
-    country's companies when it has two or more of them."""
-    pools = [samples.mic_shares.get(mic, [])] + [samples.code_shares.get(c, [])
-                                                  for c in codes]
+    country's companies when it has two or more of them. Each comes with
+    the code it was sampled under (None for the MIC's)."""
+    pools = [[(*item, None) for item in samples.mic_shares.get(mic, [])]] + [
+        [(*item, c) for item in samples.code_shares.get(c, [])] for c in codes]
     if sum(1 for pool in pools for item in pool if country and item[3] == country) >= 2:
         pools = [[item for item in pool if item[3] == country] for pool in pools]
     out: list = []
@@ -601,6 +607,8 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
             yahoo_agreeing=(yv.pairs[mic][pair] + yv.by_isin[mic][pair]) if pair else 0,
             yahoo_home_share=shares.get(mic, (None, 0))[0],
             yahoo_home_probes=shares.get(mic, (None, 0))[1],
+            yahoo_codes=[c for c in codes[mic]
+                         if pair and pair[1] in yv.code_suffixes[mic].get(c, ())],
             mapped_at=today or dt.date.today().isoformat()))
     return out
 

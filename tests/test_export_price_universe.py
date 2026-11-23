@@ -12,13 +12,17 @@ from src.etl import export_price_universe as ex
 
 VENUES = [
     {"mic": "XLIS", "name": "EURONEXT - EURONEXT LISBON", "country": "PRT",
-     "category": "RMKT", "level": "OPRT", "codes": ["PL"], "suffix": "LS"},
+     "category": "RMKT", "level": "OPRT", "codes": ["PL"], "suffix": "LS",
+     "yahoo_codes": ["PL"]},
     {"mic": "XLON", "name": "LONDON STOCK EXCHANGE", "country": "GBR",
-     "category": "RMKT", "level": "OPRT", "codes": ["LN"], "suffix": "L"},
+     "category": "RMKT", "level": "OPRT", "codes": ["LN"], "suffix": "L",
+     "yahoo_codes": ["LN"]},
     {"mic": "XSTU", "name": "BOERSE STUTTGART", "country": "DEU",
-     "category": "RMKT", "level": "OPRT", "codes": ["GS"], "suffix": "SG"},
+     "category": "RMKT", "level": "OPRT", "codes": ["GS"], "suffix": "SG",
+     "yahoo_codes": ["GS"]},
     {"mic": "XNYS", "name": "NEW YORK STOCK EXCHANGE, INC.", "country": "USA",
-     "category": "RMKT", "level": "OPRT", "codes": ["UN"], "suffix": ""},
+     "category": "RMKT", "level": "OPRT", "codes": ["UN"], "suffix": "",
+     "yahoo_codes": ["UN"]},
     {"mic": "TQEX", "name": "TURQUOISE EUROPE", "country": "GBR",
      "category": "MLTF", "level": "OPRT", "codes": ["T1"], "suffix": None},
 ]
@@ -170,9 +174,11 @@ def test_at_home_the_venue_its_country_s_companies_call_home_wins(tmp_path):
     is where German shares are at home on Yahoo."""
     venues = [
         {"mic": "XBER", "name": "BOERSE BERLIN", "country": "DEU", "category": "NSPD",
-         "level": "OPRT", "codes": ["GB"], "suffix": "BE", "home_share": 0.0},
+         "level": "OPRT", "codes": ["GB"], "suffix": "BE", "home_share": 0.0,
+         "yahoo_codes": ["GB"]},
         {"mic": "XETR", "name": "XETRA", "country": "DEU", "category": "NSPD",
-         "level": "OPRT", "codes": ["GY"], "suffix": "DE", "home_share": 0.9},
+         "level": "OPRT", "codes": ["GY"], "suffix": "DE", "home_share": 0.9,
+         "yahoo_codes": ["GY"]},
     ]
     siemens = _entity("g-sie", "DEU", {"ticker": "SIE", "exchange": "GB"},
                       {"ticker": "SIE", "exchange": "GY"})
@@ -183,8 +189,39 @@ def test_at_home_the_venue_its_country_s_companies_call_home_wins(tmp_path):
 def test_a_trading_platform_listing_gets_no_symbol(tmp_path):
     """OpenFIGI's tickers on trading platforms ('APLEUSD') are not Yahoo's."""
     venues = VENUES + [{"mic": "BMTF", "name": "BLOOMBERG MTF", "country": "GBR",
-                        "category": "MLTF", "level": "OPRT", "codes": ["B3"], "suffix": "L"}]
+                        "category": "MLTF", "level": "OPRT", "codes": ["B3"], "suffix": "L",
+                        "yahoo_codes": ["B3"]}]
     entity = _entity("g-x", "GBR", {"ticker": "BYG", "exchange": "LN"},
                      {"ticker": "BYGUSD", "exchange": "B3"})
     data, _ = _export(tmp_path, entity, venues=venues)
     assert [li["symbol"] for li in data["g-x"]["listings"]] == ["BYG.L"]
+
+
+
+def test_a_code_yahoo_does_not_quote_gets_no_symbol(tmp_path):
+    """OpenFIGI's currency lines share London with LN; SHELUSD is not a Yahoo
+    ticker, and it must not become Shell's home."""
+    venues = [{"mic": "XLON", "name": "LONDON STOCK EXCHANGE", "country": "GBR",
+               "category": "RMKT", "level": "OPRT", "codes": ["E1", "LN"], "suffix": "L",
+               "yahoo_codes": ["LN"]}]
+    shell = _entity("g-shel", "GBR", {"ticker": "19618CAD", "exchange": "E1"},
+                    {"ticker": "SHEL", "exchange": "LN"})
+    data, _ = _export(tmp_path, shell, venues=venues)
+    assert data["g-shel"]["ticker"] == "SHEL.L"
+    assert [li["symbol"] for li in data["g-shel"]["listings"]] == ["SHEL.L"]
+
+
+def test_a_code_on_several_venues_with_one_suffix_prices_without_a_venue(tmp_path):
+    """The SEC list's composite US code sits on every US venue, all bare."""
+    venues = [
+        {"mic": "XNYS", "name": "NYSE", "country": "USA", "category": "NSPD",
+         "level": "OPRT", "codes": ["UN", "US"], "suffix": "", "yahoo_codes": ["UN", "US"]},
+        {"mic": "XNGS", "name": "NASDAQ GS", "country": "USA", "category": "RMKT",
+         "level": "SGMT", "codes": ["UW", "US"], "suffix": "", "yahoo_codes": ["UW", "US"]},
+        {"mic": "XLIS", "name": "LISBON", "country": "PRT", "category": "RMKT",
+         "level": "OPRT", "codes": ["US"], "suffix": None},
+    ]
+    hpq = _entity("g-hpq", "USA", {"ticker": "HPQ", "exchange": "US"})
+    data, _ = _export(tmp_path, hpq, venues=venues)
+    (listing,) = data["g-hpq"]["listings"]
+    assert (listing["symbol"], listing["mic"], listing["country"]) == ("HPQ", None, "USA")

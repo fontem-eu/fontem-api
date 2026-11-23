@@ -318,3 +318,17 @@ def test_a_country_s_home_is_judged_by_its_companies_shares_not_its_funds():
     shares = mv.home_shares(venues, {"XETR": ("GER", "DE"), "XMUN": ("MUN", "MU")},
                             samples, lambda q: by_isin.get(q, []))
     assert shares == {"XETR": (1.0, 1), "XMUN": (0.0, 1)}
+
+
+def test_only_the_codes_whose_tickers_yahoo_quotes_are_the_venue_s_yahoo_codes():
+    london = {"mic": "XLON", "operating_mic": "XLON", "name": "LONDON STOCK EXCHANGE",
+              "acronym": "LSE", "city": "LONDON", "iso2": "GB", "country": "GBR",
+              "status": "ACTIVE"}
+    rows = [{"ticker": "BYGEUR", "exchange": "E1", "isin": "GB0002869419",
+             "name": "BIG YELLOW GROUP PLC", "country": "GBR"},
+            {"ticker": "BYG", "exchange": "LN", "isin": "GB0002869419",
+             "name": "BIG YELLOW GROUP PLC", "country": "GBR"}]
+    yahoo = {"GB0002869419": [_q("BYG.L", "LSE", "Big Yellow Group Plc", "London")]}
+    mapped = _one_venue(london, rows, {("GB0002869419", "XLON"): {"E1", "LN"}}, yahoo)
+    assert mapped["openfigi_codes"] == ["E1", "LN"]
+    assert mapped["yahoo_codes"] == ["LN"]
