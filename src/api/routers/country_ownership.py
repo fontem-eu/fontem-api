@@ -63,18 +63,20 @@ CALL () {
 WITH o, c, via WHERE o <> c
 """
 
-#: An owned company folded onto its identity: the smallest gmr_id among it
-#: and its direct twins.
-_FOLD = """
-OPTIONAL MATCH (c)-[:SAME_AS]-(t:Company)
-WITH *, reduce(m = c.gmr_id, x IN collect(t.gmr_id) | CASE WHEN x < m THEN x ELSE m END) AS rep
-"""
+def _fold(node: str, carry: str, alias: str) -> str:
+    """Cypher binding ``alias`` to a company's identity: the smallest gmr_id
+    among ``node`` and its direct twins, carrying ``carry`` along."""
+    twin = f"{node}_twin"
+    return (f"OPTIONAL MATCH ({node})-[:SAME_AS]-({twin}:Company)\n"
+            f"WITH {carry}, reduce(m = {node}.gmr_id, x IN collect({twin}.gmr_id) | "
+            f"CASE WHEN x < m THEN x ELSE m END) AS {alias}\n")
+
 
 _COMPANIES = "MATCH (c:Company {country: $code}) RETURN count(c) AS n"
 
 _COVERAGE = _LINKS + """
 WITH c, collect(DISTINCT via) AS vias, collect(o.country) AS owner_countries
-""" + _FOLD.replace("WITH *,", "WITH c, vias, owner_countries,") + """
+""" + _fold("c", "c, vias, owner_countries", "rep") + """
 WITH rep, reduce(a = [], v IN collect(vias) | a + v) AS vias,
      reduce(a = [], v IN collect(owner_countries) | a + v) AS countries
 RETURN count(*) AS owned,
@@ -92,7 +94,7 @@ WITH o, count(c) AS n, collect({c: c, vias: vias}) AS owned
 ORDER BY n DESC, o.gmr_id LIMIT $limit
 UNWIND owned AS w
 WITH o, w.c AS c, w.vias AS vias
-""" + _FOLD.replace("WITH *,", "WITH o, c, vias,") + """
+""" + _fold("c", "o, c, vias", "rep") + """
 RETURN o.gmr_id AS gmr_id, o.name AS name, o.country AS country, o.lei AS lei,
        collect({rep: rep, vias: vias}) AS owned
 """
@@ -109,11 +111,7 @@ RETURN gid,
 
 _FOREIGN = _LINKS + """
 WITH o, c WHERE o.country IS NOT NULL AND o.country <> $code
-""" + _FOLD.replace("WITH *,", "WITH o, c,") + """
-OPTIONAL MATCH (o)-[:SAME_AS]-(u:Company)
-WITH o, rep, reduce(m = o.gmr_id, x IN collect(u.gmr_id) | CASE WHEN x < m THEN x ELSE m END)
-     AS owner
-RETURN o.country AS country, count(DISTINCT owner) AS owners, count(DISTINCT rep) AS companies
+""" + _fold("c", "o, c", "rep") + _fold("o", "o, rep", "owner") + """RETURN o.country AS country, count(DISTINCT owner) AS owners, count(DISTINCT rep) AS companies
 ORDER BY companies DESC, country LIMIT $limit
 """
 
