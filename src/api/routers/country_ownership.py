@@ -111,7 +111,8 @@ RETURN gid,
 
 _FOREIGN = _LINKS + """
 WITH o, c WHERE o.country IS NOT NULL AND o.country <> $code
-""" + _fold("c", "o, c", "rep") + _fold("o", "o, rep", "owner") + """RETURN o.country AS country, count(DISTINCT owner) AS owners, count(DISTINCT rep) AS companies
+""" + _fold("c", "o, c", "rep") + _fold("o", "o, rep", "owner") + """
+RETURN o.country AS country, count(DISTINCT owner) AS owners, count(DISTINCT rep) AS companies
 ORDER BY companies DESC, country LIMIT $limit
 """
 
