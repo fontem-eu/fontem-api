@@ -850,6 +850,36 @@ ASSERTIONS: list[Assertion] = [
         "a decision that does not block re-proposal is undone on the next pass. This is the "
         "assertion that catches the review queue silently refilling with settled pairs.",
     ),
+    # ---- Register-number SAME_AS (consolidator exact_register_number_match,
+    # Zucman Z15, gitops#782). The rule merges on a national register number
+    # or a VAT that embeds one; these hold every assertion to that premise.
+    Assertion(
+        "refs.register_sameas_numbers_agree", REFS,
+        "Every register-number SAME_AS joins two companies whose numbers agree", BLOCK, "cypher",
+        "MATCH (a:Company)-[r:SAME_AS {rule: 'exact_register_number_match'}]->(b:Company) "
+        "WITH a, b, [x IN [a.registered_as, b.registered_as] | toUpper(replace(replace(replace("
+        "replace(coalesce(x, ''), ' ', ''), '.', ''), '-', ''), '/', ''))] AS n "
+        "WHERE NOT (n[0] <> '' AND n[0] = n[1]) "
+        "AND NOT (n[1] <> '' AND toUpper(coalesce(a.vat, '')) CONTAINS n[1]) "
+        "AND NOT (n[0] <> '' AND toUpper(coalesce(b.vat, '')) CONTAINS n[0]) "
+        "RETURN count(*) AS violations",
+        zero_violations("register-number SAME_AS whose numbers disagree"),
+        "The rule asserts only on the same register number in one country, or on a VAT that "
+        "is the other company's register number. An assertion that meets neither was made on "
+        "something else: a regression in the rule, or a number edited after the merge.",
+    ),
+    Assertion(
+        "refs.register_sameas_one_lei", REFS,
+        "No company joins two LEIs through register-number SAME_AS", BLOCK, "cypher",
+        "MATCH (x:Company)-[r1:SAME_AS {rule: 'exact_register_number_match'}]-(c:Company)"
+        "-[r2:SAME_AS {rule: 'exact_register_number_match'}]-(y:Company) "
+        "WHERE x.lei IS NOT NULL AND y.lei IS NOT NULL AND x.lei < y.lei "
+        "RETURN count(*) AS violations",
+        zero_violations("register companies joining two LEIs"),
+        "Two LEIs are two legal entities. A register number two LEIs carry (a duplicate LEI, "
+        "an umbrella and its sub-fund) is only proposed; shared on 2026-11-23 showed the "
+        "failure this catches: each of two LEIs merged the one register company.",
+    ),
     Assertion(
         "refs.lobbying_filedby_when_matched", REFS,
         "Lobbying disclosure with company_gmr_id has a FILED_BY edge", BLOCK, "cypher",
