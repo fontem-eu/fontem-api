@@ -225,3 +225,53 @@ def test_a_code_on_several_venues_with_one_suffix_prices_without_a_venue(tmp_pat
     data, _ = _export(tmp_path, hpq, venues=venues)
     (listing,) = data["g-hpq"]["listings"]
     assert (listing["symbol"], listing["mic"], listing["country"]) == ("HPQ", None, "USA")
+
+
+def test_currency_lines_are_left_out(tmp_path):
+    """OpenFIGI's currency lines of Mota-Engil on London: EGLUSD beside EGL."""
+    venues = VENUES + [{"mic": "XLON2", "name": "LONDON", "country": "GBR",
+                        "category": "RMKT", "level": "OPRT", "codes": ["XL"],
+                        "suffix": "L", "yahoo_codes": ["XL"]}]
+    mota = _entity("g-mota", "PRT", {"ticker": "EGL", "exchange": "PL"},
+                   {"ticker": "EGLUSD", "exchange": "XL"},
+                   {"ticker": "EGL1EUR", "exchange": "XL"},
+                   {"ticker": "EGL", "exchange": "XL"})
+    data, _ = _export(tmp_path, mota, venues=venues)
+    assert sorted(li["symbol"] for li in data["g-mota"]["listings"]) == ["EGL.L", "EGL.LS"]
+
+
+def test_a_share_class_letter_is_not_a_currency():
+    assert not ex.currency_line("BRKA", {"BRK", "BRKA"})
+    assert ex.currency_line("EGLUSD", {"EGL", "EGLUSD"})
+    assert ex.currency_line("19618CAD", {"SHEL", "19618CAD"})
+    assert not ex.currency_line("ABCUSD", {"XYZ", "ABCUSD"})
+
+
+def test_abroad_a_venue_less_listing_is_not_preferred(tmp_path):
+    """Shell's ADR in New York beats a composite-code OTC line."""
+    venues = [
+        {"mic": "XNYS", "name": "NYSE", "country": "USA", "category": "NSPD",
+         "level": "OPRT", "codes": ["UN", "US"], "suffix": "", "yahoo_codes": ["UN", "US"]},
+        {"mic": "XNGS", "name": "NASDAQ GS", "country": "USA", "category": "RMKT",
+         "level": "SGMT", "codes": ["UW", "US"], "suffix": "", "yahoo_codes": ["UW", "US"]},
+    ]
+    shell = _entity("g-shel", "GBR", {"ticker": "RYDAF", "exchange": "US"},
+                    {"ticker": "SHEL", "exchange": "UN"})
+    us = [_entity(f"g-us{i}", "USA", {"ticker": f"U{i}", "exchange": "US"}) for i in range(5)]
+    data, _ = _export(tmp_path, shell, *us, venues=venues)
+    assert data["g-shel"]["ticker"] == "SHEL"
+
+
+
+def test_a_composite_code_names_no_venue_even_when_one_venue_is_unquoted(tmp_path):
+    """JPMorgan's SEC listing (US) must not read as Nasdaq Global Market."""
+    venues = [
+        {"mic": "XNMS", "name": "NASDAQ GLOBAL MARKET", "country": "USA", "category": "RMKT",
+         "level": "SGMT", "codes": ["UQ", "US"], "suffix": "", "yahoo_codes": ["UQ", "US"]},
+        {"mic": "XNYS", "name": "NYSE", "country": "USA", "category": "NSPD",
+         "level": "OPRT", "codes": ["UN", "US"], "suffix": None},
+    ]
+    jpm = _entity("g-jpm", "USA", {"ticker": "JPM", "exchange": "US"})
+    data, _ = _export(tmp_path, jpm, venues=venues)
+    (listing,) = data["g-jpm"]["listings"]
+    assert (listing["symbol"], listing["mic"], listing["venue"]) == ("JPM", None, None)
