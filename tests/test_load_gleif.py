@@ -3,9 +3,13 @@ import io
 from unittest.mock import MagicMock, patch
 from xml.etree.ElementTree import fromstring
 
+import pytest
+
 from src.etl.load_gleif import (
     _text,
     emit_gleif,
+    only_countries,
+    parse_countries,
     parse_gleif_xml,
     resolve_latest_url,
 )
@@ -330,3 +334,23 @@ def test_emit_threads_identity_block():
     assert payload["entity_kind"] == "GENERAL"
     assert payload["registered_as"] == "61056416"
     assert payload["aliases"] == ["Carlsberg Group"]
+
+
+# ── --countries: a non-prod slice (gitops#782) ─────────────────────────
+
+def test_only_countries_keeps_the_slice():
+    records = [{"lei": "A", "country": "LVA"}, {"lei": "B", "country": "DEU"},
+               {"lei": "C", "country": None}, {"lei": "D", "country": "EST"}]
+    assert [r["lei"] for r in only_countries(iter(records), {"LVA", "EST"})] == ["A", "D"]
+
+
+def test_no_countries_keeps_everything():
+    records = [{"lei": "A", "country": "LVA"}, {"lei": "C", "country": None}]
+    assert list(only_countries(iter(records), set())) == records
+
+
+def test_parse_countries_reads_alpha2_and_alpha3():
+    assert parse_countries("LVA, ee") == {"LVA", "EST"}
+    assert parse_countries(None) == set()
+    with pytest.raises(ValueError):
+        parse_countries("XX")
