@@ -118,20 +118,25 @@ def _export_counts(data_dir: str) -> dict:
 
 
 def _listing_coverage(universe: dict, index: dict) -> dict:
-    """Every listing symbol the universe names (one per venue), and how many
-    of them the fetcher has started and has prices for."""
+    """Every listing symbol the universe names (one per venue), how many of
+    them the fetcher has started and has prices for, and how many of those
+    it knows the currency of (recorded since 2026-11-23)."""
     symbols = {li.get("symbol") for e in universe.values() if isinstance(e, dict)
                for li in e.get("listings") or [] if isinstance(li, dict) and li.get("symbol")}
     started = [s for s in symbols if s in index]
     with_data = [s for s in started
                  if index[s].get("status") != "no_data"
                  and _parse_date(index[s].get("latest_date")) is not None]
+    with_currency = [s for s in with_data if index[s].get("currency")]
     return {
         "listing_symbols": len(symbols),
         "listing_symbols_started": len(started),
         "listing_symbols_with_data": len(with_data),
         "listing_started_ratio": (round(len(started) / len(symbols), 3)
                                   if symbols else None),
+        "listing_symbols_with_currency": len(with_currency),
+        "listing_currency_ratio": (round(len(with_currency) / len(with_data), 3)
+                                   if with_data else None),
     }
 
 

@@ -14,6 +14,10 @@ company each symbol is for:
   with the Yahoo symbol as ``yahoo_symbol`` (lists written before that
   field existed: ``ticker``), read the way the fetcher reads it.
 
+A listing's currency is the one Yahoo quotes its prices in, which the
+fetcher records in its index ``_index.yml`` (EUR, GBp for London's pence);
+the graph's, from OpenFIGI, is often missing and never says pence.
+
 Each file is read again when it changes.
 """
 from __future__ import annotations
@@ -21,30 +25,50 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from typing import Callable
+
+from src.data_quality.price_index import parse_index
+
+#: The fetcher rewrites its index after every symbol it downloads; re-read
+#: it at most this often (parsing 37k entries takes ~0.1 s).
+INDEX_RECHECK_S = 300.0
+
+
+def _read_json(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 class _FileMap:
-    """A dict built from a JSON file, rebuilt when the file changes."""
+    """A dict built from a file, rebuilt when the file changes (looked at
+    no more often than every ``recheck_s`` seconds)."""
 
-    def __init__(self, path: str, build: Callable[[dict], dict]) -> None:
+    def __init__(self, path: str, build: Callable[[dict], dict],
+                 read: Callable[[str], dict] = _read_json, recheck_s: float = 0.0) -> None:
         self._path = path
         self._build = build
+        self._read = read
+        self._recheck_s = recheck_s
+        self._checked: float | None = None
         self._mtime: float | None = None
         self._data: dict = {}
         self._lock = threading.Lock()
 
     def get(self) -> dict:
         """The current map; empty when the file is missing or unreadable."""
+        if (self._recheck_s and self._checked is not None
+                and time.monotonic() - self._checked < self._recheck_s):
+            return self._data
         try:
             mtime = os.stat(self._path).st_mtime
         except OSError:
             return {}
         with self._lock:
+            self._checked = time.monotonic()
             if mtime != self._mtime:
                 try:
-                    with open(self._path, encoding="utf-8") as fh:
-                        self._data = self._build(json.load(fh))
+                    self._data = self._build(self._read(self._path))
                 except (OSError, ValueError):
                     self._data = {}
                 self._mtime = mtime
@@ -62,6 +86,13 @@ def _universe_listings(doc: dict) -> dict:
     return {gmr_id: [li for li in entry.get("listings") or []
                      if isinstance(li, dict) and li.get("symbol")]
             for gmr_id, entry in doc.items() if isinstance(entry, dict)}
+
+
+def _index_currencies(index: dict) -> dict:
+    """Each symbol's trading currency, as the fetcher's last download of it
+    said (entries written before 2026-11-23 have none)."""
+    return {symbol: entry["currency"] for symbol, entry in index.items()
+            if isinstance(entry, dict) and entry.get("currency")}
 
 
 def _esef_symbols(doc: dict) -> dict:
@@ -86,6 +117,9 @@ class PriceSymbols:
         self._listings = _FileMap(
             os.path.join(price_data_dir, "universe_graph.json"), _universe_listings)
         self._esef = _FileMap(os.path.join(esef_dir, "eu_entities.json"), _esef_symbols)
+        self._currencies = _FileMap(
+            os.path.join(price_data_dir, "_index.yml"), _index_currencies,
+            read=parse_index, recheck_s=INDEX_RECHECK_S)
 
     def for_company(self, gmr_id: str, lei: str | None = None) -> str | None:
         """The graph's own choice first, then the ESEF filer list by LEI."""
@@ -96,9 +130,12 @@ class PriceSymbols:
 
     def listings_for(self, gmr_id: str, lei: str | None = None) -> list[dict]:
         """The company's listings with prices, home first: the universe's,
-        else its one symbol (from either list) as its home."""
+        else its one symbol (from either list) as its home. Each in the
+        currency its prices are in, when the fetcher has said."""
         listings = self._listings.get().get(gmr_id)
-        if listings:
-            return sorted(listings, key=lambda li: not li.get("home"))
-        symbol = self.for_company(gmr_id, lei)
-        return [{"symbol": symbol, "home": True}] if symbol else []
+        if not listings:
+            symbol = self.for_company(gmr_id, lei)
+            listings = [{"symbol": symbol, "home": True}] if symbol else []
+        currencies = self._currencies.get()
+        return sorted(({**li, "currency": currencies.get(li["symbol"]) or li.get("currency")}
+                       for li in listings), key=lambda li: not li.get("home"))

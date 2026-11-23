@@ -1274,6 +1274,23 @@ ASSERTIONS: list[Assertion] = [
         "lost their prices.",
     ),
     Assertion(
+        "pipeline.listing_currency_known", PIPELINE,
+        "Listings with prices say what currency they are in (>=90%)",
+        WARN, "prices",
+        "listing_currency_ratio",
+        lambda row: (
+            row.get("listing_currency_ratio") is None
+            or float(row["listing_currency_ratio"]) >= 0.9,
+            f"listing_currency_ratio={row.get('listing_currency_ratio')} "
+            f"({row.get('listing_symbols_with_currency')} of "
+            f"{row.get('listing_symbols_with_data')})",
+        ),
+        "The fetcher records the currency Yahoo quotes each symbol in from "
+        "2026-11-23, on the symbol's next download; the API shows a listing's "
+        "price in it. Without it the page falls back to dollars, as it did "
+        "for Mota-Engil's euros. A drop means yfinance stopped saying.",
+    ),
+    Assertion(
         "pipeline.universe_home_in_own_country", PIPELINE,
         "Most priced entities have their home listing in their own country (>=85%)",
         WARN, "prices",

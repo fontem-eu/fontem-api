@@ -114,3 +114,12 @@ def test_stats_count_the_listing_symbols_the_fetcher_has_reached(tmp_path: Path)
     assert (stats["listing_symbols"], stats["listing_symbols_started"],
             stats["listing_symbols_with_data"]) == (4, 2, 1)
     assert stats["listing_started_ratio"] == 0.5
+
+
+def test_stats_say_how_many_listings_with_prices_have_a_currency(tmp_path: Path):
+    index = INDEX.replace("4IG.BD:\n", "4IG.BD:\n  currency: HUF\n")
+    _write(tmp_path, index=index, universe={"g1": {"ticker": "4IG.BD", "listings": [
+        {"symbol": "4IG.BD", "home": True}, {"symbol": "OLD.PA"}, {"symbol": "DEAD.L"}]}})
+    stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
+    # 4IG.BD and OLD.PA have prices (DEAD.L none); only 4IG.BD's currency is known
+    assert (stats["listing_symbols_with_currency"], stats["listing_currency_ratio"]) == (1, 0.5)
