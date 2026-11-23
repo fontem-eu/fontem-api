@@ -55,6 +55,8 @@ from src.api.routers.countries import router as countries_router
 from src.api.routers.country_events import router as country_events_router
 from src.api.routers.sources import router as sources_router
 from src.api.routers.country_finance import router as country_finance_router
+from src.api.routers.country_ownership import router as country_ownership_router
+from src.api.routers.country_rrf import router as country_rrf_router
 from src.api.routers.country_wealth import router as country_wealth_router
 from src.api.routers.mentions import router as mentions_router
 from src.api.routers.euro_tracker import router as euro_tracker_router
@@ -182,6 +184,12 @@ app.include_router(sparql_router)
 app.include_router(search_router)
 app.include_router(schema_router)
 app.include_router(wikidata_router)
+# Last of the plain routers on purpose: a turn with no group signal is offered
+# the first generated tools in spec order (fontem-community-api
+# generated_tools.DEFAULT_TURN_TOOLS), and new tools must not push out the
+# ones that turn has relied on.
+app.include_router(country_rrf_router)
+app.include_router(country_ownership_router)
 
 # Atlas API — mounted under /atlas as a self-contained module.
 # `attach_atlas_state` stashes per-source connection state on `app.state`
