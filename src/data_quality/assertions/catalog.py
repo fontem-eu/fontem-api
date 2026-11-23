@@ -352,6 +352,8 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # few hours' slack, and the Sunday reconcile with a day's.
     # Monthly (the 9th) FollowTheMoney registers; a week of slack.
     "etl-ftm-datasets": 912,
+    # Monthly (the 2nd) ISO 10383 venues; a week of slack.
+    "etl-venues": 840,
     "fontem-stats-sync-daily": 30,
     "fontem-stats-sync-weekly": 192,
 }
@@ -1173,6 +1175,43 @@ ASSERTIONS: list[Assertion] = [
         "missing-name node only when it still spans >1 distinct beneficiary "
         "QID (the collapse signature), not the legitimately-unnamed-but-"
         "distinct nodes that mere emptiness would over-count.",
+    ),
+
+    # ---- Trading venues (load_venues, ISO 10383 MIC list) ------------------
+    Assertion(
+        "coverage.venues_loaded", COVERAGE,
+        "The ISO 10383 list is in the graph: at least 2,500 venues",
+        WARN, "cypher",
+        "MATCH (v:Venue) RETURN count(v) AS found",
+        at_least("found", 2500, "venues"),
+        "The list held 2,893 MICs, expired ones included, on 2026-11-23, and "
+        "MICs are never deleted from it. Fewer means a load that failed or "
+        "events the sink never applied.",
+    ),
+    Assertion(
+        "refs.venue_segments_have_their_operator", REFS,
+        "Every market segment's operating MIC is a venue",
+        BLOCK, "cypher",
+        "MATCH (v:Venue {level: 'SGMT'}) "
+        "WHERE NOT EXISTS { MATCH (:Venue {mic: v.operating_mic}) } "
+        "RETURN count(v) AS violations, "
+        "reduce(s = '', m IN collect(v.mic)[..20] | "
+        "s + CASE s WHEN '' THEN '' ELSE ', ' END + m) AS detail",
+        zero_with_detail("segments whose operating MIC is not a venue"),
+        "ISO 10383 publishes every operating MIC its segments name; one "
+        "missing means a partial load.",
+    ),
+    Assertion(
+        "coverage.listing_mics_are_venues", COVERAGE,
+        "Listings that name a MIC name one the ISO 10383 list has",
+        WARN, "cypher",
+        "MATCH (l:Listing) WHERE l.mic IS NOT NULL "
+        "WITH l, EXISTS { MATCH (:Venue {mic: l.mic}) } AS known "
+        "RETURN count(l) AS total, sum(CASE WHEN known THEN 1 ELSE 0 END) AS covered",
+        min_coverage(0.99, "listings whose MIC is a venue"),
+        "On 2026-11-23 the 373,253 listings with a MIC used 155 MICs, all "
+        "in the list. A MIC the list does not have is a producer writing "
+        "something else (an exchange code) into the field.",
     ),
 
     # ---- EU Recovery Fund top-100 recipients (load_rrf_recipients) ---------

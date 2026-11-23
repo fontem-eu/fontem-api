@@ -1,0 +1,18 @@
+{{- /*
+  Trading venues from the ISO 10383 MIC list (src/etl/load_venues.py):
+  one UpsertVenue per MIC, ~2,900, from the file the registration authority
+  publishes monthly. Monthly, on the 2nd. Needs the :Venue constraint
+  (fontem-neo4j-sink migrations/venue_constraints_2026_11.py) in place.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-venues"
+      "schedule"        "10 5 2 * *"
+      "module"          "src.etl.load_venues"
+      "args"            (list)
+      "deadlineSeconds" 1800
+      "cpuRequest"      "50m"
+      "cpuLimit"        "500m"
+      "memRequest"      "128Mi"
+      "memLimit"        "512Mi"
+      "Values"          .Values
+      "Release"         .Release) -}}
