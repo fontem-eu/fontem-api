@@ -348,3 +348,48 @@ def test_a_tied_yahoo_exchange_stays_with_the_operator_yahoo_answered_most():
     kept = mv.one_venue_per_exchange({"XJPX": ("JPX", "T"), "ODXE": ("JPX", "T")},
                                      venues, votes)
     assert kept == {"XJPX": ("JPX", "T"), "ODXE": None}
+
+
+TRADEGATE = {"mic": "XGAT", "operating_mic": "TGAT",
+             "name": "TRADEGATE BERLIN STOCK EXCHANGE - FREIVERKEHR", "city": "BERLIN",
+             "iso2": "DE", "status": "ACTIVE"}
+
+
+def test_a_venue_yahoo_does_not_quote_gets_no_yahoo_exchange():
+    """Yahoo has no Tradegate. Asked about a share traded there, it answers
+    with the same share's Frankfurt, Dusseldorf and Stuttgart quotes, and
+    "Dusseldorf Stock Exchange" named "TRADEGATE BERLIN STOCK EXCHANGE" on
+    "stock exchange" alone: 705 Tradegate listings got Dusseldorf's prices."""
+    codes = {**FIGI, (MOTA_ISIN, "XGAT"): {"TH"}}
+
+    def figi_(payload):
+        return [{"data": [{"exchCode": c}
+                          for c in sorted(codes.get((j["idValue"], j["micCode"]), ()))]}
+                for j in payload]
+    samples = mv.sample_listings([
+        {"ticker": MOTA_ISIN, "mic": "XDUS", "isin": MOTA_ISIN, "name": "MOTA-ENGIL SGPS S.A."},
+        {"ticker": MOTA_ISIN, "mic": "XGAT", "isin": MOTA_ISIN, "name": "MOTA-ENGIL SGPS S.A."},
+        {"ticker": "M09", "exchange": "GD", "isin": MOTA_ISIN, "name": "MOTA-ENGIL SGPS S.A."},
+        {"ticker": "M09", "exchange": "TH", "isin": MOTA_ISIN, "name": "MOTA-ENGIL SGPS S.A."},
+    ])
+    venues = {"XDUS": {**VENUES["XDUS"], "operating_mic": "XDUS"}, "XGAT": TRADEGATE}
+    mapped = {m["mic"]: m for m in mv.map_venues(venues, samples, figi_, search,
+                                                 today="2026-11-23")}
+    assert mapped["XGAT"]["openfigi_codes"] == ["TH"]
+    assert mapped["XGAT"]["yahoo_suffix"] is None
+    assert (mapped["XDUS"]["yahoo_exchange"], mapped["XDUS"]["yahoo_suffix"]) == ("DUS", "DU")
+
+
+def test_words_every_exchange_has_name_none_of_them():
+    """'Texas Stock Exchange' is not Yahoo's 'Madrid Stock Exchange CATS'."""
+    texas = {"mic": "TXSE", "name": "TEXAS STOCK EXCHANGE", "city": "DALLAS"}
+    madrid = {"mic": "XMAD", "name": "BOLSA DE MADRID", "city": "MADRID"}
+    assert mv.name_score(("MCE", "MC"), "Madrid Stock Exchange CATS", texas) == 0
+    assert mv.name_score(("MCE", "MC"), "Madrid Stock Exchange CATS", madrid) == 2
+
+
+def test_yahoo_s_code_is_still_read_through_the_whole_name():
+    """Yahoo calls NZX's exchange 'New Zealand'; its code NZE is spelt
+    through 'NZX all markets' (the venue was mapped this way before)."""
+    nzx = {"mic": "XNZE", "name": "NZX - ALL MARKETS", "city": "WELLINGTON"}
+    assert mv.name_score(("NZE", "NZ"), "New Zealand", nzx) == 2

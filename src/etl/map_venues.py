@@ -293,6 +293,25 @@ def _tokens(text: str) -> list[str]:
     return words[1:] if words[:1] == ["the"] else words
 
 
+#: Words in the names of exchanges everywhere: they say what a venue is, not
+#: which one. Yahoo calls DUS "Dusseldorf Stock Exchange", and on "stock
+#: exchange" alone it named "TRADEGATE BERLIN STOCK EXCHANGE" too, which
+#: Yahoo does not quote: Tradegate's listings got Dusseldorf's prices.
+_GENERIC = frozenset({
+    "stock", "stocks", "exchange", "exchanges", "market", "markets", "trading",
+    "securities", "boerse", "borse", "bourse", "borsa", "bolsa", "regulated",
+    "regulierter", "markt", "freiverkehr", "mtf", "platform", "segment", "all",
+    "of", "de", "and", "ag", "sa", "plc", "inc", "ltd", "group",
+})
+
+
+def _name_words(text: str, generic: bool = False) -> set[str]:
+    """The words of a name, and all of them run together ('euronextlisbon'):
+    only those that tell one exchange from another, unless generic."""
+    words = [w for w in _tokens(text) if generic or w not in _GENERIC]
+    return set(words) | ({"".join(words)} if words else set())
+
+
 def same_company(a: str, b: str) -> bool:
     """Two names of one company: their first words agree ('MOTA-ENGIL SGPS'
     and 'Mota-Engil, SGPS, S.A.'; not 'BIG YELLOW' and 'Bouygues')."""
@@ -397,24 +416,23 @@ def _ordered_in(code: str, word: str) -> bool:
     return all(ch in it for ch in code)
 
 
-def _matches(pair: tuple[str, str], yahoo_name: str, words: set) -> bool:
-    yahoo_words = set(_tokens(yahoo_name)) | {"".join(_tokens(yahoo_name))}
-    yahoo_words.discard("")
+def _matches(pair: tuple[str, str], yahoo_name: str, name: str) -> bool:
+    """Yahoo's display name is like one of the name's telling words, or
+    Yahoo's code is spelt in order through a word of it ('NZE' in
+    'nzxallmarkets')."""
+    words = _name_words(name)
     if any(difflib.SequenceMatcher(None, y, w).ratio() >= 0.8
-           for y in yahoo_words for w in words if len(y) >= 3 and len(w) >= 3):
+           for y in _name_words(yahoo_name) for w in words if len(y) >= 3 and len(w) >= 3):
         return True
-    return any(_ordered_in(pair[0], w) for w in words)
+    return any(_ordered_in(pair[0], w) for w in _name_words(name, generic=True))
 
 
 def name_score(pair: tuple[str, str], yahoo_name: str, venue: dict) -> int:
     """How well Yahoo's exchange (code, display name) names this venue:
     2 by the venue's own name or acronym, 1 by its city only, 0 not at all."""
-    own = set(_tokens(venue.get("name") or "")) | set(_tokens(venue.get("acronym") or ""))
-    own.add("".join(_tokens(venue.get("name") or "")))
-    own.discard("")
-    if _matches(pair, yahoo_name, own):
+    if any(_matches(pair, yahoo_name, venue.get(key) or "") for key in ("name", "acronym")):
         return 2
-    return 1 if _matches(pair, yahoo_name, set(_tokens(venue.get("city") or ""))) else 0
+    return 1 if _matches(pair, yahoo_name, venue.get("city") or "") else 0
 
 
 def names_match(pair: tuple[str, str], yahoo_name: str, venue: dict) -> bool:
