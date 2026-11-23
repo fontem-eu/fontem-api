@@ -228,23 +228,28 @@ def probe_mics(samples: Samples, venues: dict, figi: Callable, batch: int = 100)
     return votes
 
 
+def _current_venues_by_country(venues: dict) -> dict:
+    """Current venues by country, under both its alpha-2 and alpha-3 code."""
+    by_country: dict = defaultdict(list)
+    for mic, v in venues.items():
+        if v.get("status") == "EXPIRED":
+            continue
+        for key in (v.get("iso2"), v.get("country")):
+            if key:
+                by_country[key].append(mic)
+    return by_country
+
+
 def probe_codes(codes: Iterable[str], samples: Samples, venues: dict, figi: Callable,  # pylint: disable=too-many-arguments
                 votes: CodeVotes, *, batch: int = 100) -> None:
     """For codes no MIC answered with: ask about up to six of the code's
     ISINs at every current venue in the ISIN's country and in its company's,
     and keep what each venue answers."""
-    by_country: dict = defaultdict(list)
-    for mic, v in venues.items():
-        if v.get("status") != "EXPIRED":
-            for key in (v.get("iso2"), v.get("country")):
-                if key:
-                    by_country[key].append(mic)
+    by_country = _current_venues_by_country(venues)
     for code in sorted(codes):
-        jobs = []
-        for _t, isin, _n, country in samples.code_listings.get(code, [])[:6]:
-            for mic in sorted(set(by_country.get(isin[:2], []))
-                              | set(by_country.get(country, []))):
-                jobs.append((isin, mic))
+        jobs = [(isin, mic) for _t, isin, _n, country in samples.code_listings.get(code, [])[:6]
+                for mic in sorted(set(by_country.get(isin[:2], []))
+                                  | set(by_country.get(country, [])))]
         for (_isin, mic), answered in zip(jobs, _ask(jobs, figi, batch)):
             if answered:
                 votes.probes[mic] += 1
@@ -398,6 +403,21 @@ def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
             by_exchange[pair[0]].append(mic)
             if venues[mic].get("country"):
                 iso2_of[venues[mic]["country"]] = venues[mic].get("iso2")
+    isins = _domestic_isins(samples, iso2_of, per_country)
+    out = {}
+    for country in sorted(iso2_of):
+        home, asked = _yahoo_homes(isins.get(country, []), search, by_exchange,
+                                   venues, country)
+        if not asked:
+            continue
+        for mic, pair in pairs.items():
+            if pair is not None and venues[mic].get("country") == country:
+                out[mic] = (round(home[mic] / asked, 3), asked)
+    return out
+
+
+def _domestic_isins(samples: Samples, iso2_of: dict, per_country: int) -> dict:
+    """Up to per_country ISINs of each country's companies, issued there."""
     isins: dict = defaultdict(list)
     for items in list(samples.mic_listings.values()) + list(samples.code_listings.values()):
         for _t, isin, _n, country in items:
@@ -405,24 +425,25 @@ def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
             if (country in iso2_of and isin[:2] == iso2_of[country]
                     and isin not in mine and len(mine) < per_country):
                 mine.append(isin)
-    out = {}
-    for country in sorted(iso2_of):
-        home: Counter = Counter()
-        asked = 0
-        for isin in isins.get(country, []):
-            quotes = [q for q in search(isin) or []
-                      if q.get("quoteType") in _YAHOO_TYPES and q.get("exchange")]
-            if not quotes:
-                continue
-            asked += 1
-            for mic in by_exchange.get(quotes[0]["exchange"], []):
-                if venues[mic].get("country") == country:
-                    home[mic] += 1
-        if asked:
-            for mic, pair in pairs.items():
-                if pair is not None and venues[mic].get("country") == country:
-                    out[mic] = (round(home[mic] / asked, 3), asked)
-    return out
+    return isins
+
+
+def _yahoo_homes(isins: list, search: Callable, by_exchange: dict, venues: dict,
+                 country: str) -> tuple[Counter, int]:
+    """How often Yahoo's search by ISIN answers on each of the country's
+    venues, and how many ISINs it answered at all."""
+    home: Counter = Counter()
+    asked = 0
+    for isin in isins:
+        quotes = [q for q in search(isin) or []
+                  if q.get("quoteType") in _YAHOO_TYPES and q.get("exchange")]
+        if not quotes:
+            continue
+        asked += 1
+        for mic in by_exchange.get(quotes[0]["exchange"], []):
+            if venues[mic].get("country") == country:
+                home[mic] += 1
+    return home, asked
 
 
 # ── the run ──────────────────────────────────────────────────────────────────
