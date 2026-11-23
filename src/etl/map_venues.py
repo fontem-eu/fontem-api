@@ -30,6 +30,11 @@ MapVenueCodes per venue (:Venue, from load_venues):
    the one whose name it matches best (London's LSE is XLON's, not the
    trading platforms' that only share its city).
 
+3. Home share. Yahoo's search by ISIN answers with one quote, a company's
+   main one. Asked about a few of each country's companies, the share it
+   answers on each of that country's venues says which is home: German
+   shares quote on eight German venues, and Xetra's share is the largest.
+
 Every answer goes out every run, null where none agreed, with the counts it
 rests on, so a mapping that stops agreeing is cleared. ``--dry-run`` prints
 the table and emits nothing.
@@ -382,6 +387,44 @@ def yahoo_search(query: str, client: httpx.Client | None = None, pause_s: float 
     return []
 
 
+def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
+                per_country: int = 8) -> dict:
+    """mic -> (share, asked): of the venue's country's sampled companies, the
+    share Yahoo's search by ISIN answers on this venue's exchange."""
+    by_exchange: dict = defaultdict(list)
+    iso2_of: dict = {}
+    for mic, pair in pairs.items():
+        if pair is not None:
+            by_exchange[pair[0]].append(mic)
+            if venues[mic].get("country"):
+                iso2_of[venues[mic]["country"]] = venues[mic].get("iso2")
+    isins: dict = defaultdict(list)
+    for items in list(samples.mic_listings.values()) + list(samples.code_listings.values()):
+        for _t, isin, _n, country in items:
+            mine = isins[country]
+            if (country in iso2_of and isin[:2] == iso2_of[country]
+                    and isin not in mine and len(mine) < per_country):
+                mine.append(isin)
+    out = {}
+    for country in sorted(iso2_of):
+        home: Counter = Counter()
+        asked = 0
+        for isin in isins.get(country, []):
+            quotes = [q for q in search(isin) or []
+                      if q.get("quoteType") in _YAHOO_TYPES and q.get("exchange")]
+            if not quotes:
+                continue
+            asked += 1
+            for mic in by_exchange.get(quotes[0]["exchange"], []):
+                if venues[mic].get("country") == country:
+                    home[mic] += 1
+        if asked:
+            for mic, pair in pairs.items():
+                if pair is not None and venues[mic].get("country") == country:
+                    out[mic] = (round(home[mic] / asked, 3), asked)
+    return out
+
+
 # ── the run ──────────────────────────────────────────────────────────────────
 
 def venue_listings(mic: str, codes: list[str], samples: Samples, k: int,
@@ -440,6 +483,7 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
 
     pairs = one_venue_per_exchange(
         {mic: suffix_of(mic, yv, venue) for mic, venue in venues.items()}, venues, yv)
+    shares = home_shares(venues, pairs, samples, search)
     out = []
     for mic, venue in sorted(venues.items()):
         pair = pairs[mic]
@@ -452,6 +496,8 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
             yahoo_suffix=pair[1] if pair else None,
             openfigi_probes=votes.probes[mic], openfigi_answers=votes.answers[mic],
             yahoo_probes=yv.probes[mic], yahoo_agreeing=yv.pairs[mic][pair] if pair else 0,
+            yahoo_home_share=shares.get(mic, (None, 0))[0],
+            yahoo_home_probes=shares.get(mic, (None, 0))[1],
             mapped_at=today or dt.date.today().isoformat()))
     return out
 

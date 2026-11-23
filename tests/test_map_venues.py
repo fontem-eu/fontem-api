@@ -207,3 +207,23 @@ def test_segments_of_one_operator_share_its_yahoo_exchange():
     kept = mv.one_venue_per_exchange({"XMIL": ("MIL", "MI"), "MTAA": ("MIL", "MI")},
                                      venues, mv.YahooVotes())
     assert kept == {"XMIL": ("MIL", "MI"), "MTAA": ("MIL", "MI")}
+
+
+def test_a_country_s_home_venue_is_the_one_yahoo_answers_its_isins_on():
+    venues = {
+        "XETR": {"mic": "XETR", "operating_mic": "XETR", "name": "XETRA", "iso2": "DE",
+                 "country": "DEU"},
+        "XBER": {"mic": "XBER", "operating_mic": "XBER", "name": "BOERSE BERLIN", "iso2": "DE",
+                 "country": "DEU"},
+    }
+    samples = mv.sample_listings([
+        {"ticker": "SIE", "exchange": "GB", "isin": "DE0007236101", "name": "SIEMENS AG",
+         "country": "DEU"},
+        {"ticker": "BAS", "exchange": "GY", "isin": "DE000BASF111", "name": "BASF SE",
+         "country": "DEU"},
+    ])
+    by_isin = {"DE0007236101": [_q("SIE.DE", "GER", "Siemens AG", "XETRA")],
+               "DE000BASF111": [_q("BAS.DE", "GER", "BASF SE", "XETRA")]}
+    shares = mv.home_shares(venues, {"XETR": ("GER", "DE"), "XBER": ("BER", "BE")},
+                            samples, lambda q: by_isin.get(q, []))
+    assert shares == {"XETR": (1.0, 2), "XBER": (0.0, 2)}
