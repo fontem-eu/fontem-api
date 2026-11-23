@@ -10,6 +10,11 @@ that company's prices under, and the response names that symbol.
 
 Query parameters:
   period — one of: 1m, 6m, 1y, 3y, 5y, all  (default: 1y)
+  symbol — with a gmr_id: which of the company's listings (default: its home)
+
+GET /{gmr_id}/listings
+A company's listings with prices, one per venue, home first, each with its
+venue, country, currency and latest close.
 
 Response includes:
   • ticker    — normalised symbol
@@ -30,7 +35,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException, Query
 
 from src.analysis.gmr_data_source import FinancialDataSource
-from src.api.schemas.prices import PriceBar, PricesResponse
+from src.api.schemas.prices import ListingQuote, ListingsResponse, PriceBar, PricesResponse
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +94,11 @@ def get_prices(
         default="1y",
         description="Look-back period: 1m, 6m, 1y, 3y, 5y, all",
     ),
+    symbol: str | None = Query(
+        default=None,
+        description="With a gmr_id: one of the company's listing symbols "
+                    "(GET /{gmr_id}/listings); default its home listing",
+    ),
     *,
     data_source: FromDishka[FinancialDataSource],
 ) -> PricesResponse:
@@ -96,7 +106,15 @@ def get_prices(
     known_name = None
     if _GMR_ID.match(ticker):
         # The files are named by Yahoo symbol; a gmr_id never names one.
-        symbol, known_name = data_source.price_symbol_for(ticker.lower())
+        if symbol:
+            listings, known_name = data_source.price_listings_for(ticker.lower())
+            if symbol.upper() not in {li["symbol"].upper() for li in listings}:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"'{symbol}' is not a listing of company '{ticker}'",
+                )
+        else:
+            symbol, known_name = data_source.price_symbol_for(ticker.lower())
         if not symbol:
             raise HTTPException(
                 status_code=404,
@@ -143,3 +161,51 @@ def get_prices(
         period=period,
         bars=bars,
     )
+
+
+def _last_close(data_source: FinancialDataSource, symbol: str) -> tuple[float | None, str | None]:
+    """The latest close on file for a symbol, and its date; None without one."""
+    try:
+        df = data_source.get_price_history(symbol.upper(), period="1mo")
+    except (ValueError, LookupError):
+        return None, None
+    if df is None or df.empty:
+        return None, None
+    return float(df["Close"].iloc[-1]), str(df.index[-1].date())
+
+
+@router.get(
+    "/{gmr_id}/listings",
+    response_model=ListingsResponse,
+    response_model_exclude_none=True,
+    responses={404: {"description": "Not a gmr_id, or a company with no listing with prices."}},
+    summary="A company's listings with prices",
+    description=(
+        "Every listing of the company that has a Yahoo Finance symbol, one per "
+        "trading venue, home listing first: the venue (MIC, name, country), "
+        "the trading currency and the latest close on file. Ask "
+        "`/{gmr_id}/prices?symbol=` for one listing's price history."
+    ),
+)
+@inject
+def get_listings(
+    gmr_id: str,
+    *,
+    data_source: FromDishka[FinancialDataSource],
+) -> ListingsResponse:
+    """A company's listings with prices, home first."""
+    if not _GMR_ID.match(gmr_id):
+        raise HTTPException(status_code=404, detail=f"'{gmr_id}' is not a gmr_id")
+    listings, name = data_source.price_listings_for(gmr_id.lower())
+    if not listings:
+        raise HTTPException(
+            status_code=404, detail=f"No listing with prices for company '{gmr_id}'")
+    quotes = []
+    for li in listings:
+        close, day = _last_close(data_source, li["symbol"])
+        quotes.append(ListingQuote(
+            symbol=li["symbol"], mic=li.get("mic"), venue=li.get("venue"),
+            country=li.get("country"), currency=li.get("currency"),
+            home=bool(li.get("home")), regulated=li.get("regulated"),
+            last_close=close, last_date=day))
+    return ListingsResponse(gmr_id=gmr_id.lower(), name=name, listings=quotes)

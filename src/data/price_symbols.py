@@ -56,6 +56,14 @@ def _universe_symbols(doc: dict) -> dict:
             if isinstance(entry, dict) and entry.get("ticker")}
 
 
+def _universe_listings(doc: dict) -> dict:
+    """Each company's listings Yahoo quotes, one per venue, as the export
+    wrote them (symbol, mic, venue, country, currency, home)."""
+    return {gmr_id: [li for li in entry.get("listings") or []
+                     if isinstance(li, dict) and li.get("symbol")]
+            for gmr_id, entry in doc.items() if isinstance(entry, dict)}
+
+
 def _esef_symbols(doc: dict) -> dict:
     out = {}
     for entry in doc.values():
@@ -75,6 +83,8 @@ class PriceSymbols:
     def __init__(self, price_data_dir: str, esef_dir: str) -> None:
         self._universe = _FileMap(
             os.path.join(price_data_dir, "universe_graph.json"), _universe_symbols)
+        self._listings = _FileMap(
+            os.path.join(price_data_dir, "universe_graph.json"), _universe_listings)
         self._esef = _FileMap(os.path.join(esef_dir, "eu_entities.json"), _esef_symbols)
 
     def for_company(self, gmr_id: str, lei: str | None = None) -> str | None:
@@ -83,3 +93,12 @@ class PriceSymbols:
         if symbol:
             return symbol
         return self._esef.get().get(lei) if lei else None
+
+    def listings_for(self, gmr_id: str, lei: str | None = None) -> list[dict]:
+        """The company's listings with prices, home first: the universe's,
+        else its one symbol (from either list) as its home."""
+        listings = self._listings.get().get(gmr_id)
+        if listings:
+            return sorted(listings, key=lambda li: not li.get("home"))
+        symbol = self.for_company(gmr_id, lei)
+        return [{"symbol": symbol, "home": True}] if symbol else []

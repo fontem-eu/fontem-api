@@ -2,26 +2,24 @@
 
 The price layer is file-driven: ``usa-stock-price-fetcher`` downloads
 EOD OHLCV for every symbol in its ticker sources and the API serves
-them straight off NFS. Historically those sources were a static SEC
-list plus ESEF filers — the graph's own listings (OpenFIGI + FIRDS)
-were invisible to it. This exporter closes the loop: one primary
-Yahoo-format symbol per listed entity (Company or InvestmentFund),
-written in the same ``{key: {"ticker": ...}}`` shape as
-``eu_entities.json`` so the fetcher consumes it verbatim.
+them straight off NFS. This exporter writes the graph's listed entities
+(Company or InvestmentFund) in the ``{key: {"ticker": ...}}`` shape the
+fetcher reads, keyed by gmr_id:
 
-Symbol mapping is deliberately conservative and self-surfacing:
+* ``ticker``: the entity's primary symbol, its home listing where it has
+  one: a venue in its own country, a regulated market first;
+* ``listings``: every listing Yahoo quotes, one per venue, with the venue's
+  MIC, name and country, so prices can be shown per exchange.
 
-* venue MIC first (ISO 10383 → Yahoo suffix; the FIRDS-era listings
-  carry MIC but no exchange code),
-* then the OpenFIGI/Bloomberg exchange code for the codes we're sure
-  about (the OpenFIGI-era listings carry exchange but rarely MIC),
-* entities whose venues all stay unmapped are SKIPPED and the code is
-  counted in the run summary — unknown venues must show up in the
-  logs, not turn into silently-wrong Yahoo symbols.
+A listing's venue and Yahoo symbol come from the graph's :Venue nodes
+(load_venues, the ISO 10383 MIC list, and map_venues, which asks OpenFIGI
+and Yahoo what they call each venue): the listing's MIC, else its OpenFIGI
+exchange code, names the venue; the venue's Yahoo suffix makes the symbol.
+A listing whose venue Yahoo does not quote has no symbol, and an entity
+with none is skipped and counted, its codes in the run summary.
 
 Ordering matters: the fetcher starts NEW tickers in file order, so
-entities that have won public contracts come first — price history for
-procurement-relevant issuers lands before the long tail.
+entities that have won public contracts come first.
 """
 from __future__ import annotations
 
@@ -34,53 +32,31 @@ from collections import Counter
 
 from neo4j import GraphDatabase
 
+from src.etl.map_venues import yahoo_ticker
+
 logger = logging.getLogger(__name__)
 
 # The run's one-line outcome; src.etl._run_wrapper copies it into etl_run.
 LAST_SUMMARY: str | None = None
 
-# ── venue → Yahoo suffix ──────────────────────────────────────────
-#
-# MIC (ISO 10383) → Yahoo Finance suffix. Only venues whose Yahoo
-# suffix is well established; extend from the run summary's unmapped
-# counts, never by guessing.
-MIC_TO_YAHOO: dict[str, str] = {
-    # pan-EU main markets
-    "XPAR": "PA", "XLON": "L", "XAMS": "AS", "XBRU": "BR", "XLIS": "LS",
-    "XMAD": "MC", "XMIL": "MI", "MTAA": "MI", "XETR": "DE", "XSWX": "SW",
-    "XVTX": "SW", "XSTO": "ST", "XCSE": "CO", "XHEL": "HE", "XOSL": "OL",
-    "XICE": "IC", "XWAR": "WA", "XPRA": "PR", "XBUD": "BD", "XVIE": "VI",
-    "XATH": "AT", "XDUB": "IR", "XLUX": "LU", "XBUC": "RO", "XZAG": "ZSE",
-    # German regional venues (Yahoo has distinct suffixes for each)
-    "STUB": "SG", "STUH": "SG", "XSTU": "SG",   # Stuttgart
-    "MUND": "MU", "XMUN": "MU",                  # Munich
-    "FRAB": "F", "FRAV": "F", "XFRA": "F",       # Frankfurt floor
-    "HAND": "HA", "XHAN": "HA",                  # Hanover
-    "HAMN": "HM", "XHAM": "HM",                  # Hamburg
-    "DUSD": "DU", "XDUS": "DU",                  # Düsseldorf
-    "XBER": "BE", "BERB": "BE", "BERA": "BE",    # Berlin
-    # North America / rest of world
-    "XNYS": "", "XNAS": "", "ARCX": "", "BATS": "", "XASE": "",
-    "XTSE": "TO", "XTSX": "V", "XASX": "AX", "XTKS": "T", "XHKG": "HK",
-}
+#: A run whose primary symbols fall below this share of the previous
+#: universe's does not replace it: a venue mapping that went missing would
+#: otherwise take most companies' prices offline overnight.
+MIN_KEEP_RATIO = 0.5
 
-# OpenFIGI/Bloomberg exchange code → Yahoo suffix. Sourced from
-# esef-data-fetcher's exchange_map plus the unambiguous classics.
-# "" means a bare US symbol (share-class dots become dashes downstream).
-EXCH_TO_YAHOO: dict[str, str] = {
-    "US": "", "UN": "", "UW": "", "UA": "", "UP": "",
-    "LN": "L", "FP": "PA", "GY": "DE", "GF": "F", "IM": "MI",
-    "NA": "AS", "SM": "MC", "SQ": "MC", "BB": "BR", "PL": "LS",
-    "NO": "OL", "SS": "ST", "DC": "CO", "FH": "HE", "ID": "IR",
-    "PW": "WA", "AV": "VI", "SW": "SW", "SE": "SW", "CN": "TO",
-    "CT": "TO", "AU": "AX", "JT": "T", "JP": "T", "HK": "HK",
-    "GA": "AT", "PX": "PR", "HB": "BD", "RO": "RO", "LX": "LU",
-}
+FETCH_VENUES = """
+MATCH (v:Venue)
+WHERE v.yahoo_suffix IS NOT NULL OR v.openfigi_codes IS NOT NULL
+RETURN v.mic AS mic, v.name AS name, v.country AS country,
+       v.market_category AS category, v.level AS level,
+       v.openfigi_codes AS codes, v.yahoo_suffix AS suffix
+"""
 
 FETCH_LISTED_ENTITIES = """
 MATCH (e)-[:LISTED_AS]->(l:Listing)
 WHERE (e:Company OR e:InvestmentFund) AND l.active <> false
-WITH e, collect({ticker: l.ticker, exchange: l.exchange, mic: l.mic}) AS ls
+WITH e, collect({ticker: l.ticker, exchange: l.exchange, mic: l.mic,
+                 isin: l.isin, currency: l.currency}) AS ls
 RETURN e.gmr_id AS gmr_id, e.name AS name, e.country AS country,
        (e:InvestmentFund) AS is_fund,
        EXISTS { (e)<-[:AWARDED_TO]-() } AS has_contracts,
@@ -88,51 +64,86 @@ RETURN e.gmr_id AS gmr_id, e.name AS name, e.country AS country,
 """
 
 
-def _suffix_for(listing: dict) -> str | None:
-    """Yahoo suffix for one listing, or None when the venue is unknown.
-    Empty string means a bare (US) symbol."""
-    mic = (listing.get("mic") or "").strip().upper()
-    if mic in MIC_TO_YAHOO:
-        return MIC_TO_YAHOO[mic]
-    exch = (listing.get("exchange") or "").strip().upper()
-    if exch in EXCH_TO_YAHOO:
-        return EXCH_TO_YAHOO[exch]
-    return None
+class VenueIndex:
+    """The graph's venues by MIC and by OpenFIGI exchange code."""
+
+    def __init__(self, venues: list[dict]):
+        self.by_mic = {v["mic"]: v for v in venues}
+        self.by_code: dict[str, list[dict]] = {}
+        for v in venues:
+            for code in v.get("codes") or []:
+                self.by_code.setdefault(code, []).append(v)
+
+    def venue_of(self, listing: dict) -> dict | None:
+        """The listing's venue: its MIC's, else the one its exchange code
+        names. A code on several venues names one only when they share a
+        Yahoo suffix (the same quote), and then the operating venue."""
+        mic = (listing.get("mic") or "").strip().upper()
+        if mic in self.by_mic:
+            return self.by_mic[mic]
+        venues = self.by_code.get((listing.get("exchange") or "").strip(), [])
+        if len({v.get("suffix") for v in venues}) != 1:
+            return None
+        return sorted(venues, key=lambda v: (v.get("level") != "OPRT", v["mic"]))[0]
+
+    def priced(self) -> int:
+        """Venues Yahoo quotes."""
+        return sum(1 for v in self.by_mic.values() if v.get("suffix") is not None)
 
 
-def _yahoo_symbol(ticker: str, suffix: str) -> str:
-    """Ticker + suffix in Yahoo format. Bare US symbols convert
-    share-class dots to dashes (BRK.B → BRK-B)."""
-    if suffix:
-        return f"{ticker}.{suffix}"
-    return ticker.replace(".", "-")
-
-
-def pick_symbol(listings: list[dict], unmapped: Counter) -> str | None:
-    """One primary Yahoo symbol per entity: the first venue we can map,
-    preferring main markets over German regional tape. Unmappable
-    venues are tallied so new codes surface in the run summary."""
-    mapped: list[tuple[str, str]] = []
-    for listing in listings:
-        ticker = (listing.get("ticker") or "").strip().upper()
-        if not ticker:
-            continue
-        suffix = _suffix_for(listing)
-        if suffix is None:
-            key = ((listing.get("mic") or "").strip().upper()
-                   or (listing.get("exchange") or "").strip().upper()
-                   or "?")
-            unmapped[key] += 1
-            continue
-        mapped.append((ticker, suffix))
-    if not mapped:
+def symbol_of(listing: dict, venue: dict | None) -> str | None:
+    """Ticker plus the venue's Yahoo suffix; None for a listing whose ticker
+    is its ISIN (FIRDS names an instrument, not a symbol) or whose venue
+    Yahoo does not quote."""
+    ticker = (listing.get("ticker") or "").strip()
+    if not ticker or ticker == listing.get("isin") or venue is None:
         return None
-    # Prefer non-regional venues (regional German tape lists everything;
-    # the home listing usually appears alongside it).
-    regional = {"SG", "MU", "F", "HA", "HM", "DU", "BE"}
-    primary = [m for m in mapped if m[1] not in regional]
-    ticker, suffix = (primary or mapped)[0]
-    return _yahoo_symbol(ticker, suffix)
+    suffix = venue.get("suffix")
+    if suffix is None:
+        return None
+    base = yahoo_ticker(ticker)
+    return f"{base}.{suffix}" if suffix else base
+
+
+def listings_of(row: dict, venues: VenueIndex, unmapped: Counter) -> list[dict]:
+    """The entity's priceable listings, one per symbol, unmapped codes
+    tallied."""
+    out: dict[str, dict] = {}
+    for listing in row["listings"]:
+        venue = venues.venue_of(listing)
+        symbol = symbol_of(listing, venue)
+        if symbol is None:
+            if listing.get("ticker") and listing.get("ticker") != listing.get("isin"):
+                key = ((listing.get("mic") or "").strip().upper()
+                       or (listing.get("exchange") or "").strip() or "?")
+                unmapped[key] += 1
+            continue
+        out.setdefault(symbol, {
+            "symbol": symbol, "mic": venue["mic"], "venue": venue.get("name"),
+            "country": venue.get("country"), "currency": listing.get("currency"),
+            "regulated": venue.get("category") == "RMKT",
+        })
+    return list(out.values())
+
+
+def home_weights(rows: list[dict], venues: VenueIndex) -> Counter:
+    """How many entities have a listing on each venue in their own country:
+    a venue many companies call home is a primary market."""
+    weights: Counter = Counter()
+    for row in rows:
+        for listing in row["listings"]:
+            venue = venues.venue_of(listing)
+            if venue and row.get("country") and venue.get("country") == row["country"]:
+                weights[venue["mic"]] += 1
+    return weights
+
+
+def pick_home(listings: list[dict], country: str | None, weights: Counter) -> dict:
+    """The primary listing: in the entity's own country first, then on a
+    regulated market, then on the venue most companies call home."""
+    return sorted(listings, key=lambda li: (
+        not (country and li["country"] == country), not li["regulated"],
+        -weights[li["mic"]], li["symbol"]))[0]
 
 
 def stats_path(output_path: str) -> str:
@@ -156,47 +167,70 @@ def _write_json(path: str, payload: dict) -> None:
     os.replace(tmp, path)
 
 
-def export_universe(driver, output_path: str) -> dict:
-    """Query listed entities, pick one symbol each, write the JSON.
-    Returns the summary dict (also logged)."""
+def _previous_size(path: str) -> int:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return len(json.load(fh))
+    except (OSError, ValueError):
+        return 0
+
+
+def export_universe(driver, output_path: str) -> dict:  # pylint: disable=too-many-locals
+    """Query listed entities and venues, pick each entity's symbols, write
+    the JSON. Returns the summary dict (also logged)."""
     with driver.session() as session:
+        venues = VenueIndex([dict(r) for r in session.run(FETCH_VENUES)])
         rows = [dict(r) for r in session.run(FETCH_LISTED_ENTITIES)]
+    if not venues.priced():
+        raise RuntimeError("no venue in the graph has a Yahoo suffix; "
+                           "has map_venues run? Keeping the previous universe")
     # Contract winners first — the fetcher starts NEW tickers in file
     # order, and procurement-relevant issuers matter most here.
     rows.sort(key=lambda r: (not r["has_contracts"], r["gmr_id"]))
+    weights = home_weights(rows, venues)
 
     unmapped: Counter = Counter()
     out: dict[str, dict] = {}
     seen_symbols: set[str] = set()
-    skipped_entities = 0
-    funds = 0
+    skipped_entities = funds = listing_count = home_country = 0
     for row in rows:
-        symbol = pick_symbol(row["listings"], unmapped)
-        if symbol is None:
+        listings = listings_of(row, venues, unmapped)
+        if not listings:
             skipped_entities += 1
             continue
-        if symbol in seen_symbols:
+        home = pick_home(listings, row.get("country"), weights)
+        if home["symbol"] in seen_symbols:
             continue
-        seen_symbols.add(symbol)
-        out[row["gmr_id"]] = {"ticker": symbol, "name": row["name"]}
+        seen_symbols.add(home["symbol"])
+        out[row["gmr_id"]] = {
+            "ticker": home["symbol"], "name": row["name"],
+            "listings": [{**li, "home": li is home} for li in listings],
+        }
+        listing_count += len(listings)
+        home_country += bool(row.get("country") and home["country"] == row["country"])
         if row["is_fund"]:
             funds += 1
 
+    previous = _previous_size(output_path)
+    if previous > 1000 and len(out) < MIN_KEEP_RATIO * previous:
+        raise RuntimeError(f"{len(out)} symbols against {previous} in the previous "
+                           "universe; keeping the previous one")
     _write_json(output_path, out)
 
     summary = {
-        "entities": len(rows), "symbols": len(out), "funds": funds,
+        "entities": len(rows), "symbols": len(out), "listings": listing_count,
+        "home_in_own_country": home_country, "funds": funds,
         "skipped_no_mappable_venue": skipped_entities,
         "unmapped_venues": dict(unmapped.most_common(20)),
     }
     _write_json(stats_path(output_path), summary)
-    logger.info("price universe: %d entities → %d symbols (%d funds), "
-                "%d skipped (no mappable venue)",
-                summary["entities"], summary["symbols"], funds,
+    logger.info("price universe: %d entities → %d symbols (%d listings, %d funds), "
+                "%d skipped (no venue Yahoo quotes)",
+                summary["entities"], summary["symbols"], listing_count, funds,
                 skipped_entities)
     if unmapped:
-        logger.info("unmapped venue codes (extend the maps from these, "
-                    "top 20): %s", summary["unmapped_venues"])
+        logger.info("listing venues without a Yahoo symbol (top 20): %s",
+                    summary["unmapped_venues"])
     return summary
 
 
@@ -227,9 +261,9 @@ def main(argv=None):
     finally:
         driver.close()
     LAST_SUMMARY = (f"{summary['entities']} listed entities -> "
-                    f"{summary['symbols']} symbols, "
+                    f"{summary['symbols']} symbols ({summary['listings']} listings), "
                     f"{summary['skipped_no_mappable_venue']} skipped "
-                    "(no mappable venue)")
+                    "(no venue Yahoo quotes)")
 
 
 if __name__ == "__main__":
