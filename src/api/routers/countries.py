@@ -34,6 +34,7 @@ Answers change once a month, when Eurostat publishes; they are cached.
 """
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
@@ -46,6 +47,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.data.graph.neo4j_client import Neo4jClient
 
 router = APIRouter(prefix="/countries", tags=["countries"])
+logger = logging.getLogger(__name__)
 
 Flow = Literal["import", "export"]
 GroupBy = Literal["partner", "product", "chapter"]
@@ -66,22 +68,54 @@ _WATERMARK = "MATCH (w:TradeWatermark {id: 'comext-products'}) RETURN w.latest_p
 #: Answers move when Eurostat publishes, monthly. Six hours keeps a release
 #: visible the same day without recomputing a German year per page view.
 CACHE_TTL_SECONDS = 6 * 3600
+#: Past its TTL an answer is still served for this long, while one
+#: background thread recomputes it: a visitor does not wait on a cold Neo4j
+#: page cache for an answer the pod already had (a country's ownership
+#: profile reads in ~3 s warm and up to ~10 s cold).
+STALE_SECONDS = 24 * 3600
 _CACHE_MAX = 2048
 _cache: dict[tuple, tuple[float, Any]] = {}
 _cache_lock = threading.Lock()
+_refreshing: set[tuple] = set()
 
 
-def _cached(key: tuple, compute: Callable[[], Any]) -> Any:
-    now = time.time()
-    with _cache_lock:
-        hit = _cache.get(key)
-        if hit and now - hit[0] < CACHE_TTL_SECONDS:
-            return hit[1]
-    value = compute()
+def _store(key: tuple, at: float, value: Any) -> None:
     with _cache_lock:
         if len(_cache) >= _CACHE_MAX:
             _cache.clear()
-        _cache[key] = (now, value)
+        _cache[key] = (at, value)
+
+
+def _refresh(key: tuple, compute: Callable[[], Any]) -> None:
+    """Recompute a stale answer in the background. A failure keeps the
+    stale answer; the next request past the TTL tries again."""
+    try:
+        at = time.time()
+        _store(key, at, compute())
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("countries: refreshing %s failed: %s", key, exc)
+    finally:
+        with _cache_lock:
+            _refreshing.discard(key)
+
+
+def _cached(key: tuple, compute: Callable[[], Any]) -> Any:
+    """The answer for ``key``: fresh from the cache, else stale from the
+    cache while one thread refreshes it, else computed now."""
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        age = now - hit[0] if hit else None
+        if hit and age < CACHE_TTL_SECONDS:
+            return hit[1]
+        if hit and age < CACHE_TTL_SECONDS + STALE_SECONDS:
+            if key not in _refreshing:
+                _refreshing.add(key)
+                threading.Thread(target=_refresh, args=(key, compute), daemon=True,
+                                 name="countries-cache-refresh").start()
+            return hit[1]
+    value = compute()
+    _store(key, now, value)
     return value
 
 
