@@ -1,139 +1,165 @@
-"""Tests for the graph → Yahoo price-universe exporter."""
+"""Tests for the graph → Yahoo price-universe exporter.
+
+Venues are the graph's :Venue nodes as load_venues and map_venues leave
+them: MIC, country, market category, OpenFIGI codes, Yahoo suffix.
+"""
 import json
 from collections import Counter
-from unittest.mock import MagicMock
+
+import pytest
 
 from src.etl import export_price_universe as ex
-from src.etl.export_price_universe import _suffix_for, pick_symbol
+
+VENUES = [
+    {"mic": "XLIS", "name": "EURONEXT - EURONEXT LISBON", "country": "PRT",
+     "category": "RMKT", "level": "OPRT", "codes": ["PL"], "suffix": "LS"},
+    {"mic": "XLON", "name": "LONDON STOCK EXCHANGE", "country": "GBR",
+     "category": "RMKT", "level": "OPRT", "codes": ["LN"], "suffix": "L"},
+    {"mic": "XSTU", "name": "BOERSE STUTTGART", "country": "DEU",
+     "category": "RMKT", "level": "OPRT", "codes": ["GS"], "suffix": "SG"},
+    {"mic": "XNYS", "name": "NEW YORK STOCK EXCHANGE, INC.", "country": "USA",
+     "category": "RMKT", "level": "OPRT", "codes": ["UN"], "suffix": ""},
+    {"mic": "TQEX", "name": "TURQUOISE EUROPE", "country": "GBR",
+     "category": "MLTF", "level": "OPRT", "codes": ["T1"], "suffix": None},
+]
 
 
-def test_suffix_prefers_mic_over_exchange_code():
-    # MIC is definitive; exchange code only fills in when MIC is absent.
-    assert _suffix_for({"mic": "XPAR", "exchange": "LN"}) == "PA"
-    assert _suffix_for({"mic": None, "exchange": "LN"}) == "L"
-    assert _suffix_for({"mic": "", "exchange": "US"}) == ""
+def _entity(gmr_id, country, *listings, contracts=False, fund=False, name=None):
+    return {"gmr_id": gmr_id, "name": name or gmr_id, "country": country,
+            "is_fund": fund, "has_contracts": contracts,
+            "listings": [dict({"mic": None, "exchange": None, "isin": None,
+                               "currency": None}, **li) for li in listings]}
 
 
-def test_unknown_venue_returns_none_and_is_counted():
-    unmapped = Counter()
-    got = pick_symbol(
-        [{"ticker": "ABC", "exchange": "ZZ", "mic": None}], unmapped)
-    assert got is None
-    assert unmapped == {"ZZ": 1}
+def _driver(rows, venues=None):
+    """A fake driver: the venue query gets venues, the entity query rows."""
+    venues = VENUES if venues is None else venues
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def run(self, query, **_params):
+            return [dict(v) for v in venues] if "Venue" in query else [dict(r) for r in rows]
+
+    class _D:
+        def session(self):
+            return _Session()
+
+        def close(self):
+            pass
+    return _D()
 
 
-def test_pick_symbol_prefers_main_market_over_german_regional():
-    listings = [
-        {"ticker": "SAP", "mic": "STUB", "exchange": None},   # Stuttgart tape
-        {"ticker": "SAP", "mic": "XPAR", "exchange": None},   # main market
-    ]
-    assert pick_symbol(listings, Counter()) == "SAP.PA"
+MOTA = _entity("g-mota", "PRT",
+               {"ticker": "M09", "exchange": "GS", "currency": "EUR"},
+               {"ticker": "EGL", "exchange": "PL", "currency": "EUR"},
+               {"ticker": "EGLU", "exchange": "T1"},
+               {"ticker": "PTMEN0AE0005", "isin": "PTMEN0AE0005", "mic": "XLIS"},
+               contracts=True, name="MOTA-ENGIL SGPS S.A.")
 
 
-def test_pick_symbol_falls_back_to_regional_when_alone():
-    listings = [{"ticker": "SAP", "mic": "MUND", "exchange": None}]
-    assert pick_symbol(listings, Counter()) == "SAP.MU"
+def _export(tmp_path, *rows, venues=None):
+    path = tmp_path / "universe_graph.json"
+    summary = ex.export_universe(_driver(list(rows), venues), str(path))
+    return json.loads(path.read_text()), summary
 
 
-def test_us_share_class_dots_become_dashes():
-    listings = [{"ticker": "BRK.B", "exchange": "US", "mic": None}]
-    assert pick_symbol(listings, Counter()) == "BRK-B"
+def test_the_home_listing_is_the_primary_symbol(tmp_path):
+    """Mota-Engil is listed in Stuttgart before Lisbon; Lisbon is home."""
+    data, _ = _export(tmp_path, MOTA)
+    assert data["g-mota"]["ticker"] == "EGL.LS"
 
 
-def _driver_with_rows(rows):
-    """Fake driver whose session.run yields dict-convertible records."""
-    driver = MagicMock()
-    session = driver.session.return_value.__enter__.return_value
-    session.run.return_value = [dict(r) for r in rows]
-    return driver
+def test_every_quoted_listing_is_kept_with_its_venue(tmp_path):
+    data, _ = _export(tmp_path, MOTA)
+    listings = {li["symbol"]: li for li in data["g-mota"]["listings"]}
+    assert set(listings) == {"EGL.LS", "M09.SG"}   # Turquoise unquoted, ISIN no symbol
+    assert listings["EGL.LS"] == {
+        "symbol": "EGL.LS", "mic": "XLIS", "venue": "EURONEXT - EURONEXT LISBON",
+        "country": "PRT", "currency": "EUR", "regulated": True, "home": True}
+    assert listings["M09.SG"]["home"] is False
 
 
-def test_export_orders_contract_winners_first_and_dedupes(tmp_path):
-    rows = [
-        {"gmr_id": "g-late", "name": "NoContracts", "country": "FR",
-         "is_fund": False, "has_contracts": False,
-         "listings": [{"ticker": "AAA", "mic": "XPAR", "exchange": None}]},
-        {"gmr_id": "g-first", "name": "Winner", "country": "FR",
-         "is_fund": False, "has_contracts": True,
-         "listings": [{"ticker": "WIN", "mic": "XPAR", "exchange": None}]},
-        {"gmr_id": "g-dup", "name": "SameSymbol", "country": "FR",
-         "is_fund": False, "has_contracts": False,
-         "listings": [{"ticker": "AAA", "mic": "XPAR", "exchange": None}]},
-        {"gmr_id": "g-fund", "name": "A Fund", "country": "LU",
-         "is_fund": True, "has_contracts": False,
-         "listings": [{"ticker": "FND", "mic": "XLUX", "exchange": None}]},
-        {"gmr_id": "g-skip", "name": "Unmappable", "country": "XX",
-         "is_fund": False, "has_contracts": False,
-         "listings": [{"ticker": "ZZZ", "exchange": "ZZ", "mic": None}]},
-    ]
-    out_path = tmp_path / "universe.json"
-    summary = ex.export_universe(_driver_with_rows(rows), str(out_path))
+def test_abroad_only_the_venue_most_companies_call_home_wins(tmp_path):
+    """An Irish company listed in New York and Stuttgart: neither is home;
+    New York is home to more of the graph's companies."""
+    irish = _entity("g-ie", "IRL", {"ticker": "MDT", "exchange": "GS"},
+                    {"ticker": "MDT", "exchange": "UN"})
+    us = [_entity(f"g-us{i}", "USA", {"ticker": f"U{i}", "exchange": "UN"}) for i in range(3)]
+    de = _entity("g-de", "DEU", {"ticker": "D1", "exchange": "GS"})
+    data, _ = _export(tmp_path, irish, de, *us)
+    assert data["g-ie"]["ticker"] == "MDT"
 
-    data = json.loads(out_path.read_text())
-    # contract winner ordered first (fetcher starts NEW tickers in order)
-    assert list(data)[0] == "g-first"
-    # duplicate symbol exported once (tiebreak by gmr_id decides which
-    # entity keeps it); unmappable entity skipped
-    assert ("g-dup" in data) != ("g-late" in data)
-    assert "g-skip" not in data
-    assert data["g-fund"]["ticker"] == "FND.LU"
-    assert summary["symbols"] == 3
-    assert summary["funds"] == 1
+
+def test_us_share_classes_take_yahoos_dash(tmp_path):
+    data, _ = _export(tmp_path, _entity("g-brk", "USA", {"ticker": "BRK/B", "exchange": "UN"}))
+    assert data["g-brk"]["ticker"] == "BRK-B"
+
+
+def test_contract_winners_come_first_and_a_symbol_goes_to_one_entity(tmp_path):
+    late = _entity("g-a", "GBR", {"ticker": "AAA", "exchange": "LN"})
+    dup = _entity("g-b", "GBR", {"ticker": "AAA", "exchange": "LN"})
+    data, summary = _export(tmp_path, late, dup, MOTA)
+    assert list(data)[0] == "g-mota"
+    assert ("g-a" in data) != ("g-b" in data)
+    assert summary["symbols"] == 2
+
+
+def test_an_entity_with_no_quoted_listing_is_skipped_and_its_codes_counted(tmp_path):
+    unquoted = _entity("g-tq", "GBR", {"ticker": "TQ", "exchange": "T1"},
+                       {"ticker": "ZZ1", "exchange": "ZZ"})
+    data, summary = _export(tmp_path, MOTA, unquoted)
+    assert "g-tq" not in data
     assert summary["skipped_no_mappable_venue"] == 1
-    assert summary["unmapped_venues"] == {"ZZ": 1}
-
-
-def test_export_output_is_fetcher_compatible(tmp_path):
-    """The fetcher's load_eu_tickers reads {key: {"ticker": ...}} and
-    skips null tickers — our shape must satisfy that contract."""
-    rows = [{"gmr_id": "g1", "name": "X", "country": "FR",
-             "is_fund": False, "has_contracts": False,
-             "listings": [{"ticker": "ABC", "mic": "XPAR",
-                           "exchange": None}]}]
-    out_path = tmp_path / "u.json"
-    ex.export_universe(_driver_with_rows(rows), str(out_path))
-    data = json.loads(out_path.read_text())
-    for entry in data.values():
-        assert isinstance(entry, dict) and entry.get("ticker")
-
-
-def test_export_writes_its_counts_beside_the_universe(tmp_path):
-    """Listed entities with no mappable venue never reach the fetcher, so
-    the export's counts are the only place a coverage drop can be seen.
-    They go next to the universe, which itself stays tickers only."""
-    rows = [
-        {"gmr_id": "g1", "name": "Listed in Paris", "country": "FR",
-         "is_fund": False, "has_contracts": True,
-         "listings": [{"ticker": "ABC", "mic": "XPAR", "exchange": None}]},
-        {"gmr_id": "g2", "name": "Venue unknown", "country": "PT",
-         "is_fund": False, "has_contracts": False,
-         "listings": [{"ticker": "EGL", "exchange": "ER", "mic": None}]},
-    ]
-    out_path = tmp_path / "universe_graph.json"
-    ex.export_universe(_driver_with_rows(rows), str(out_path))
-
+    assert summary["unmapped_venues"] == {"T1": 2, "ZZ": 1}
     counts = json.loads((tmp_path / "universe_graph.stats.json").read_text())
-    assert counts["entities"] == 2
-    assert counts["symbols"] == 1
-    assert counts["skipped_no_mappable_venue"] == 1
-    assert counts["unmapped_venues"] == {"ER": 1}
-    assert list(json.loads(out_path.read_text())) == ["g1"]
+    assert counts["entities"] == 2 and counts["symbols"] == 1 and counts["listings"] == 2
+
+
+def test_a_code_on_venues_with_different_suffixes_names_none():
+    venues = ex.VenueIndex([
+        {"mic": "AAAA", "codes": ["XX"], "suffix": "A", "level": "OPRT"},
+        {"mic": "BBBB", "codes": ["XX"], "suffix": "B", "level": "OPRT"}])
+    assert venues.venue_of({"exchange": "XX"}) is None
+
+
+def test_no_mapped_venue_keeps_the_previous_universe(tmp_path):
+    path = tmp_path / "universe_graph.json"
+    path.write_text('{"g": {"ticker": "OLD"}}')
+    with pytest.raises(RuntimeError):
+        ex.export_universe(_driver([MOTA], venues=[]), str(path))
+    assert json.loads(path.read_text()) == {"g": {"ticker": "OLD"}}
+
+
+def test_a_universe_that_would_halve_is_not_written(tmp_path):
+    path = tmp_path / "universe_graph.json"
+    previous = {f"g{i}": {"ticker": f"T{i}"} for i in range(2000)}
+    path.write_text(json.dumps(previous))
+    with pytest.raises(RuntimeError):
+        ex.export_universe(_driver([MOTA]), str(path))
+    assert len(json.loads(path.read_text())) == 2000
+
+
+def test_the_output_is_fetcher_compatible(tmp_path):
+    """The fetcher reads {key: {"ticker": ...}} and the listings' symbols."""
+    data, _ = _export(tmp_path, MOTA)
+    for entry in data.values():
+        assert entry["ticker"] and all(li["symbol"] for li in entry["listings"])
 
 
 def test_a_run_records_its_outcome_for_the_run_log(tmp_path, monkeypatch):
-    """etl_run.summary for this job was always empty: the wrapper copies
-    LAST_SUMMARY, which the export never set."""
-    rows = [
-        {"gmr_id": "g1", "name": "Listed in Paris", "country": "FR",
-         "is_fund": False, "has_contracts": True,
-         "listings": [{"ticker": "ABC", "mic": "XPAR", "exchange": None}]},
-        {"gmr_id": "g2", "name": "Venue unknown", "country": "PT",
-         "is_fund": False, "has_contracts": False,
-         "listings": [{"ticker": "EGL", "exchange": "ER", "mic": None}]},
-    ]
-    monkeypatch.setattr(ex.GraphDatabase, "driver",
-                        lambda uri, auth: _driver_with_rows(rows))
+    monkeypatch.setattr(ex.GraphDatabase, "driver", lambda uri, auth: _driver([MOTA]))
     monkeypatch.setattr(ex, "LAST_SUMMARY", None)
     ex.main(["--output", str(tmp_path / "universe_graph.json")])
     assert ex.LAST_SUMMARY == (
-        "2 listed entities -> 1 symbols, 1 skipped (no mappable venue)")
+        "1 listed entities -> 1 symbols (2 listings), 0 skipped (no venue Yahoo quotes)")
+
+
+def test_home_weights_count_listings_in_their_own_country():
+    venues = ex.VenueIndex(VENUES)
+    weights = ex.home_weights([MOTA], venues)
+    assert weights == Counter({"XLIS": 2})   # EGL on PL, and the ISIN line on XLIS

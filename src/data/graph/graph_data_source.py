@@ -176,6 +176,19 @@ class GraphDataSource(FinancialDataSource):
             return None, None
         return self._symbols.for_company(gmr_id, row["lei"]), row["name"]
 
+    def price_listings_for(self, gmr_id: str) -> tuple[list[dict], str | None]:
+        """(listings, name): the company's listings with a Yahoo symbol, one
+        per venue, home first."""
+        with self._neo4j.session() as session:
+            row = session.run(
+                "MATCH (c:Company|InvestmentFund {gmr_id: $gid}) "
+                "RETURN c.lei AS lei, c.name AS name LIMIT 1",
+                gid=gmr_id,
+            ).single()
+        if row is None:
+            return [], None
+        return self._symbols.listings_for(gmr_id, row["lei"]), row["name"]
+
     def get_market_snapshot(self, ticker: str) -> MarketSnapshot:
         """Company metadata from graph + price data from CSV."""
         snap = self._prices.get_snapshot(ticker)

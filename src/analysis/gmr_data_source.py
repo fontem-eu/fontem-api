@@ -115,6 +115,12 @@ class FinancialDataSource(ABC):
         del gmr_id
         return None, None
 
+    def price_listings_for(self, gmr_id: str) -> tuple[list[dict], str | None]:
+        """(listings, name): every listing of the company that has a Yahoo
+        symbol, home first. Sources without a graph cannot answer."""
+        del gmr_id
+        return [], None
+
     @abstractmethod
     def get_data_source_name(self, ticker: str) -> str:
         """
