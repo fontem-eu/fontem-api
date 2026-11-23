@@ -343,22 +343,29 @@ def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes,  # 
             votes.by_isin[mic][by_isin[0]] += 1
             votes.names.setdefault(by_isin[0], by_isin[1])
             continue
-        wanted = yahoo_ticker(ticker)
-        found = set()
-        for q in search(wanted) or []:
-            if q.get("quoteType") not in _YAHOO_TYPES or not q.get("exchange"):
-                continue
-            base, suffix = split_symbol(q.get("symbol") or "")
-            if base.upper() != wanted:
-                continue
-            if not same_company(name, q.get("longname") or q.get("shortname") or ""):
-                continue
-            pair = (q["exchange"], suffix)
-            found.add(pair)
-            votes.names.setdefault(pair, q.get("exchDisp") or "")
+        found = _ticker_pairs(ticker, name, search, votes.names)
         if found:
             votes.answered[mic] += 1
             votes.pairs[mic].update(found)
+
+
+def _ticker_pairs(ticker: str, name: str, search: Callable, names: dict) -> set:
+    """The (exchange, suffix) of each quote Yahoo's ticker search gives that
+    is this ticker of this company; Yahoo's exchange names into names."""
+    wanted = yahoo_ticker(ticker)
+    found = set()
+    for q in search(wanted) or []:
+        if q.get("quoteType") not in _YAHOO_TYPES or not q.get("exchange"):
+            continue
+        base, suffix = split_symbol(q.get("symbol") or "")
+        if base.upper() != wanted:
+            continue
+        if not same_company(name, q.get("longname") or q.get("shortname") or ""):
+            continue
+        pair = (q["exchange"], suffix)
+        found.add(pair)
+        names.setdefault(pair, q.get("exchDisp") or "")
+    return found
 
 
 def _ordered_in(code: str, word: str) -> bool:
