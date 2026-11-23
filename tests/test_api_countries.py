@@ -3,6 +3,8 @@ from __future__ import annotations
 
 # pylint: disable=missing-function-docstring,protected-access,redefined-outer-name
 
+import threading
+
 import pytest
 
 from src.api.routers import countries as c
@@ -101,8 +103,10 @@ class _Neo4j(_FakeNeo4jClient):
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     c._cache.clear()
+    c._refreshing.clear()
     yield
     c._cache.clear()
+    c._refreshing.clear()
 
 
 @pytest.fixture
@@ -312,3 +316,43 @@ def test_answers_are_cached(api):
     n = len(session.queries)
     client.get("/countries/DEU")
     assert len(session.queries) == n
+
+
+def _age(key, seconds):
+    at, value = c._cache[key]
+    c._cache[key] = (at - seconds, value)
+
+
+def _drain():
+    for t in threading.enumerate():
+        if t.name == "countries-cache-refresh":
+            t.join(5)
+
+
+def test_a_stale_answer_is_served_while_one_thread_refreshes_it():
+    calls = []
+    def compute():
+        calls.append(1)
+        return len(calls)
+    assert c._cached(("k",), compute) == 1
+    _age(("k",), c.CACHE_TTL_SECONDS + 1)
+    assert c._cached(("k",), compute) == 1      # stale, no wait
+    _drain()
+    assert c._cached(("k",), compute) == 2      # refreshed in the background
+    assert len(calls) == 2
+
+
+def test_a_failed_refresh_keeps_the_stale_answer():
+    c._cached(("k",), lambda: "old")
+    _age(("k",), c.CACHE_TTL_SECONDS + 1)
+    def boom():
+        raise RuntimeError("neo4j down")
+    assert c._cached(("k",), boom) == "old"
+    _drain()
+    assert c._cache[("k",)][1] == "old" and not c._refreshing
+
+
+def test_an_answer_too_old_to_serve_is_computed_now():
+    c._cached(("k",), lambda: "old")
+    _age(("k",), c.CACHE_TTL_SECONDS + c.STALE_SECONDS + 1)
+    assert c._cached(("k",), lambda: "new") == "new"
