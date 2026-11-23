@@ -52,7 +52,8 @@ def client(tmp_path):
 @pytest.mark.parametrize("gmr_id", [MOTA, MOTA.upper()])
 def test_a_company_asked_by_gmr_id_has_its_filed_years(client, gmr_id):
     body = client.get(f"/{gmr_id}/fundamentals?years=10").json()
-    assert [(row["year"], row["revenue"]) for row in body["per_year"]] == [(2022, 3_806e6), (2021, 2_588e6)]
+    years = [(row["year"], row["revenue"]) for row in body["per_year"]]
+    assert years == [(2022, 3_806e6), (2021, 2_588e6)]
     assert body["gmr_id"] == MOTA
     assert body["company_name"] == "MOTA - ENGIL, SGPS S.A."
 
