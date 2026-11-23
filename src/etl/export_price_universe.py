@@ -32,6 +32,7 @@ import os
 import sys
 from collections import Counter
 
+import pycountry
 from neo4j import GraphDatabase
 
 from src.etl.map_venues import yahoo_ticker
@@ -93,11 +94,14 @@ class VenueIndex:
         if mic in self.by_mic:
             return self.by_mic[mic]
         code = (listing.get("exchange") or "").strip()
-        venues = [v for v in self.by_code.get(code, []) if v.get("suffix") is not None]
+        named = self.by_code.get(code, [])
+        venues = [v for v in named if v.get("suffix") is not None]
         if len({v["suffix"] for v in venues}) != 1:
             return None
-        if len(venues) == 1:
+        if len(named) == 1:
             return venues[0]
+        # On several venues (the SEC list's US sits on Nasdaq Global Market
+        # and on a venue Yahoo does not quote): the code names none of them.
         countries = {v.get("country") for v in venues}
         return {"mic": None, "name": None, "suffix": venues[0]["suffix"],
                 "country": countries.pop() if len(countries) == 1 else None,
@@ -130,11 +134,29 @@ def symbol_of(listing: dict, venue: dict | None) -> str | None:
     return f"{base}.{suffix}" if suffix else base
 
 
+#: ISO 4217 currency codes (pycountry's data).
+CURRENCIES = frozenset(c.alpha_3 for c in pycountry.currencies)
+
+
+def currency_line(ticker: str, tickers: set[str]) -> bool:
+    """A ticker that is another of the entity's tickers, perhaps a digit or
+    two, and a currency code: OpenFIGI's currency lines of a share on a
+    venue (EGLUSD and ASML1USD beside EGL and ASML). Yahoo does not quote
+    them under those tickers."""
+    head, tail = ticker[:-3], ticker[-3:]
+    if tail not in CURRENCIES or not head:
+        return False
+    return head in tickers or head.rstrip("0123456789") in tickers or head.isdigit()
+
+
 def listings_of(row: dict, venues: VenueIndex, unmapped: Counter) -> list[dict]:
     """The entity's priceable listings, one per symbol, unmapped codes
-    tallied."""
+    tallied. Currency lines are left out."""
     out: dict[str, dict] = {}
+    tickers = {(li.get("ticker") or "").strip().upper() for li in row["listings"]}
     for listing in row["listings"]:
+        if currency_line((listing.get("ticker") or "").strip().upper(), tickers):
+            continue
         venue = venues.venue_of(listing)
         symbol = symbol_of(listing, venue)
         if symbol is None:
@@ -159,19 +181,21 @@ def home_weights(rows: list[dict], venues: VenueIndex) -> Counter:
         for listing in row["listings"]:
             venue = venues.venue_of(listing)
             if venue and row.get("country") and venue.get("country") == row["country"]:
-                weights[venue["mic"]] += 1
+                if venue.get("mic"):
+                    weights[venue["mic"]] += 1
     return weights
 
 
 def pick_home(listings: list[dict], country: str | None, weights: Counter,
               shares: dict | None = None) -> dict:
     """The primary listing: in the entity's own country first, on the venue
-    most of that country's companies call home on Yahoo, then on a regulated
-    market, then on the venue most of the graph's companies call home."""
+    most of that country's companies call home on Yahoo, then on a named
+    venue (not a composite code's), on a regulated market, and on the venue
+    most of the graph's companies call home."""
     shares = shares or {}
     return sorted(listings, key=lambda li: (
         not (country and li["country"] == country), -(shares.get(li["mic"]) or 0),
-        not li["regulated"], -weights[li["mic"]], li["symbol"]))[0]
+        li["mic"] is None, not li["regulated"], -weights[li["mic"]], li["symbol"]))[0]
 
 
 def stats_path(output_path: str) -> str:
