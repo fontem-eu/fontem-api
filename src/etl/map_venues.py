@@ -1,0 +1,470 @@
+"""What OpenFIGI and Yahoo Finance call each trading venue, asked, not typed.
+
+Listings name their venue by MIC (FIRDS) or by an OpenFIGI/Bloomberg exchange
+code (OpenFIGI, ESEF), and the price layer needs each venue's Yahoo Finance
+symbol suffix. Until now both came from two hand-written tables in the price
+export. This job derives them from the systems themselves and emits one
+MapVenueCodes per venue (:Venue, from load_venues):
+
+1. OpenFIGI codes. OpenFIGI's mapping API takes a ``micCode`` filter: asked
+   about an ISIN at a MIC it answers with the instrument's code there
+   (Mota-Engil's ISIN at XLIS -> PL, at TQEX -> T1). Each MIC the graph's
+   listings carry is asked about a few of its own ISINs. A code still on no
+   venue is asked about at every current venue in its sample ISINs' country.
+   Every code OpenFIGI answers at a MIC is that venue's: an answer is a fact
+   about the instrument there, not a vote, and one MIC can have several
+   (Nasdaq's tiers).
+
+2. Yahoo exchange and suffix. Yahoo's search, asked for a venue's listing
+   ticker, answers with that ticker's quotes on several exchanges. Quotes
+   whose symbol is the ticker and whose company name starts like the
+   listing company's count as votes for their (exchange, suffix). A pair
+   on at least half the answered samples is a candidate; several candidates
+   (a German share quotes on every German exchange) are told apart by
+   matching Yahoo's exchange name and code against the venue's ISO name,
+   acronym and city, and a venue left ambiguous gets no answer.
+
+Every answer goes out every run, null where none agreed, with the counts it
+rests on, so a mapping that stops agreeing is cleared. ``--dry-run`` prints
+the table and emits nothing.
+
+Usage::
+
+    python -m src.etl.map_venues --dry-run
+    python -m src.etl.map_venues --yahoo-limit 4000
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import difflib
+import json
+import logging
+import math
+import os
+import random
+import re
+import sys
+import time
+import unicodedata
+import uuid
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from typing import Callable, Iterable
+
+import httpx
+from fontem_event_schemas import builders
+from fontem_events import EventLog
+from neo4j import GraphDatabase
+
+from src.etl._http import HTTP_HEADERS
+from src.etl.data_description import DataDescription
+from src.etl.dry_run_log import DryRunEventLog
+# The IRI base other loaders write; reused rather than spelled again.
+from src.etl.load_ftm import _IRI as IRI_BASE
+
+DESCRIPTION = DataDescription(
+    producer="map_venues",
+    label="Trading Venue Codes (OpenFIGI, Yahoo Finance)",
+    theme="securities",
+    summary="Which exchange codes and price-feed symbols belong to each trading venue.",
+    entities=("Venue",),
+    coverage=(
+        "Venues the platform's listings trade on. A venue Yahoo Finance does not quote, or "
+        "quotes ambiguously, has no symbol suffix, and its listings have no price."
+    ),
+    upstream="OpenFIGI mapping API; Yahoo Finance search",
+    update_freq="monthly",
+    answers=(
+        "Which exchange is the OpenFIGI code PL?",
+        "On which venues can this company's share price be followed?",
+    ),
+    use=("Matches each trading venue to the exchange codes OpenFIGI uses for it and the "
+         "symbol suffix Yahoo Finance uses, by asking both services about listings known to "
+         "trade there, so listings can be priced and shown with their venue. Monthly."),
+    references=(
+        {
+            "name": "OpenFIGI API",
+            "publisher": "Bloomberg Finance L.P.",
+            "url": "https://www.openfigi.com/api",
+            "licence": "FIGI identifiers dedicated to the public domain",
+            "licence_url": "https://www.openfigi.com/docs/terms-of-service",
+        },
+        {
+            "name": "Yahoo Finance",
+            "publisher": "Yahoo",
+            "url": "https://finance.yahoo.com/",
+        },
+    ),
+)
+
+logger = logging.getLogger(__name__)
+
+PRODUCER = "map_venues"
+YAHOO_SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
+
+# The run's one-line outcome; src.etl._run_wrapper copies it into etl_run.
+LAST_SUMMARY: str | None = None
+
+_VENUES = """
+MATCH (v:Venue)
+RETURN v.mic AS mic, v.name AS name, v.acronym AS acronym, v.city AS city,
+       v.country_iso2 AS iso2, v.status AS status,
+       v.openfigi_codes AS codes, v.yahoo_suffix AS suffix
+"""
+
+_LISTINGS = """
+MATCH (c)-[:LISTED_AS]->(l:Listing)
+WHERE (c:Company OR c:InvestmentFund) AND l.active <> false AND l.isin IS NOT NULL
+RETURN l.ticker AS ticker, l.mic AS mic, l.exchange AS exchange,
+       l.isin AS isin, c.name AS name
+"""
+
+_YAHOO_TYPES = {"EQUITY", "ETF", "MUTUALFUND"}
+_SUFFIX = re.compile(r"^[A-Z]{1,4}$")
+
+
+# ── samples ──────────────────────────────────────────────────────────────────
+
+class _Reservoir:
+    """Up to k items per key, a uniform sample of everything offered."""
+
+    def __init__(self, k: int, rng: random.Random):
+        self.k, self.rng = k, rng
+        self.items: dict = defaultdict(list)
+        self.seen: Counter = Counter()
+
+    def offer(self, key, item) -> None:
+        """Consider one more item for key."""
+        self.seen[key] += 1
+        bucket = self.items[key]
+        if item in bucket:
+            return
+        if len(bucket) < self.k:
+            bucket.append(item)
+            return
+        j = self.rng.randrange(self.seen[key])
+        if j < self.k:
+            bucket[j] = item
+
+
+@dataclass
+class Samples:
+    """What the graph's listings say about each venue."""
+    mic_isins: dict = field(default_factory=dict)      # mic -> [isin]
+    mic_listings: dict = field(default_factory=dict)   # mic -> [(ticker, isin, name)]
+    code_listings: dict = field(default_factory=dict)  # code -> [(ticker, isin, name)]
+
+
+def sample_listings(rows: Iterable[dict], k: int = 6, seed: int = 2026) -> Samples:
+    """Reservoir samples per MIC (ISINs; and real tickers) and per exchange
+    code (real tickers). A ticker that is its ISIN names no symbol."""
+    rng = random.Random(seed)
+    mic_isins, mic_listings, code_listings = (_Reservoir(k, rng), _Reservoir(k, rng),
+                                              _Reservoir(k, rng))
+    for row in rows:
+        ticker, isin = (row.get("ticker") or "").strip(), row["isin"]
+        real = bool(ticker) and ticker != isin
+        listing = (ticker, isin, row.get("name") or "")
+        if row.get("mic"):
+            mic_isins.offer(row["mic"], isin)
+            if real:
+                mic_listings.offer(row["mic"], listing)
+        if row.get("exchange") and real:
+            code_listings.offer(row["exchange"], listing)
+    return Samples(dict(mic_isins.items), dict(mic_listings.items),
+                   dict(code_listings.items))
+
+
+# ── OpenFIGI: codes per MIC ──────────────────────────────────────────────────
+
+@dataclass
+class CodeVotes:
+    """OpenFIGI's answers per MIC."""
+    probes: Counter = field(default_factory=Counter)
+    answers: Counter = field(default_factory=Counter)
+    codes: dict = field(default_factory=lambda: defaultdict(Counter))
+
+
+def _ask(jobs: list[tuple[str, str]], figi: Callable, batch: int) -> list[set[str]]:
+    """OpenFIGI exchange codes answered for each (isin, mic) job."""
+    out: list[set[str]] = []
+    for start in range(0, len(jobs), batch):
+        chunk = jobs[start:start + batch]
+        resp = figi([{"idType": "ID_ISIN", "idValue": isin, "micCode": mic}
+                     for isin, mic in chunk]) or []
+        for i in range(len(chunk)):
+            data = resp[i].get("data") if i < len(resp) and isinstance(resp[i], dict) else None
+            out.append({d["exchCode"] for d in data or [] if d.get("exchCode")})
+    return out
+
+
+def probe_mics(samples: Samples, venues: dict, figi: Callable, batch: int = 100) -> CodeVotes:
+    """Ask OpenFIGI about each MIC's own ISINs at that MIC."""
+    votes = CodeVotes()
+    jobs = [(isin, mic) for mic, isins in sorted(samples.mic_isins.items())
+            if mic in venues for isin in isins]
+    for (_isin, mic), codes in zip(jobs, _ask(jobs, figi, batch)):
+        votes.probes[mic] += 1
+        if codes:
+            votes.answers[mic] += 1
+            votes.codes[mic].update(codes)
+    return votes
+
+
+def probe_codes(codes: Iterable[str], samples: Samples, venues: dict, figi: Callable,  # pylint: disable=too-many-arguments
+                votes: CodeVotes, *, batch: int = 100) -> None:
+    """For codes no MIC answered with: ask about up to three of the code's
+    ISINs at every current venue in each ISIN's country, and keep what each
+    venue answers."""
+    by_country: dict = defaultdict(list)
+    for mic, v in venues.items():
+        if v.get("status") != "EXPIRED" and v.get("iso2"):
+            by_country[v["iso2"]].append(mic)
+    for code in sorted(codes):
+        jobs = [(isin, mic) for _t, isin, _n in samples.code_listings.get(code, [])[:3]
+                for mic in by_country.get(isin[:2], [])]
+        for (_isin, mic), answered in zip(jobs, _ask(jobs, figi, batch)):
+            if answered:
+                votes.probes[mic] += 1
+                votes.answers[mic] += 1
+                votes.codes[mic].update(answered)
+
+
+def codes_of(votes: CodeVotes, mic: str) -> list[str]:
+    """Every code OpenFIGI answered with at the MIC."""
+    return sorted(votes.codes[mic])
+
+
+# ── Yahoo: exchange and suffix per venue ─────────────────────────────────────
+
+def _tokens(text: str) -> list[str]:
+    ascii_ = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
+    words = re.sub(r"[^a-z0-9]+", " ", ascii_.lower()).split()
+    return words[1:] if words[:1] == ["the"] else words
+
+
+def same_company(a: str, b: str) -> bool:
+    """Two names of one company: their first words agree ('MOTA-ENGIL SGPS'
+    and 'Mota-Engil, SGPS, S.A.'; not 'BIG YELLOW' and 'Bouygues')."""
+    ta, tb = _tokens(a), _tokens(b)
+    return bool(ta and tb) and ta[0] == tb[0]
+
+
+def yahoo_ticker(ticker: str) -> str:
+    """An OpenFIGI ticker as Yahoo writes it: share-class separators are
+    dashes (BRK/B -> BRK-B), a trailing one dropped (BP/ -> BP)."""
+    return re.sub(r"[/.]", "-", ticker.strip().upper()).strip("-")
+
+
+def split_symbol(symbol: str) -> tuple[str, str]:
+    """'EGL.LS' -> ('EGL', 'LS'); 'AAPL' -> ('AAPL', '')."""
+    base, dot, suffix = symbol.rpartition(".")
+    if dot and _SUFFIX.match(suffix):
+        return base, suffix
+    return symbol, ""
+
+
+@dataclass
+class YahooVotes:
+    """Yahoo's answers per venue."""
+    probes: Counter = field(default_factory=Counter)
+    answered: Counter = field(default_factory=Counter)
+    pairs: dict = field(default_factory=lambda: defaultdict(Counter))
+    names: dict = field(default_factory=dict)   # (exchange, suffix) -> Yahoo's name
+
+
+def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes) -> None:
+    """Search each listing's ticker; vote for the (exchange, suffix) of the
+    quotes that are that ticker of that company."""
+    for ticker, _isin, name in listings:
+        votes.probes[mic] += 1
+        wanted = yahoo_ticker(ticker)
+        found = set()
+        for q in search(wanted) or []:
+            if q.get("quoteType") not in _YAHOO_TYPES or not q.get("exchange"):
+                continue
+            base, suffix = split_symbol(q.get("symbol") or "")
+            if base.upper() != wanted:
+                continue
+            if not same_company(name, q.get("longname") or q.get("shortname") or ""):
+                continue
+            pair = (q["exchange"], suffix)
+            found.add(pair)
+            votes.names.setdefault(pair, q.get("exchDisp") or "")
+        if found:
+            votes.answered[mic] += 1
+            votes.pairs[mic].update(found)
+
+
+def _ordered_in(code: str, word: str) -> bool:
+    """'DUS' in 'duesseldorf': same first letter, the rest in order."""
+    code, word = code.lower(), word.lower()
+    if not code or not word or code[0] != word[0]:
+        return False
+    it = iter(word)
+    return all(ch in it for ch in code)
+
+
+def names_match(pair: tuple[str, str], yahoo_name: str, venue: dict) -> bool:
+    """Does Yahoo's exchange (code, display name) name this venue?"""
+    words = set(_tokens(venue.get("name") or "")) | set(_tokens(venue.get("acronym") or ""))
+    words |= set(_tokens(venue.get("city") or ""))
+    words.add("".join(_tokens(venue.get("name") or "")))
+    words.discard("")
+    yahoo_words = set(_tokens(yahoo_name)) | {"".join(_tokens(yahoo_name))}
+    yahoo_words.discard("")
+    if any(difflib.SequenceMatcher(None, y, w).ratio() >= 0.8
+           for y in yahoo_words for w in words if len(y) >= 3 and len(w) >= 3):
+        return True
+    return any(_ordered_in(pair[0], w) for w in words)
+
+
+def suffix_of(mic: str, votes: YahooVotes, venue: dict) -> tuple[str, str] | None:
+    """The venue's (exchange, suffix): on at least half its answered samples
+    and, when several are, the only one whose name matches the venue."""
+    answered = votes.answered[mic]
+    if not answered:
+        return None
+    need = max(1, math.ceil(answered / 2))
+    candidates = [p for p, n in votes.pairs[mic].items() if n >= need]
+    if len(candidates) > 1:
+        candidates = [p for p in candidates
+                      if names_match(p, votes.names.get(p, ""), venue)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def yahoo_search(query: str, client: httpx.Client | None = None, pause_s: float = 1.0,
+                 retries: int = 3) -> list[dict]:
+    """Yahoo Finance's search quotes for a query; [] on failure."""
+    get = client.get if client is not None else httpx.get
+    for attempt in range(retries):
+        try:
+            resp = get(YAHOO_SEARCH_URL, params={"q": query, "quotesCount": 25,
+                                                 "newsCount": 0},
+                       headers=HTTP_HEADERS, timeout=20)
+            if resp.status_code == 429:
+                time.sleep(pause_s * 10 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            time.sleep(pause_s)
+            return resp.json().get("quotes") or []
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Yahoo search %r failed: %s", query, exc)
+            time.sleep(pause_s * (attempt + 1))
+    return []
+
+
+# ── the run ──────────────────────────────────────────────────────────────────
+
+def venue_listings(mic: str, codes: list[str], samples: Samples, k: int) -> list:
+    """Up to k of the venue's real-ticker listings, from its MIC and codes."""
+    out: list = []
+    for item in samples.mic_listings.get(mic, []) + [
+            x for c in codes for x in samples.code_listings.get(c, [])]:
+        if item not in out:
+            out.append(item)
+    return out[:k]
+
+
+def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable, *,  # pylint: disable=too-many-arguments,too-many-locals
+               batch: int = 100, yahoo_k: int = 6, yahoo_limit: int | None = None,
+               today: str | None = None) -> list[dict]:
+    """MapVenueCodes payloads: every venue with an answer, and every venue
+    that had one before (so it is cleared)."""
+    votes = probe_mics(samples, venues, figi, batch)
+    placed = {c for mic in votes.codes for c in codes_of(votes, mic)}
+    probe_codes(set(samples.code_listings) - placed, samples, venues, figi, votes,
+                batch=batch)
+
+    yv = YahooVotes()
+    asked = 0
+    codes = {mic: codes_of(votes, mic) for mic in venues}
+    for mic in sorted(venues, key=lambda m: -len(codes[m])):
+        listings = venue_listings(mic, codes[mic], samples, yahoo_k)
+        if not listings or (yahoo_limit is not None and asked >= yahoo_limit):
+            continue
+        ask_yahoo(mic, listings, search, yv)
+        asked += len(listings)
+
+    out = []
+    for mic, venue in sorted(venues.items()):
+        pair = suffix_of(mic, yv, venue)
+        had = bool(venue.get("codes")) or venue.get("suffix") is not None
+        if not codes[mic] and pair is None and not had:
+            continue
+        out.append(builders.map_venue_codes(
+            mic=mic, openfigi_codes=codes[mic],
+            yahoo_exchange=pair[0] if pair else None,
+            yahoo_suffix=pair[1] if pair else None,
+            openfigi_probes=votes.probes[mic], openfigi_answers=votes.answers[mic],
+            yahoo_probes=yv.probes[mic], yahoo_agreeing=yv.pairs[mic][pair] if pair else 0,
+            mapped_at=today or dt.date.today().isoformat()))
+    return out
+
+
+def emit(log, mappings: list[dict]) -> int:
+    """One batch, one MapVenueCodes per venue."""
+    with log.batch(uuid.uuid4(), producer=PRODUCER) as batch:
+        for m in mappings:
+            batch.upsert("MapVenueCodes", iri=f"{IRI_BASE}Venue/{m['mic']}",
+                         domain="venue", payload=m)
+    return len(mappings)
+
+
+def main(argv=None) -> int:  # pylint: disable=too-many-locals
+    """CLI entry point."""
+    # pylint: disable=import-outside-toplevel
+    global LAST_SUMMARY  # pylint: disable=global-statement
+    from src.etl.load_openfigi import _api_limits, query_openfigi
+
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the mapping as JSON lines; emit nothing")
+    parser.add_argument("--yahoo-limit", type=int, default=4000,
+                        help="ask Yahoo about at most this many listings")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    api_key = os.environ.get("OPENFIGI_API_KEY") or None
+    batch, pause = _api_limits(api_key)
+
+    def figi(payload):
+        time.sleep(pause)
+        return query_openfigi(payload, api_key)
+
+    driver = GraphDatabase.driver(
+        os.environ.get("NEO4J_URI", "bolt://neo4j:7687"),
+        auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", "")))
+    try:
+        with driver.session() as session:
+            venues = {r["mic"]: dict(r) for r in session.run(_VENUES)}
+            samples = sample_listings(dict(r) for r in session.run(_LISTINGS))
+    finally:
+        driver.close()
+    logger.info("%d venues; samples for %d MICs and %d exchange codes",
+                len(venues), len(samples.mic_isins), len(samples.code_listings))
+
+    with httpx.Client() as client:
+        mappings = map_venues(venues, samples, figi,
+                              lambda q: yahoo_search(q, client=client),
+                              batch=batch, yahoo_limit=args.yahoo_limit)
+    if args.dry_run:
+        for m in mappings:
+            print(json.dumps(m))
+    log = DryRunEventLog() if args.dry_run else EventLog.from_env()
+    try:
+        emitted = emit(log, mappings)
+    finally:
+        log.close()
+    coded = sum(1 for m in mappings if m["openfigi_codes"])
+    priced = sum(1 for m in mappings if m["yahoo_suffix"] is not None)
+    LAST_SUMMARY = (f"{emitted} venues mapped: {coded} with OpenFIGI codes, "
+                    f"{priced} with a Yahoo suffix" + (" (dry run)" if args.dry_run else ""))
+    logger.info("done: %s", LAST_SUMMARY)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

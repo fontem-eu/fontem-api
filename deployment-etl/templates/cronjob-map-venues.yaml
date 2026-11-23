@@ -1,0 +1,26 @@
+{{- /*
+  What OpenFIGI and Yahoo Finance call each trading venue
+  (src/etl/map_venues.py): asks OpenFIGI about listings' ISINs at their
+  venues' MICs, and Yahoo's search about their tickers, then emits one
+  MapVenueCodes per venue. Monthly on the 3rd, the day after etl-venues.
+  OpenFIGI's key is optional (the anonymous tier is slower).
+*/}}
+{{- $env := list (dict
+      "name" "OPENFIGI_API_KEY"
+      "valueFrom" (dict "secretKeyRef" (dict
+          "name" "openfigi-credentials"
+          "key" "api_key"
+          "optional" true))) -}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-map-venues"
+      "schedule"        "20 5 3 * *"
+      "module"          "src.etl.map_venues"
+      "args"            (list)
+      "deadlineSeconds" 14400
+      "cpuRequest"      "100m"
+      "cpuLimit"        "1"
+      "memRequest"      "512Mi"
+      "memLimit"        "1536Mi"
+      "extraEnv"        $env
+      "Values"          .Values
+      "Release"         .Release) -}}

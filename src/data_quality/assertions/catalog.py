@@ -354,6 +354,8 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-ftm-datasets": 912,
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
+    # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
+    "etl-map-venues": 840,
     "fontem-stats-sync-daily": 30,
     "fontem-stats-sync-weekly": 192,
 }
