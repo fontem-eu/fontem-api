@@ -200,7 +200,8 @@ def _profile(session, code: str) -> dict[str, Any]:
     return {
         "code": code, "iso2": iso2(code),
         "companies": companies,
-        "owned": {k: coverage[k] or 0 for k in ("owned", "register", "gleif", "foreign", "unknown")},
+        "owned": {k: coverage[k] or 0
+                  for k in ("owned", "register", "gleif", "foreign", "unknown")},
         "directed": directors,
         "groups": merge_groups(candidates, classes)[:GROUPS],
         "foreign_parents": [{**f, "iso2": iso2(f["country"])} for f in foreign],
