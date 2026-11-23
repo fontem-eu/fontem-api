@@ -149,3 +149,61 @@ def test_emit_sends_one_mapping_per_venue():
     assert mv.emit(log, mappings) == len(mappings)
     assert {c.args[0] for c in batch.upsert.call_args_list} == {"MapVenueCodes"}
     assert batch.upsert.call_args_list[0].kwargs["domain"] == "venue"
+
+
+# ── a venue's own companies, and one venue per Yahoo exchange ────────────────
+
+VIENNA = {"mic": "XWBO", "operating_mic": "XWBO", "name": "WIENER BOERSE AG",
+          "city": "WIEN", "iso2": "AT", "country": "AUT", "status": "ACTIVE"}
+
+
+def _vienna_samples():
+    return mv.sample_listings([
+        {"ticker": "SAN", "exchange": "AV", "isin": "ES0113900J37",
+         "name": "BANCO SANTANDER, S.A.", "country": "ESP"},
+        {"ticker": "EBS", "exchange": "AV", "isin": "AT0000652011",
+         "name": "Erste Group Bank AG", "country": "AUT"},
+        {"ticker": "ANDR", "exchange": "AV", "isin": "AT0000730007",
+         "name": "ANDRITZ AG", "country": "AUT"},
+    ])
+
+
+def test_a_venue_is_judged_by_its_own_country_s_companies():
+    """Asked about Santander's Vienna ticker, Yahoo answers with its Madrid
+    quote; Austria's own companies say Vienna is .VI."""
+    vienna_figi = {("ES0113900J37", "XWBO"): {"AV"}, ("AT0000652011", "XWBO"): {"AV"},
+                   ("AT0000730007", "XWBO"): {"AV"}}
+
+    def figi_(payload):
+        return [{"data": [{"exchCode": c}
+                          for c in vienna_figi.get((j["idValue"], j["micCode"]), ())]}
+                for j in payload]
+    answers = {"SAN": [_q("SAN.MC", "MCE", "Banco Santander, S.A.", "MCE")],
+               "EBS": [_q("EBS.VI", "VIE", "Erste Group Bank AG", "Vienna")],
+               "ANDR": [_q("ANDR.VI", "VIE", "Andritz AG", "Vienna")]}
+    mapped = mv.map_venues({"XWBO": VIENNA}, _vienna_samples(), figi_,
+                           lambda q: answers.get(q, []), today="2026-11-23")
+    assert (mapped[0]["yahoo_exchange"], mapped[0]["yahoo_suffix"]) == ("VIE", "VI")
+
+
+def test_a_yahoo_exchange_stays_with_the_venue_it_names():
+    """London's LSE quote is XLON's (acronym LSE), not Aquis' (same city)."""
+    venues = {
+        "XLON": {"mic": "XLON", "operating_mic": "XLON", "name": "LONDON STOCK EXCHANGE",
+                 "acronym": "LSE", "city": "LONDON"},
+        "AQSE": {"mic": "AQSE", "operating_mic": "AQXE", "name": "AQUIS STOCK EXCHANGE",
+                 "city": "LONDON"},
+    }
+    votes = mv.YahooVotes()
+    votes.names[("LSE", "L")] = "London"
+    kept = mv.one_venue_per_exchange({"XLON": ("LSE", "L"), "AQSE": ("LSE", "L")},
+                                     venues, votes)
+    assert kept == {"XLON": ("LSE", "L"), "AQSE": None}
+
+
+def test_segments_of_one_operator_share_its_yahoo_exchange():
+    venues = {"XMIL": {"mic": "XMIL", "operating_mic": "XMIL", "name": "BORSA ITALIANA"},
+              "MTAA": {"mic": "MTAA", "operating_mic": "XMIL", "name": "EURONEXT MILAN"}}
+    kept = mv.one_venue_per_exchange({"XMIL": ("MIL", "MI"), "MTAA": ("MIL", "MI")},
+                                     venues, mv.YahooVotes())
+    assert kept == {"XMIL": ("MIL", "MI"), "MTAA": ("MIL", "MI")}
