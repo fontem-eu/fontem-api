@@ -1292,9 +1292,12 @@ ASSERTIONS: list[Assertion] = [
         "pipeline.listing_unlinks_quiet", PIPELINE,
         "Few listing links withdrawn in the last week (<=500)",
         WARN, "sql",
-        # The job's own summary ("N links unlinked, ..."): entity_events has
-        # no index on event_type, and counting the events scans the log.
-        "SELECT coalesce(max(substring(summary from '^([0-9]+) links unlinked')::int), 0) "
+        # The job's own summary ("N links unlinked, M contradicting left for
+        # review"): entity_events has no index on event_type, and counting
+        # the events scans the log. A dry run's summary ends "(dry run)" and
+        # does not match: it emitted nothing.
+        "SELECT coalesce(max(substring(summary from "
+        "'^([0-9]+) links unlinked, [0-9]+ contradicting left for review$')::int), 0) "
         "AS n FROM events.etl_run WHERE cronjob_name = 'etl-unlink-foreign-listings' "
         "AND status = 'success' AND started_at > now() - interval '8 days'",
         le_threshold("n", 500, "links unlinked by a run"),

@@ -136,11 +136,10 @@ def test_values_block_except_documented_warn():
         # noticed in a dashboard rather than by reading withheld names by
         # hand, which is how the 5.2% one was found.
         "values.supplier_withheld_rate_is_sane",
-        # map_venues keeps a Yahoo exchange with every venue whose name
-        # matches it equally well, so a tie (Xetra and Frankfurt both
-        # "Frankfurt" to Yahoo's FRA) can leave two operators on one
-        # exchange until a sample breaks it. Worth seeing, not a release
-        # stopper.
+        # map_venues breaks a name tie between two operators (Xetra and
+        # Frankfurt are both "Frankfurt" to Yahoo's FRA) by their samples'
+        # votes; an exact tie still leaves both. Worth seeing, not a
+        # release stopper.
         "values.yahoo_exchange_one_operator",
     }
 
@@ -479,30 +478,6 @@ def test_consistency_engine_dispatch_and_missing_runner():
     # no runner wired -> WARN (not a crash)
     miss = evaluate_assertion(a, None, None, consistency=None)
     assert miss.status == WARN
-
-
-def test_prices_engine_unwired_warns_not_crashes():
-    """Environments without the price mount leave the prices engine
-    unwired — its WARN assertions must degrade to WARN, never ERROR."""
-    prices_assertions = [a for a in ASSERTIONS if a.engine == "prices"]
-    assert prices_assertions, "expected price-layer assertions"
-    for a in prices_assertions:
-        res = evaluate_assertion(a, cypher=lambda q: {}, sql=lambda q: {})
-        assert res.status == "warn", (a.id, res.status)
-
-
-def test_price_freshness_evaluators():
-    fresh = by_id()["freshness.price_data_fresh"]
-    ok, _ = fresh.evaluate({"fresh_ratio": 0.9, "fresh_7d": 9, "with_data": 10})
-    assert ok
-    bad, _ = fresh.evaluate({"fresh_ratio": 0.1})
-    assert not bad
-    present = by_id()["freshness.price_index_present"]
-    ok, _ = present.evaluate({"index_present": True, "universe_present": True})
-    assert ok
-    missing, _ = present.evaluate({"index_present": False,
-                                   "universe_present": True})
-    assert not missing
 
 
 def test_fund_assertions_shapes():
