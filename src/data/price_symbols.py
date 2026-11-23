@@ -47,8 +47,7 @@ class _FileMap:
     def __init__(self, path: str, build: Callable[[dict], dict],
                  read: Callable[[str], dict] = _read_json, recheck_s: float = 0.0) -> None:
         self._path = path
-        self._build = build
-        self._read = read
+        self._load = lambda: build(read(path))
         self._recheck_s = recheck_s
         self._checked: float | None = None
         self._mtime: float | None = None
@@ -68,7 +67,7 @@ class _FileMap:
             self._checked = time.monotonic()
             if mtime != self._mtime:
                 try:
-                    self._data = self._build(self._read(self._path))
+                    self._data = self._load()
                 except (OSError, ValueError):
                     self._data = {}
                 self._mtime = mtime
