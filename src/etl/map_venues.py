@@ -137,10 +137,16 @@ _LISTINGS = """
 MATCH (c)-[:LISTED_AS]->(l:Listing)
 WHERE (c:Company OR c:InvestmentFund) AND l.active <> false AND l.isin IS NOT NULL
 RETURN l.ticker AS ticker, l.mic AS mic, l.exchange AS exchange,
-       l.isin AS isin, c.name AS name, c.country AS country
+       l.isin AS isin, c.name AS name, c.country AS country,
+       c:InvestmentFund AS fund, l.security_type AS security_type
 """
 
 _YAHOO_TYPES = {"EQUITY", "ETF", "MUTUALFUND"}
+#: OpenFIGI security types of a company's own shares. Funds, ETPs and
+#: certificates outnumber shares on many venues (French mutual funds on
+#: Paris, Deka ETFs on Xetra) and Yahoo does not quote them under those
+#: tickers, so they make poor samples of what Yahoo calls a venue.
+_SHARE_TYPES = {None, "Common Stock", "REIT", "Preference", "Dutch Cert", "MLP"}
 _SUFFIX = re.compile(r"^[A-Z]{1,4}$")
 
 
@@ -175,6 +181,9 @@ class Samples:
     # mic or code -> [(ticker, isin, company name, company country alpha-3)]
     mic_listings: dict = field(default_factory=dict)
     code_listings: dict = field(default_factory=dict)
+    # the same, companies' shares only: what Yahoo is asked about
+    mic_shares: dict = field(default_factory=dict)
+    code_shares: dict = field(default_factory=dict)
 
 
 def sample_listings(rows: Iterable[dict], k: int = 6, seed: int = 2026,
@@ -184,20 +193,26 @@ def sample_listings(rows: Iterable[dict], k: int = 6, seed: int = 2026,
     country's companies can be picked from it. A ticker that is its ISIN
     names no symbol."""
     rng = random.Random(seed)
-    mic_isins, mic_listings, code_listings = (_Reservoir(k, rng), _Reservoir(pool, rng),
-                                              _Reservoir(pool, rng))
+    mic_isins = _Reservoir(k, rng)
+    pools = {name: _Reservoir(pool, rng)
+             for name in ("mic_listings", "code_listings", "mic_shares", "code_shares")}
     for row in rows:
         ticker, isin = (row.get("ticker") or "").strip(), row["isin"]
         real = bool(ticker) and ticker != isin
+        share = not row.get("fund") and row.get("security_type") in _SHARE_TYPES
         listing = (ticker, isin, row.get("name") or "", row.get("country"))
         if row.get("mic"):
             mic_isins.offer(row["mic"], isin)
             if real:
-                mic_listings.offer(row["mic"], listing)
+                pools["mic_listings"].offer(row["mic"], listing)
+                if share:
+                    pools["mic_shares"].offer(row["mic"], listing)
         if row.get("exchange") and real:
-            code_listings.offer(row["exchange"], listing)
-    return Samples(dict(mic_isins.items), dict(mic_listings.items),
-                   dict(code_listings.items))
+            pools["code_listings"].offer(row["exchange"], listing)
+            if share:
+                pools["code_shares"].offer(row["exchange"], listing)
+    return Samples(dict(mic_isins.items),
+                   **{name: dict(r.items) for name, r in pools.items()})
 
 
 # ── OpenFIGI: codes per MIC ──────────────────────────────────────────────────
@@ -468,7 +483,7 @@ def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
 def _domestic_isins(samples: Samples, iso2_of: dict, per_country: int) -> dict:
     """Up to per_country ISINs of each country's companies, issued there."""
     isins: dict = defaultdict(list)
-    for items in list(samples.mic_listings.values()) + list(samples.code_listings.values()):
+    for items in list(samples.mic_shares.values()) + list(samples.code_shares.values()):
         for _t, isin, _n, country in items:
             mine = isins[country]
             if (country in iso2_of and isin[:2] == iso2_of[country]
@@ -499,15 +514,19 @@ def _yahoo_homes(isins: list, search: Callable, by_exchange: dict, venues: dict,
 
 def venue_listings(mic: str, codes: list[str], samples: Samples, k: int,
                    country: str | None = None) -> list:
-    """Up to k of the venue's real-ticker listings, from its MIC and codes:
-    only its own country's companies when it has two or more of them."""
+    """Up to k of the venue's companies' shares, its MIC's and each code's
+    in turn (London's LN alongside its currency lines' codes): only its own
+    country's companies when it has two or more of them."""
+    pools = [samples.mic_shares.get(mic, [])] + [samples.code_shares.get(c, [])
+                                                  for c in codes]
+    if sum(1 for pool in pools for item in pool if country and item[3] == country) >= 2:
+        pools = [[item for item in pool if item[3] == country] for pool in pools]
     out: list = []
-    for item in samples.mic_listings.get(mic, []) + [
-            x for c in codes for x in samples.code_listings.get(c, [])]:
-        if item not in out:
-            out.append(item)
-    domestic = [item for item in out if country and item[3] == country]
-    return (domestic if len(domestic) >= 2 else out)[:k]
+    for i in range(max((len(p) for p in pools), default=0)):
+        for pool in pools:
+            if i < len(pool) and pool[i] not in out:
+                out.append(pool[i])
+    return out[:k]
 
 
 def one_venue_per_exchange(pairs: dict, venues: dict, votes: "YahooVotes") -> dict:
