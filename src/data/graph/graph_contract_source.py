@@ -72,6 +72,12 @@ _PUBLICATION_NUMBER = re.compile(r"\d+-\d{4}")
 #: the values.cohesion_no_unnamed_collapse assertion.
 UNNAMED_BENEFICIARY_NAMES = ("nan", "", "n/a", "none", "null", "-")
 
+#: A company's eu-cohesion grants across its identity class, each once;
+#: other members only when named (see UNNAMED_BENEFICIARY_NAMES).
+_COHESION_OF_CLASS = identity_class("Company", "gmr_id") + (
+    "WITH me WHERE me.gmr_id = $gid OR NOT toLower(trim(coalesce(me.name, ''))) IN $unnamed "
+    "MATCH (me)<-[:FILED_BY]-(d:Disclosure {system: 'eu-cohesion'}) WITH DISTINCT d ")
+
 #: Kohesio's own page for a project. A cohesion disclosure_id IS the
 #: project's Kohesio QID; Kohesio serves every EU language under its
 #: two-letter prefix.
@@ -452,7 +458,9 @@ class GraphContractSource(ContractDataSource):
         """EU cohesion (Kohesio) grants attained by a company — the
         eu-cohesion disclosures FILED_BY it, with the EU contribution, fund,
         programme and dates. Mirrors get_company_contracts on the funding
-        side. Unnamed-beneficiary 'nan' nodes are excluded."""
+        side, across the identity class as that does, so an authority twin's
+        page lists the grants of all its company records (fontem/gitops#765).
+        An unnamed 'nan' node (one holds 25,007) is never pulled in."""
         with self._neo4j.session() as session:
             company = session.run(
                 "MATCH (c:Company {gmr_id: $gid}) "
@@ -463,11 +471,8 @@ class GraphContractSource(ContractDataSource):
                 return {"gmr_id": gmr_id, "grants": [], "grant_count": 0,
                         "total_eu_contribution": 0}
             rows = session.run(
-                "MATCH (:Company {gmr_id: $gid})<-[:FILED_BY]-"
-                "(d:Disclosure {system:'eu-cohesion'}) "
-                # The key /cohesion-grants/{disclosure_id} takes, so a row
-                # can link to its grant page.
-                "RETURN d.disclosure_id AS disclosure_id, "
+                # disclosure_id is the key of the grant's own page.
+                _COHESION_OF_CLASS + "RETURN d.disclosure_id AS disclosure_id, "
                 f"  {contract_title_expr('d', lang)} AS title, "
                 f"  {title_original_expr('d', lang)} AS title_original, "
                 "  d.detail_eu_contribution AS eu_contribution, "
@@ -478,14 +483,12 @@ class GraphContractSource(ContractDataSource):
                 "  d.detail_nuts_code AS nuts, d.year AS year "
                 "ORDER BY coalesce(d.detail_start_date, toString(d.year)) DESC "
                 "LIMIT $limit",
-                gid=gmr_id, limit=limit,
+                gid=gmr_id, limit=limit, unnamed=list(UNNAMED_BENEFICIARY_NAMES),
             ).data()
             summary = session.run(
-                "MATCH (:Company {gmr_id: $gid})<-[:FILED_BY]-"
-                "(d:Disclosure {system:'eu-cohesion'}) "
-                "RETURN count(d) AS grant_count, "
+                _COHESION_OF_CLASS + "RETURN count(d) AS grant_count, "
                 "  sum(coalesce(d.detail_eu_contribution, 0)) AS total_eu",
-                gid=gmr_id,
+                gid=gmr_id, unnamed=list(UNNAMED_BENEFICIARY_NAMES),
             ).single()
         return {
             "gmr_id": gmr_id, "name": company["name"],

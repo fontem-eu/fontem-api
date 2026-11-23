@@ -21,6 +21,7 @@ from src.analysis.person_data_source import PersonDataSource
 from src.api import graph_schema
 from src.api.lang import authority_name_expr, safe_lang
 from src.api.listed_companies import ListedCompanies
+from src.data.graph.authority_ensemble import company_side
 from src.data.graph.identity import authority_twin
 from src.data.graph.wikidata_link import linked_qid
 from src.data.graph.neo4j_client import Neo4jClient
@@ -273,12 +274,20 @@ def authority_profile(
     source: FromDishka[ContractDataSource],
     neo4j: FromDishka[Neo4jClient],
 ):
-    """Authority profile with spending summary."""
+    """Authority profile with spending summary, and, for a body that is
+    also a company, ``as_company``: its company records, the contracts
+    they won (count and value, each contract once), Recovery Fund
+    receipts, listings, owners and holdings. Null for other authorities."""
     contracts = source.get_authority_contracts(
         authority_id, years=5, limit=5, lang=safe_lang(lang),
     )
     with neo4j.session() as session:
         wikidata_qid = linked_qid(session, "Authority", authority_id)
+        as_company = company_side(session, authority_id)
+        if wikidata_qid is None and as_company:
+            # The item may be linked from the company record only (a
+            # register number is what links it, and TED carries none).
+            wikidata_qid = linked_qid(session, "Company", as_company["gmr_id"])
     return {
         "authority_id": authority_id,
         "authority_name": contracts.get("authority_name"),
@@ -289,6 +298,11 @@ def authority_profile(
         "recent_contracts": contracts.get("contracts", [])[:5],
         # The Wikidata item this authority is; facts at /wikidata/{qid}.
         "wikidata_qid": wikidata_qid,
+        # Set when the authority is one body with :Company records (SAME_AS
+        # across the labels, fontem/gitops#765): what it did as a company,
+        # contracts won first. The company page redirects here, so this is
+        # the only page that shows a mainly-supplier body's wins.
+        "as_company": as_company,
     }
 
 
