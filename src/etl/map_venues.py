@@ -15,7 +15,15 @@ MapVenueCodes per venue (:Venue, from load_venues):
    about the instrument there, not a vote, and one MIC can have several
    (Nasdaq's tiers).
 
-2. Yahoo exchange and suffix. Yahoo's search, asked for a venue's listing
+2. Yahoo exchange and suffix. Asked by ISIN, Yahoo's search answers with
+   the company's main quote; it is this venue's when its symbol is the
+   listing's ticker and Yahoo's exchange name matches the venue (Poxel's
+   ISIN: POXEL.PA on PAR, Euronext Paris). That settles a venue where its
+   own companies are at home (Paris, NYSE, Tokyo), and asking by ISIN
+   leaves no doubt about the company (Yahoo's search for "AI" lists C3.ai
+   long before Air Liquide). A venue where they are not (a German regional
+   exchange, where the main quote is Xetra's) is settled by ticker:
+   Yahoo's search, asked for a venue's listing
    ticker, answers with that ticker's quotes on several exchanges. Quotes
    whose symbol is the ticker and whose company name starts like the
    listing company's count as votes for their (exchange, suffix). The
@@ -298,29 +306,66 @@ class YahooVotes:
     answered: Counter = field(default_factory=Counter)
     pairs: dict = field(default_factory=lambda: defaultdict(Counter))
     names: dict = field(default_factory=dict)   # (exchange, suffix) -> Yahoo's name
+    by_isin: dict = field(default_factory=lambda: defaultdict(Counter))
 
 
-def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes) -> None:
-    """Search each listing's ticker; vote for the (exchange, suffix) of the
-    quotes that are that ticker of that company."""
-    for ticker, _isin, name, _country in listings:
+def main_quote(quotes) -> dict | None:
+    """The first share, fund or ETF quote of a search answer."""
+    for q in quotes or []:
+        if q.get("quoteType") in _YAHOO_TYPES and q.get("exchange") and q.get("symbol"):
+            return q
+    return None
+
+
+def _isin_vote(ticker: str, isin: str, search: Callable, venue: dict) -> tuple | None:
+    """The venue's (exchange, suffix) by the company's main quote, when that
+    quote is the listing's ticker on an exchange named like the venue."""
+    q = main_quote(search(isin))
+    if q is None:
+        return None
+    base, suffix = split_symbol(q["symbol"])
+    pair = (q["exchange"], suffix)
+    if base.upper() != yahoo_ticker(ticker) or not names_match(
+            pair, q.get("exchDisp") or "", venue):
+        return None
+    return pair, q.get("exchDisp") or ""
+
+
+def ask_yahoo(mic: str, listings: list, search: Callable, votes: YahooVotes,  # pylint: disable=too-many-arguments
+              venue: dict | None = None) -> None:
+    """Per listing: the company's main quote by ISIN when it is this venue's;
+    else search its ticker and vote for the (exchange, suffix) of the quotes
+    that are that ticker of that company."""
+    for ticker, isin, name, _country in listings:
         votes.probes[mic] += 1
-        wanted = yahoo_ticker(ticker)
-        found = set()
-        for q in search(wanted) or []:
-            if q.get("quoteType") not in _YAHOO_TYPES or not q.get("exchange"):
-                continue
-            base, suffix = split_symbol(q.get("symbol") or "")
-            if base.upper() != wanted:
-                continue
-            if not same_company(name, q.get("longname") or q.get("shortname") or ""):
-                continue
-            pair = (q["exchange"], suffix)
-            found.add(pair)
-            votes.names.setdefault(pair, q.get("exchDisp") or "")
+        by_isin = _isin_vote(ticker, isin, search, venue or {}) if venue is not None else None
+        if by_isin is not None:
+            votes.by_isin[mic][by_isin[0]] += 1
+            votes.names.setdefault(by_isin[0], by_isin[1])
+            continue
+        found = _ticker_pairs(ticker, name, search, votes.names)
         if found:
             votes.answered[mic] += 1
             votes.pairs[mic].update(found)
+
+
+def _ticker_pairs(ticker: str, name: str, search: Callable, names: dict) -> set:
+    """The (exchange, suffix) of each quote Yahoo's ticker search gives that
+    is this ticker of this company; Yahoo's exchange names into names."""
+    wanted = yahoo_ticker(ticker)
+    found = set()
+    for q in search(wanted) or []:
+        if q.get("quoteType") not in _YAHOO_TYPES or not q.get("exchange"):
+            continue
+        base, suffix = split_symbol(q.get("symbol") or "")
+        if base.upper() != wanted:
+            continue
+        if not same_company(name, q.get("longname") or q.get("shortname") or ""):
+            continue
+        pair = (q["exchange"], suffix)
+        found.add(pair)
+        names.setdefault(pair, q.get("exchDisp") or "")
+    return found
 
 
 def _ordered_in(code: str, word: str) -> bool:
@@ -358,8 +403,12 @@ def names_match(pair: tuple[str, str], yahoo_name: str, venue: dict) -> bool:
 
 
 def suffix_of(mic: str, votes: YahooVotes, venue: dict) -> tuple[str, str] | None:
-    """The venue's (exchange, suffix): on at least half its answered samples
-    and, when several are, the only one whose name matches the venue."""
+    """The venue's (exchange, suffix): the one its companies' main quotes
+    name most, else by ticker: on at least half its answered samples and,
+    when several are, the only one whose name matches the venue."""
+    ranked = votes.by_isin[mic].most_common(2)
+    if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
+        return ranked[0][0]
     answered = votes.answered[mic]
     if not answered:
         return None
@@ -481,11 +530,24 @@ def one_venue_per_exchange(pairs: dict, venues: dict, votes: "YahooVotes") -> di
     return out
 
 
+def _once_per_query(search: Callable) -> Callable:
+    """search, asking Yahoo once per query: the home shares ask by the same
+    ISINs the venues' samples did."""
+    answers: dict = {}
+
+    def cached(query):
+        if query not in answers:
+            answers[query] = search(query)
+        return answers[query]
+    return cached
+
+
 def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable, *,  # pylint: disable=too-many-arguments,too-many-locals
                batch: int = 100, yahoo_k: int = 6, yahoo_limit: int | None = None,
                today: str | None = None) -> list[dict]:
     """MapVenueCodes payloads: every venue with an answer, and every venue
     that had one before (so it is cleared)."""
+    search = _once_per_query(search)
     votes = probe_mics(samples, venues, figi, batch)
     placed = {c for mic in votes.codes for c in codes_of(votes, mic)}
     probe_codes(set(samples.code_listings) - placed, samples, venues, figi, votes,
@@ -499,7 +561,7 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
                                   venues[mic].get("country"))
         if not listings or (yahoo_limit is not None and asked >= yahoo_limit):
             continue
-        ask_yahoo(mic, listings, search, yv)
+        ask_yahoo(mic, listings, search, yv, venues[mic])
         asked += len(listings)
 
     pairs = one_venue_per_exchange(
@@ -516,7 +578,8 @@ def map_venues(venues: dict, samples: Samples, figi: Callable, search: Callable,
             yahoo_exchange=pair[0] if pair else None,
             yahoo_suffix=pair[1] if pair else None,
             openfigi_probes=votes.probes[mic], openfigi_answers=votes.answers[mic],
-            yahoo_probes=yv.probes[mic], yahoo_agreeing=yv.pairs[mic][pair] if pair else 0,
+            yahoo_probes=yv.probes[mic],
+            yahoo_agreeing=(yv.pairs[mic][pair] + yv.by_isin[mic][pair]) if pair else 0,
             yahoo_home_share=shares.get(mic, (None, 0))[0],
             yahoo_home_probes=shares.get(mic, (None, 0))[1],
             mapped_at=today or dt.date.today().isoformat()))
