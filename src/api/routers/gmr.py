@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.gmr_long import GMRLong
 from src.analysis.gmr_short import GMRShort
-from src.api.di import resolve_company_id
+from src.api.di import normalize_company_id, resolve_company_id
 from src.data.graph.neo4j_client import Neo4jClient
 from src.api.schemas.gmr_long import (
     GMRLongResponse,
@@ -72,7 +72,7 @@ def gmr_long(
     neo4j: FromDishka[Neo4jClient],
 ) -> GMRLongResponse:
     """Run the GMR long-term value-investing screen for a given ticker."""
-    ticker = ticker.upper()
+    ticker = normalize_company_id(ticker)
     company_info = resolve_company_id(ticker, neo4j)
 
     try:
@@ -189,7 +189,7 @@ def gmr_short(
     neo4j: FromDishka[Neo4jClient],
 ) -> GMRShortResponse:
     """Run the GMR short-term swing-trading screen for a given ticker."""
-    ticker = ticker.upper()
+    ticker = normalize_company_id(ticker)
     company_info = resolve_company_id(ticker, neo4j)
 
     try:
