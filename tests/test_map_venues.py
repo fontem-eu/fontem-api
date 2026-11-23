@@ -296,3 +296,25 @@ def test_each_of_a_venue_s_codes_is_sampled_in_turn():
                  "name": "BIG YELLOW GROUP PLC", "country": "GBR"})
     chosen = mv.venue_listings("XLON", ["E1", "LN"], mv.sample_listings(rows), 6, "GBR")
     assert "BYG" in [t for t, *_ in chosen]
+
+
+
+def test_a_country_s_home_is_judged_by_its_companies_shares_not_its_funds():
+    """German ETFs' main quotes are not where German companies are at home."""
+    venues = {
+        "XETR": {"mic": "XETR", "operating_mic": "XETR", "name": "XETRA", "iso2": "DE",
+                 "country": "DEU"},
+        "XMUN": {"mic": "XMUN", "operating_mic": "XMUN", "name": "BOERSE MUENCHEN",
+                 "iso2": "DE", "country": "DEU"},
+    }
+    samples = mv.sample_listings([
+        {"ticker": "EXHG", "exchange": "GM", "isin": "DE000A2QP4A8", "fund": True,
+         "name": "iShares STOXX Europe 600 Automobiles", "country": "DEU"},
+        {"ticker": "SIE", "exchange": "GY", "isin": "DE0007236101", "name": "SIEMENS AG",
+         "country": "DEU", "security_type": "Common Stock"},
+    ])
+    by_isin = {"DE000A2QP4A8": [_q("EXHG.MU", "MUN", "iShares", "Munich")],
+               "DE0007236101": [_q("SIE.DE", "GER", "Siemens AG", "XETRA")]}
+    shares = mv.home_shares(venues, {"XETR": ("GER", "DE"), "XMUN": ("MUN", "MU")},
+                            samples, lambda q: by_isin.get(q, []))
+    assert shares == {"XETR": (1.0, 1), "XMUN": (0.0, 1)}

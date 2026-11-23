@@ -483,7 +483,7 @@ def home_shares(venues: dict, pairs: dict, samples: Samples, search: Callable,
 def _domestic_isins(samples: Samples, iso2_of: dict, per_country: int) -> dict:
     """Up to per_country ISINs of each country's companies, issued there."""
     isins: dict = defaultdict(list)
-    for items in list(samples.mic_listings.values()) + list(samples.code_listings.values()):
+    for items in list(samples.mic_shares.values()) + list(samples.code_shares.values()):
         for _t, isin, _n, country in items:
             mine = isins[country]
             if (country in iso2_of and isin[:2] == iso2_of[country]
