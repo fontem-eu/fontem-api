@@ -537,22 +537,35 @@ def venue_listings(mic: str, codes: list[str], samples: Samples, k: int,
 
 def one_venue_per_exchange(pairs: dict, venues: dict, votes: "YahooVotes") -> dict:
     """A Yahoo exchange claimed by several venues (other than segments of one
-    operator) stays with the ones whose name it matches best."""
+    operator) stays with the ones whose name it matches best and, among
+    those, with the operator whose samples Yahoo answered there most often:
+    Tokyo's JPX is the Japan Exchange's, not Fukuoka's or Sapporo's, whose
+    few listings are the same companies' Tokyo quotes."""
     claims: dict = defaultdict(list)
     for mic, pair in pairs.items():
         if pair is not None:
             claims[pair[0]].append(mic)
     out = dict(pairs)
     for mics in claims.values():
-        if len({venues[m].get("operating_mic") or m for m in mics}) < 2:
+        if len({_operator(venues, m) for m in mics}) < 2:
             continue
         scores = {m: name_score(pairs[m], votes.names.get(pairs[m], ""), venues[m])
                   for m in mics}
         best = max(scores.values())
+        kept = [m for m in mics if best > 0 and scores[m] == best]
+        agreeing = Counter()
+        for m in kept:
+            agreeing[_operator(venues, m)] += (votes.pairs[m][pairs[m]]
+                                               + votes.by_isin[m][pairs[m]])
+        top = max(agreeing.values(), default=0)
         for m in mics:
-            if scores[m] < best or best == 0:
+            if m not in kept or agreeing[_operator(venues, m)] < top:
                 out[m] = None
     return out
+
+
+def _operator(venues: dict, mic: str) -> str:
+    return venues[mic].get("operating_mic") or mic
 
 
 def _once_per_query(search: Callable) -> Callable:

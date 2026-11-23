@@ -356,6 +356,8 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
     "etl-map-venues": 840,
+    # Weekly (Mondays, after etl-openfigi): links to other issuers' listings.
+    "etl-unlink-foreign-listings": 192,
     "fontem-stats-sync-daily": 30,
     "fontem-stats-sync-weekly": 192,
 }
@@ -1214,6 +1216,94 @@ ASSERTIONS: list[Assertion] = [
         "On 2026-11-23 the 373,253 listings with a MIC used 155 MICs, all "
         "in the list. A MIC the list does not have is a producer writing "
         "something else (an exchange code) into the field.",
+    ),
+
+    # ---- Venues' Yahoo mapping (map_venues) and the listings it prices ----
+    # The first run (2026-11-23) mapped 165 venues, 67 with a Yahoo suffix.
+    # Yahoo or OpenFIGI changing what they answer would take venues out of
+    # the price layer silently: these hold the mapping to what it was.
+    Assertion(
+        "coverage.venues_yahoo_mapped", COVERAGE,
+        "At least 50 trading venues have a Yahoo suffix",
+        WARN, "cypher",
+        "MATCH (v:Venue) WHERE v.yahoo_suffix IS NOT NULL RETURN count(v) AS found",
+        at_least("found", 50, "venues with a Yahoo suffix"),
+        "67 on 2026-11-23. Fewer means map_venues lost answers (Yahoo's or "
+        "OpenFIGI's API changed, or the run failed half-way); every listing on "
+        "a venue that lost its suffix drops out of the price universe.",
+    ),
+    Assertion(
+        "values.venue_yahoo_codes_consistent", VALUES,
+        "A venue's Yahoo-quoted codes are among its OpenFIGI codes",
+        BLOCK, "cypher",
+        "MATCH (v:Venue) WHERE v.yahoo_codes IS NOT NULL "
+        "AND any(c IN v.yahoo_codes WHERE NOT c IN coalesce(v.openfigi_codes, [])) "
+        "RETURN count(v) AS violations, "
+        "reduce(s = '', m IN collect(v.mic)[..20] | "
+        "s + CASE s WHEN '' THEN '' ELSE ', ' END + m) AS detail",
+        zero_with_detail("venues with Yahoo codes that are not theirs"),
+        "map_venues confirms only codes it found on the venue, so a confirmed code "
+        "outside openfigi_codes means the producer and the sink disagree about the "
+        "fields; the export would price listings under a code the venue does not have.",
+    ),
+    Assertion(
+        "values.yahoo_exchange_one_operator", VALUES,
+        "Each Yahoo exchange belongs to one venue operator",
+        WARN, "cypher",
+        "MATCH (v:Venue) WHERE v.yahoo_exchange IS NOT NULL "
+        "WITH v.yahoo_exchange AS ex, collect(DISTINCT coalesce(v.operating_mic, v.mic)) AS ops "
+        "WHERE size(ops) > 1 "
+        "RETURN count(*) AS violations, "
+        "reduce(s = '', x IN collect(ex + ' ' + reduce(t = '', o IN ops | t + o + '/'))[..10] | "
+        "s + CASE s WHEN '' THEN '' ELSE ', ' END + x) AS detail",
+        zero_with_detail("Yahoo exchanges claimed by several operators"),
+        "map_venues gives a Yahoo exchange to the venue whose name it matches best. "
+        "Two operators with one exchange is the cross-listing trap (Vienna answered "
+        "with Madrid's quotes; trading platforms with London's).",
+    ),
+    Assertion(
+        "golden.venue_yahoo_suffixes", GOLDEN,
+        "London, Paris, Xetra, NYSE and Lisbon have their Yahoo suffixes",
+        WARN, "cypher",
+        "MATCH (v:Venue) WHERE [v.mic, v.yahoo_suffix] IN "
+        "[['XLON', 'L'], ['XPAR', 'PA'], ['XETR', 'DE'], ['XNYS', ''], ['XLIS', 'LS']] "
+        "RETURN count(v) AS found",
+        at_least("found", 5, "of 5 known venue suffixes"),
+        "Canary for the venue mapping: Yahoo quotes London as .L, Paris .PA, Xetra "
+        ".DE, NYSE bare and Lisbon .LS. One missing means a major market's listings "
+        "lost their prices.",
+    ),
+    Assertion(
+        "pipeline.universe_home_in_own_country", PIPELINE,
+        "Most priced entities have their home listing in their own country (>=85%)",
+        WARN, "prices",
+        "universe_home_own_country_ratio",
+        lambda row: (
+            row.get("universe_home_own_country_ratio") is None
+            or float(row["universe_home_own_country_ratio"]) >= 0.85,
+            f"universe_home_own_country_ratio={row.get('universe_home_own_country_ratio')} "
+            f"({row.get('universe_home_own_country')} of {row.get('universe_symbols')})",
+        ),
+        "93% on 2026-11-23 (21,085 of 22,540). A home market's venue losing its "
+        "Yahoo suffix moves its companies' price to a foreign line (Mota-Engil to "
+        "Budapest in the first calibration).",
+    ),
+    Assertion(
+        "pipeline.listing_unlinks_quiet", PIPELINE,
+        "Few listing links withdrawn in the last week (<=500)",
+        WARN, "sql",
+        # The job's own summary ("N links unlinked, M contradicting left for
+        # review"): entity_events has no index on event_type, and counting
+        # the events scans the log. A dry run's summary ends "(dry run)" and
+        # does not match: it emitted nothing.
+        "SELECT coalesce(max(substring(summary from "
+        "'^([0-9]+) links unlinked, [0-9]+ contradicting left for review$')::int), 0) "
+        "AS n FROM events.etl_run WHERE cronjob_name = 'etl-unlink-foreign-listings' "
+        "AND status = 'success' AND started_at > now() - interval '8 days'",
+        le_threshold("n", 500, "links unlinked by a run"),
+        "unlink_foreign_listings withdrew 16,170 wrong links once (2026-11-23). "
+        "load_openfigi no longer asks about other issuers' ISINs, so a week's "
+        "unlinks should be a handful; hundreds mean the loader regressed.",
     ),
 
     # ---- EU Recovery Fund top-100 recipients (load_rrf_recipients) ---------

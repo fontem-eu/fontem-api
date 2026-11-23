@@ -88,3 +88,29 @@ def test_stats_without_export_counts_say_so(tmp_path: Path):
     stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
     assert stats["universe_entities"] is None
     assert stats["universe_skipped_ratio"] is None
+
+
+def test_stats_say_how_many_priced_entities_are_at_home(tmp_path: Path):
+    """The export since 2026-11-23 picks a home listing; its share in the
+    entity's own country falls when a home market loses its Yahoo suffix."""
+    _write(tmp_path, universe={"g1": {"ticker": "4IG.BD"}})
+    (tmp_path / "universe_graph.stats.json").write_text(json.dumps({
+        "entities": 41146, "symbols": 22540, "listings": 68355,
+        "home_in_own_country": 21085, "skipped_no_mappable_venue": 17324,
+    }), encoding="utf-8")
+    stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
+    assert stats["universe_listings"] == 68355
+    assert stats["universe_home_own_country_ratio"] == 0.935
+
+
+def test_stats_count_the_listing_symbols_the_fetcher_has_reached(tmp_path: Path):
+    _write(tmp_path, universe={
+        "g1": {"ticker": "4IG.BD", "listings": [
+            {"symbol": "4IG.BD", "home": True}, {"symbol": "4IG.F"}, {"symbol": "4IG.SG"}]},
+        "g2": {"ticker": "DEAD.L", "listings": [{"symbol": "DEAD.L", "home": True}]},
+    })
+    stats = get_price_stats(str(tmp_path), today=date(2026, 7, 4))
+    # the index knows 4IG.BD (prices) and DEAD.L (no data); 4IG.F/.SG not yet
+    assert (stats["listing_symbols"], stats["listing_symbols_started"],
+            stats["listing_symbols_with_data"]) == (4, 2, 1)
+    assert stats["listing_started_ratio"] == 0.5
