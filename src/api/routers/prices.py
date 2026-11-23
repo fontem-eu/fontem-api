@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException, Query
@@ -94,11 +95,10 @@ def get_prices(
         default="1y",
         description="Look-back period: 1m, 6m, 1y, 3y, 5y, all",
     ),
-    symbol: str | None = Query(
-        default=None,
+    symbol: Annotated[str | None, Query(
         description="With a gmr_id: one of the company's listing symbols "
                     "(GET /{gmr_id}/listings); default its home listing",
-    ),
+    )] = None,
     *,
     data_source: FromDishka[FinancialDataSource],
 ) -> PricesResponse:
@@ -176,7 +176,6 @@ def _last_close(data_source: FinancialDataSource, symbol: str) -> tuple[float | 
 
 @router.get(
     "/{gmr_id}/listings",
-    response_model=ListingsResponse,
     response_model_exclude_none=True,
     responses={404: {"description": "Not a gmr_id, or a company with no listing with prices."}},
     summary="A company's listings with prices",
