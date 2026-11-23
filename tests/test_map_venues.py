@@ -227,3 +227,44 @@ def test_a_country_s_home_venue_is_the_one_yahoo_answers_its_isins_on():
     shares = mv.home_shares(venues, {"XETR": ("GER", "DE"), "XBER": ("BER", "BE")},
                             samples, lambda q: by_isin.get(q, []))
     assert shares == {"XETR": (1.0, 2), "XBER": (0.0, 2)}
+
+
+# ── by ISIN first: the company's main quote, when it is the venue's ──────────
+
+def _one_venue(venue, rows, figi_answers, yahoo_answers):
+    def figi_(payload):
+        return [{"data": [{"exchCode": c}
+                          for c in figi_answers.get((j["idValue"], j["micCode"]), ())]}
+                for j in payload]
+    return mv.map_venues({venue["mic"]: venue}, mv.sample_listings(rows), figi_,
+                         lambda q: yahoo_answers.get(q, []), today="2026-11-23")[0]
+
+
+def test_a_venue_is_settled_by_its_companies_main_quotes():
+    """Yahoo's search for "AI" lists C3.ai; Air Liquide's ISIN answers AI.PA."""
+    paris = {"mic": "XPAR", "operating_mic": "XPAR", "name": "EURONEXT - EURONEXT PARIS",
+             "city": "PARIS", "iso2": "FR", "country": "FRA", "status": "ACTIVE"}
+    rows = [{"ticker": "AI", "exchange": "FP", "isin": "FR0000120073",
+             "name": "L'AIR LIQUIDE SOCIETE ANONYME", "country": "FRA"},
+            {"ticker": "POXEL", "exchange": "FP", "isin": "FR0012432516",
+             "name": "POXEL", "country": "FRA"}]
+    yahoo = {"AI": [_q("AI", "NYQ", "C3.ai, Inc.", "NYSE")],
+             "FR0000120073": [_q("AI.PA", "PAR", "L'Air Liquide S.A.", "Paris")],
+             "FR0012432516": [_q("POXEL.PA", "PAR", "Poxel S.A.", "Paris")]}
+    mapped = _one_venue(paris, rows, {("FR0000120073", "XPAR"): {"FP"}}, yahoo)
+    assert (mapped["yahoo_exchange"], mapped["yahoo_suffix"]) == ("PAR", "PA")
+    assert mapped["yahoo_agreeing"] == 2
+
+
+def test_a_secondary_venue_ignores_the_main_quote_and_asks_by_ticker():
+    """Siemens' main quote is Xetra's SIE.DE, same ticker as Duesseldorf's;
+    the exchange is not Duesseldorf, so its ticker decides: SIE.DU."""
+    dus = {"mic": "XDUS", "operating_mic": "XDUS", "name": "BOERSE DUESSELDORF",
+           "city": "DUESSELDORF", "iso2": "DE", "country": "DEU", "status": "ACTIVE"}
+    rows = [{"ticker": "SIE", "exchange": "GD", "isin": "DE0007236101",
+             "name": "SIEMENS AG", "country": "DEU"}]
+    yahoo = {"DE0007236101": [_q("SIE.DE", "GER", "Siemens AG", "XETRA")],
+             "SIE": [_q("SIE.DE", "GER", "Siemens AG", "XETRA"),
+                     _q("SIE.DU", "DUS", "Siemens AG", "Dusseldorf Stock Exchange")]}
+    mapped = _one_venue(dus, rows, {("DE0007236101", "XDUS"): {"GD"}}, yahoo)
+    assert (mapped["yahoo_exchange"], mapped["yahoo_suffix"]) == ("DUS", "DU")
