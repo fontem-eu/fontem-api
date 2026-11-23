@@ -168,6 +168,14 @@ class DataSourceProvider(Provider):
         return IpToCountryService()
 
 
+def normalize_company_id(identifier: str) -> str:
+    """A gmr_id as the graph keys it (lowercase); anything else as a ticker
+    (uppercase). Upper-casing every identifier matched no company by gmr_id,
+    and the company page asks by gmr_id: Mota-Engil's financials said "no
+    data" with two filed years in the graph (2026-11-23)."""
+    return identifier.lower() if _UUID_RE.match(identifier) else identifier.upper()
+
+
 def resolve_company_id(identifier: str, neo4j: Neo4jClient) -> dict:
     """Resolve a ticker or gmr_id to company info.
 

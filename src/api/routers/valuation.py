@@ -35,7 +35,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.valuation import Valuation
-from src.api.di import resolve_company_id
+from src.api.di import normalize_company_id, resolve_company_id
 from src.api.helpers import nan_to_none
 from src.data.graph.neo4j_client import Neo4jClient
 from src.api.schemas.valuation import (
@@ -83,7 +83,7 @@ def valuation(
     neo4j: FromDishka[Neo4jClient],
 ) -> ValuationResponse:
     """Return enterprise valuation metrics for a given ticker."""
-    ticker = ticker.upper()
+    ticker = normalize_company_id(ticker)
     company_info = resolve_company_id(ticker, neo4j)
 
     try:
