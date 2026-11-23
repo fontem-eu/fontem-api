@@ -52,7 +52,7 @@ WHERE v.yahoo_suffix IS NOT NULL OR v.openfigi_codes IS NOT NULL
 RETURN v.mic AS mic, v.name AS name, v.country AS country,
        v.market_category AS category, v.level AS level,
        v.openfigi_codes AS codes, v.yahoo_suffix AS suffix,
-       v.yahoo_home_share AS home_share
+       v.yahoo_home_share AS home_share, v.yahoo_codes AS yahoo_codes
 """
 
 FETCH_LISTED_ENTITIES = """
@@ -85,15 +85,24 @@ class VenueIndex:
 
     def venue_of(self, listing: dict) -> dict | None:
         """The listing's venue: its MIC's, else the one its exchange code
-        names. A code on several venues names one only when they share a
-        Yahoo suffix (the same quote), and then the operating venue."""
+        names. A code on several venues Yahoo quotes names one when they
+        share a suffix (the same quote): that venue, or, when it is several
+        (the SEC list's composite US), a venue known only by that suffix and
+        the country they share."""
         mic = (listing.get("mic") or "").strip().upper()
         if mic in self.by_mic:
             return self.by_mic[mic]
-        venues = self.by_code.get((listing.get("exchange") or "").strip(), [])
-        if len({v.get("suffix") for v in venues}) != 1:
+        code = (listing.get("exchange") or "").strip()
+        venues = [v for v in self.by_code.get(code, []) if v.get("suffix") is not None]
+        if len({v["suffix"] for v in venues}) != 1:
             return None
-        return sorted(venues, key=lambda v: (v.get("level") != "OPRT", v["mic"]))[0]
+        if len(venues) == 1:
+            return venues[0]
+        countries = {v.get("country") for v in venues}
+        return {"mic": None, "name": None, "suffix": venues[0]["suffix"],
+                "country": countries.pop() if len(countries) == 1 else None,
+                "category": "NSPD", "level": None,
+                "yahoo_codes": sorted({c for v in venues for c in v.get("yahoo_codes") or []})}
 
     def priced(self) -> int:
         """Venues Yahoo quotes."""
@@ -108,6 +117,11 @@ def symbol_of(listing: dict, venue: dict | None) -> str | None:
     if not ticker or ticker == listing.get("isin") or venue is None:
         return None
     if venue.get("category") not in VenueIndex.PRICED_CATEGORIES:
+        return None
+    # Listed under the venue's MIC, or under a code whose listings Yahoo
+    # quotes: OpenFIGI's currency lines share London with LN (SHELUSD).
+    by_mic = bool(venue.get("mic")) and (listing.get("mic") or "").strip().upper() == venue["mic"]
+    if not by_mic and listing.get("exchange") not in (venue.get("yahoo_codes") or []):
         return None
     suffix = venue.get("suffix")
     if suffix is None:
