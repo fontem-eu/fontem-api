@@ -40,6 +40,10 @@ class _Neo4j:
 
 
 def _filings_answer(query):
+    if "count(f.currency) AS known" in query:
+        return _Result(single={"total": 4, "known": 3})
+    if "f.currency AS currency" in query:
+        return _Result(data=[{"currency": "USD", "n": 3}])
     if "f.year AS yr" in query:
         return _Result(data=[{"yr": 2023, "n": 3}, {"yr": 2024, "n": 1}])
     if "count(f.revenue)" in query:
@@ -86,6 +90,8 @@ def test_edgar_stats_read_financial_years_of_that_source():
     sources = {params.get("source") for query, params in neo.calls
                if "FinancialYear" in query}
     assert sources == {"edgar"}
+    assert out["currency_recent"]["pct"] == 75.0
+    assert out["currencies"] == [{"currency": "USD", "n": 3}]
 
 
 def test_esef_company_counts_use_alpha3_eu_members():

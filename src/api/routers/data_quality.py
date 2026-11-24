@@ -14,6 +14,7 @@ from fastapi import APIRouter
 from src.analysis.data_quality_source import DataQualitySource
 from src.api.ttl_cache import cached_for
 from src.data_quality import price_index
+from src.services.currency import CurrencyClient
 
 logger = logging.getLogger(__name__)
 
@@ -227,9 +228,14 @@ def firds_stats(source: FromDishka[DataQualitySource]):
 @cached_for()
 def prices_stats():
     """Price-layer freshness: fetcher index vs the graph-exported
-    universe. File-based (NFS), no graph round-trip."""
+    universe. File-based (NFS), no graph round-trip; plus which of the
+    listings' currencies the currency service can't convert."""
     data_dir = os.environ.get("GMR_PRICE_DATA_DIR", "/edgar-data/prices")
-    return price_index.get_price_stats(data_dir)
+    stats = price_index.get_price_stats(data_dir)
+    with CurrencyClient(timeout_s=5) as client:
+        stats["listing_currencies_unconvertible"] = price_index.unconvertible(
+            stats.get("listing_currencies"), client)
+    return stats
 
 
 @router.get("/openfigi")

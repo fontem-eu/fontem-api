@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from ...analysis.data_quality_source import DataQualitySource
 from ..sparql.virtuoso_client import SparqlTimeout, VirtuosoClient
@@ -46,6 +46,10 @@ _CONNECTEDNESS_LABELS = (
 _FILING_FIELDS = (
     "revenue", "net_income", "total_assets", "equity", "operating_cashflow",
 )
+
+#: Recent financial years: this year and the three before. Older years may
+#: come only from summaries written before filings said their currency.
+RECENT_YEARS = 3
 
 # EU member states, alpha-3 like every country code in the graph.
 _EU_MEMBERS = (
@@ -433,8 +437,10 @@ class GraphDataQualitySource(DataQualitySource):
     def _filings_stats(self, source: str) -> dict:
         """FinancialYear stats common to EDGAR + ESEF.
 
-        Returns ``{financial_years, by_year, field_coverage}``; the
-        callers add their own company counts.
+        Returns ``{financial_years, by_year, field_coverage, currency_recent,
+        currencies}``; the callers add their own company counts.
+        ``currency_recent``: how many recent years say which currency their
+        amounts are in; ``currencies``: the commonest.
         """
         with self._neo4j.session() as session:
             fin_years = session.run(
@@ -457,7 +463,26 @@ class GraphDataQualitySource(DataQualitySource):
                 + ", ".join(f"count(f.{p}) AS {p}" for p in _FILING_FIELDS),
                 source=source,
             ).single()
+            since = date.today().year - RECENT_YEARS
+            recent = session.run(
+                "MATCH (f:FinancialYear {source: $source}) WHERE f.year >= $since "
+                "RETURN count(f) AS total, count(f.currency) AS known",
+                source=source, since=since,
+            ).single()
+            currencies = session.run(
+                "MATCH (f:FinancialYear {source: $source}) WHERE f.currency IS NOT NULL "
+                "RETURN f.currency AS currency, count(f) AS n ORDER BY n DESC LIMIT 10",
+                source=source,
+            ).data()
         return {
+            "currency_recent": {
+                "since": since,
+                "financial_years": recent["total"],
+                "with_currency": recent["known"],
+                "pct": (round(recent["known"] / recent["total"] * 100, 1)
+                        if recent["total"] else None),
+            },
+            "currencies": currencies,
             "financial_years": fin_years,
             "by_year": by_year,
             "field_coverage": {

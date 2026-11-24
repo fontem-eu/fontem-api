@@ -1304,6 +1304,41 @@ ASSERTIONS: list[Assertion] = [
         "lost their prices.",
     ),
     Assertion(
+        "coverage.financialyear_currency_recent", COVERAGE,
+        "Recent financial years say which currency their amounts are in (>=95%)",
+        WARN, "cypher",
+        "MATCH (f:FinancialYear) WHERE f.year >= date().year - 3 "
+        "RETURN count(f) AS total, count(f.currency) AS covered",
+        min_coverage(0.95, "financial years with a currency"),
+        "ESEF summaries carry each report's currency since esef-data-fetcher #23, "
+        "EDGAR years since fontem-api #704. Without it the page can't label the "
+        "amounts and no price ratio is computed. A drop means a loader stopped "
+        "passing it on.",
+    ),
+    Assertion(
+        "values.financialyear_currency_iso", VALUES,
+        "FinancialYear.currency is an ISO 4217 code", BLOCK, "cypher",
+        "MATCH (f:FinancialYear) WHERE f.currency IS NOT NULL "
+        "AND NOT f.currency =~ '[A-Z]{3}' RETURN count(f) AS violations",
+        zero_violations("financial years with a non-ISO currency"),
+        "A price code like GBp (pence) on a filing would make every converted "
+        "price a hundred times off.",
+    ),
+    Assertion(
+        "pipeline.listing_currencies_convertible", PIPELINE,
+        "Every currency listings are quoted in converts", WARN, "prices",
+        "listing_currencies_unconvertible",
+        lambda row: (
+            not row.get("listing_currencies_unconvertible"),
+            f"no rates for: {row.get('listing_currencies_unconvertible')}"
+            if row.get("listing_currencies_unconvertible")
+            else f"{len(row.get('listing_currencies') or [])} currencies convert",
+        ),
+        "Price ratios convert a listing's price into its filing's currency with "
+        "the currency service. A code it can't convert (a new minor unit such as "
+        "Kuwait's KWF beside GBp/ZAc/ILA) leaves those companies without ratios.",
+    ),
+    Assertion(
         "pipeline.listing_currency_known", PIPELINE,
         "Listings with prices say what currency they are in (>=90%)",
         WARN, "prices",
