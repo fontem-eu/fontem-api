@@ -55,6 +55,15 @@ _NEO4J_PROP_MAP = {
 }
 
 
+def _year_currencies(rows: list[dict]) -> pd.Series:
+    """The ISO 4217 code each FinancialYear's amounts are in, by year
+    (descending); years whose filing gave none are left out."""
+    by_year = {row["f"]["year"]: row["f"]["currency"] for row in rows
+               if row["f"].get("year") is not None and row["f"].get("currency")}
+    series = pd.Series(by_year, dtype=object)
+    return series.sort_index(ascending=False) if by_year else series
+
+
 class GraphDataSource(FinancialDataSource):
     """
     Production data source backed by Neo4j (company/financial data)
@@ -322,7 +331,7 @@ class GraphDataSource(FinancialDataSource):
                 if val is not None:
                     data[key][year] = val
 
-        result: dict[str, pd.Series] = {}
+        result: dict[str, pd.Series] = {"currency": _year_currencies(rows)}
         for key in _FUNDAMENTALS_KEYS:
             if data[key]:
                 series = pd.Series(data[key], dtype=float)

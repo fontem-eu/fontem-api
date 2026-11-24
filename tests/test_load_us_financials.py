@@ -134,3 +134,40 @@ def test_plausible_filing_year_bounds():
     assert _plausible_filing_year(now + 1) is True
     assert _plausible_filing_year(now + 2) is False
     assert _plausible_filing_year(1989) is False
+
+
+# ── one currency per year ────────────────────────────────────────────
+
+FANGDD = Path(__file__).parent / "fixtures" / "edgar" / "CIK0001750593.json"
+
+
+def _seed_real(tmp_path: Path) -> Path:
+    """Fangdd Network Group's companyfacts (tests/fixtures/edgar), annual
+    facts of the concepts the loader reads: every figure in CNY and again
+    in USD for convenience."""
+    ref = tmp_path / "reference"
+    ref.mkdir(parents=True)
+    (ref / "company_tickers.json").write_text(
+        '{"0": {"cik_str": 1750593, "ticker": "DUO", "title": "Fangdd Network Group Ltd."}}')
+    facts = tmp_path / "companyfacts"
+    facts.mkdir()
+    (facts / "CIK0001750593.json").write_bytes(FANGDD.read_bytes())
+    return tmp_path
+
+
+def test_a_year_reported_in_two_currencies_keeps_one(tmp_path: Path):
+    log, emit = _mock_log()
+    load_us_financials(log, _seed_real(tmp_path))
+    years = {c.kwargs["payload"]["year"]: c.kwargs["payload"]
+             for c in emit.upsert.call_args_list}
+    fy24 = years[2024]
+    assert fy24["currency"] == "CNY"
+    assert (fy24["revenue"], fy24["net_income"], fy24["total_assets"]) == (
+        339_104_000.0, 30_833_000.0, 731_189_000.0)
+    assert fy24["eps"] == 3.45  # CNY per share, not the USD 0.47
+
+
+def test_a_us_filer_is_in_dollars(tmp_path: Path):
+    log, emit = _mock_log()
+    load_us_financials(log, _seed_edgar_dir(tmp_path, cik=320193, years=[2023]))
+    assert emit.upsert.call_args.kwargs["payload"]["currency"] == "USD"

@@ -4,12 +4,14 @@ Pydantic response schemas for the /valuation endpoint.
 from __future__ import annotations
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ValuationPerYearRow(BaseModel):
     """Per-fiscal-year raw inputs and computed enterprise valuation metrics."""
     year: int
+    currency: str | None = Field(
+        None, description="ISO 4217 code the year's amounts are in, as filed")
     # Raw inputs (for transparency / cross-checking)
     da: float | None = None
     interest_expense: float | None = None
@@ -54,6 +56,8 @@ class ValuationResponse(BaseModel):
     gmr_id: str | None = None
     company_name: str | None = None
     data_source: str | None = None
+    currency: str | None = Field(
+        None, description="ISO 4217 code the latest year's amounts are in, as filed")
     valuation_snapshot: ValuationSnapshot | None = None
     summary: ValuationSummary
     per_year: list[ValuationPerYearRow | None] = None

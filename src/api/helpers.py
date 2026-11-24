@@ -18,6 +18,11 @@ def nan_to_none(value: float) -> float | None:
         return None
 
 
+def text_or_none(value) -> str | None:
+    """A string as is; anything else (None, a pandas NaN) as None."""
+    return value if isinstance(value, str) else None
+
+
 # The events store is optional: a cluster can run the API without
 # EVENTS_DATABASE_URL and every data-quality endpoint that reads it must
 # answer 503 rather than 500. The message was written out at each call

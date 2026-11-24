@@ -31,7 +31,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.analysis.fundamentals import Fundamentals
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.api.di import normalize_company_id, resolve_company_id
-from src.api.helpers import nan_to_none
+from src.api.helpers import nan_to_none, text_or_none
 from src.data.graph.neo4j_client import Neo4jClient
 from src.api.schemas.fundamentals import (
     FundamentalsMarketSnapshot,
@@ -126,6 +126,7 @@ def fundamentals(
             gmr_id=company_info.get("gmr_id"),
             company_name=company_info.get("name"),
             data_source=data_source.get_data_source_name(ticker),
+            currency=result.currency,
             ratios_summary=summary,
         )
 
@@ -152,6 +153,7 @@ def fundamentals(
     for yr, row in result.per_year.iterrows():
         per_year_list.append(FundamentalsPerYearRow(
             year=int(yr),
+            currency=text_or_none(row.get("currency")),
             avg_price=nan_to_none(row.get("avg_price")),
             revenue=nan_to_none(row.get("revenue")),
             gross_profit=nan_to_none(row.get("gross_profit")),
@@ -193,6 +195,7 @@ def fundamentals(
         gmr_id=company_info.get("gmr_id"),
         company_name=company_info.get("name"),
         data_source=data_source.get_data_source_name(ticker),
+        currency=result.currency,
         market_snapshot=snapshot,
         ratios_summary=summary,
         per_year=per_year_list,

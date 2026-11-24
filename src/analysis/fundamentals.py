@@ -94,6 +94,8 @@ class FundamentalsResult:  # pylint: disable=too-many-instance-attributes
     beta: float = float("nan")
     week_52_high: float = float("nan")
     week_52_low: float = float("nan")
+    # ISO 4217 code the latest year's amounts are in (None: not known)
+    currency: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -116,6 +118,17 @@ def _safe(num: float, denom: float) -> float:
     if denom and not np.isnan(denom) and denom != 0 and num and not np.isnan(num):
         return num / denom
     return _NAN
+
+
+def year_currency(currencies: pd.Series, yr: int) -> str | None:
+    """The year's currency, or None."""
+    val = currencies.get(yr) if hasattr(currencies, "get") else None
+    return val if isinstance(val, str) else None
+
+
+def latest_currency(currencies: pd.Series, years: list[int]) -> str | None:
+    """The currency of the latest of ``years`` that has one."""
+    return next((c for c in (year_currency(currencies, y) for y in years) if c), None)
 
 
 def _price_ratio(price: float, divisor: float) -> float:
@@ -171,6 +184,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
         fcf              = fundamentals.get("free_cashflow",      pd.Series(dtype=float))
         operating_cf     = fundamentals.get("operating_cashflow", pd.Series(dtype=float))
         capex            = fundamentals.get("capex",              pd.Series(dtype=float))
+        currencies       = fundamentals.get("currency",           pd.Series(dtype=object))
 
         # ── Determine fiscal years (union — include any year with any data) ──
         all_series = [revenue, net_income, equity, shares, annual_prices,
@@ -238,6 +252,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
 
             rows.append({
                 "year":             yr,
+                "currency":         year_currency(currencies, yr),
                 "avg_price":        price,
                 # Income statement
                 "revenue":          rev,
@@ -343,6 +358,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
                 float(snapshot.week_52_high) if snapshot.week_52_high is not None else _NAN
             ),
             week_52_low=float(snapshot.week_52_low) if snapshot.week_52_low is not None else _NAN,
+            currency=latest_currency(currencies, sorted_years),
         )
 
     # ------------------------------------------------------------------
