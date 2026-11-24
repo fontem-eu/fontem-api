@@ -137,7 +137,22 @@ def _listing_coverage(universe: dict, index: dict) -> dict:
         "listing_symbols_with_currency": len(with_currency),
         "listing_currency_ratio": (round(len(with_currency) / len(with_data), 3)
                                    if with_data else None),
+        "listing_currencies": sorted({index[s]["currency"] for s in with_currency}),
     }
+
+
+def unconvertible(currencies: list[str] | None, client, today: date | None = None) -> list[str]:
+    """The ``currencies`` (Yahoo codes: EUR, GBp) the currency service has
+    no rate for in the last ten days. Price ratios need a listing's price in
+    its filing's currency; a code the service can't convert (a new minor
+    unit such as Kuwait's KWF) leaves those companies without ratios."""
+    today = today or date.today()
+    out = []
+    for code in currencies or []:
+        series = client.rates(code, today - timedelta(days=10), today)
+        if series is None or series.rates.dropna().empty:
+            out.append(code)
+    return out
 
 
 def get_price_stats(data_dir: str, today: date | None = None) -> dict:
