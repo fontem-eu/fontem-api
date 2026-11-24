@@ -144,6 +144,38 @@ def test_the_market_cap_is_in_the_filings_currency(client):
     assert body["currency"] == "USD"
 
 
+BEAZLEY = "0109ab41-50cd-5e2b-9494-c913f85f974c"
+
+
+def test_a_year_whose_eps_is_in_another_scale_gets_no_per_share_ratio(tmp_path, rates):
+    """Beazley's 2025 report gives EPS 149.4 'USD' (cents; 2023: 1.547,
+    2024: 1.751). That year implies 1/100 of the shares: no P/E for it and
+    no market cap from it; the other years keep theirs."""
+    COMPANIES[BEAZLEY] = ("BEAZLEY PLC", "BEZ.L", [
+        {"year": 2025, "net_income": 950e6, "eps": 149.4, "currency": "USD", "source": "esef"},
+        {"year": 2024, "net_income": 1080e6, "eps": 1.751, "currency": "USD", "source": "esef"},
+        {"year": 2023, "net_income": 1010e6, "eps": 1.547, "currency": "USD", "source": "esef"},
+    ])
+    try:
+        prices = _prices(tmp_path)
+        (prices / "daily" / "BEZ.L.csv").write_text(
+            "Date,Open,High,Low,Close,Volume\n"
+            "2024-06-03,800,800,800,800,1\n2025-06-03,900,900,900,900,1\n")
+        (prices / "_index.yml").write_text(
+            (prices / "_index.yml").read_text() + "BEZ.L:\n  currency: GBp\n")
+        graph = _graph()
+        client = make_test_client(data_source=GraphDataSource(
+            neo4j_client=graph, price_data_dir=str(prices),
+            esef_data_dir=str(tmp_path), currency_client=rates), neo4j_client=graph)
+        try:
+            pe, body = _pe(client, BEAZLEY)
+            assert pe[2025] is None
+            assert pe[2024] == pytest.approx(800 * 0.01 * 1.10 / 0.85 / 1.751)
+            assert "market_cap" not in body["market_snapshot"]
+        finally:
+            cleanup_dishka()
+    finally:
+        del COMPANIES[BEAZLEY]
 def test_the_enterprise_value_adds_the_filings_net_debt(client):
     """Market cap + long-term debt - cash, all in USD."""
     body = client.get(f"/{SHELL}/valuation?years=10").json()
