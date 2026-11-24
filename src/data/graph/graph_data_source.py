@@ -52,7 +52,10 @@ _NEO4J_PROP_MAP = {
     "shares_outstanding": "shares_outstanding",
     "eps": "eps",
     "long_term_debt": "long_term_debt",
-    "cash": "cash_and_equivalents",
+    # The sink writes `cash_and_equivalents` (both loaders send that key);
+    # this map read `cash`, which no FinancialYear has, so no analysis ever
+    # saw a company's cash.
+    "cash_and_equivalents": "cash_and_equivalents",
     "interest_expense": "interest_expense",
     "income_tax_expense": "income_tax_expense",
     "depreciation_amortization": "depreciation_amortization",

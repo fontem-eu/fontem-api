@@ -163,8 +163,11 @@ class Valuation:  # pylint: disable=too-few-public-methods
             op_inc  = _v(operating_income, yr)
             rev     = _v(revenue,          yr)
             eq      = _v(equity,           yr)
-            ltd     = _v(long_term_debt,   yr, 0.0)
-            cash_v  = _v(cash,             yr, 0.0)
+            # Unknown debt or cash is not zero: a filing that tags no
+            # long-term debt (most ESEF reports tag none of the concepts
+            # read) would otherwise show net cash and EV = market cap.
+            ltd     = _v(long_term_debt,   yr)
+            cash_v  = _v(cash,             yr)
             da_v    = _v(da,               yr, 0.0)
             int_exp = _v(interest_exp,     yr)
             tax_v   = _v(income_tax,       yr)
@@ -174,8 +177,8 @@ class Valuation:  # pylint: disable=too-few-public-methods
             ebitda = op_inc + da_v if (not np.isnan(op_inc) and da_v is not None) else nan
             ebitda_margin = _safe(ebitda, rev) * 100 if not np.isnan(_safe(ebitda, rev)) else nan
 
-            # Net Debt = Long-term Debt − Cash
-            net_debt = ltd - cash_v if not np.isnan(ltd) else nan
+            # Net Debt = Long-term Debt − Cash, when both are known
+            net_debt = ltd - cash_v if not (np.isnan(ltd) or np.isnan(cash_v)) else nan
             net_debt_ebitda = _safe(net_debt, ebitda) if (
                 not np.isnan(net_debt) and not np.isnan(ebitda)
             ) else nan
@@ -196,8 +199,8 @@ class Valuation:  # pylint: disable=too-few-public-methods
             nopat = op_inc * (1.0 - eff_tax) if not np.isnan(op_inc) else nan
 
             # Invested Capital = Equity + Long-term Debt − Cash
-            if not np.isnan(eq) and not np.isnan(ltd):
-                invested_capital = eq + ltd - cash_v
+            if not np.isnan(eq) and not np.isnan(net_debt):
+                invested_capital = eq + net_debt
             else:
                 invested_capital = nan
 
@@ -236,14 +239,13 @@ class Valuation:  # pylint: disable=too-few-public-methods
         current_price = float(snapshot.current_price or nan)
         market_cap    = market_cap_of(snapshot)
 
-        # Prefer EDGAR most-recent-year net debt for EV calculation
+        # Net debt of the latest year with a balance sheet; none (and so no
+        # EV) when that year doesn't give both long-term debt and cash.
         most_recent_yr = sorted_years[0] if sorted_years else None
-        if most_recent_yr is not None:
-            ltd_curr  = _v(long_term_debt, most_recent_yr, 0.0)
-            cash_curr = _v(cash,           most_recent_yr, 0.0)
-            net_debt_current = ltd_curr - cash_curr
-        else:
-            net_debt_current = nan
+        balance_yr = next((y for y in sorted_years if not all(
+            np.isnan(_v(s, y)) for s in (equity, long_term_debt, cash))), None)
+        net_debt_current = (per_year.at[balance_yr, "net_debt"]
+                            if balance_yr is not None else nan)
 
         enterprise_value = (market_cap + net_debt_current
                             if not np.isnan(market_cap) and not np.isnan(net_debt_current)
