@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from src.etl.load_eu_listings import (
-    COUNTRY_CURRENCY,
     _filing_uuid,
     emit_financials,
     emit_listings,
@@ -53,7 +52,10 @@ def test_emit_listings_companies_and_listings():
     assert types == ["UpsertCompany", "UpsertListing", "UpsertCompany"]
 
 
-def test_emit_listings_currency_from_country():
+def test_a_listing_claims_no_currency_from_its_filers_country():
+    """A filer's country doesn't say which currency a listing trades in
+    (London quotes in pence, and dollar lines exist); the price source
+    says it per listing."""
     _log, emit = _mock_log()
     entities = {
         "GB1": {
@@ -64,7 +66,7 @@ def test_emit_listings_currency_from_country():
     }
     emit_listings(emit, entities)
     listing_payload = emit.upsert.call_args_list[1].kwargs["payload"]
-    assert listing_payload["currency"] == COUNTRY_CURRENCY["GB"] == "GBP"
+    assert "currency" not in listing_payload
 
 
 def test_emit_listings_falls_back_to_name_country_when_no_lei():
@@ -274,3 +276,48 @@ def test_an_unrecognised_country_becomes_null_not_junk():
     assert _emitted_countries({
         "A": {"lei": "724500973ODKK3IFQ447", "name": "X"},
     }) == [None]
+
+
+# ── currency and stale summaries ─────────────────────────────────────
+
+MOTA_LEI = "549300L6RR1203WN9F57"
+
+
+def _summary(path: Path, updated_at: str, filings: list[dict]) -> None:
+    path.write_text(json.dumps({"lei": MOTA_LEI, "updated_at": updated_at,
+                                "filings": filings}))
+
+
+def _filings_emitted(emit) -> dict[int, dict]:
+    return {c.kwargs["payload"]["year"]: c.kwargs["payload"]
+            for c in emit.upsert.call_args_list if c.args[0] == "UpsertFiling"}
+
+
+def test_a_filing_carries_the_currency_its_report_is_in(tmp_path: Path):
+    summaries = tmp_path / "summaries"
+    summaries.mkdir()
+    _summary(summaries / "EGL.json", "2026-11-22T10:33:01+00:00",
+             [{"year": 2024, "currency": "EUR", "revenue": 5_950_913_000.0},
+              {"year": 2023, "currency": "eur", "revenue": 5_551_897_000.0}])
+    _log, emit = _mock_log()
+    emit_financials(emit, summaries)
+    years = _filings_emitted(emit)
+    assert years[2024]["currency"] == "EUR"
+    assert "currency" not in years[2023]  # not an ISO code: no currency claimed
+
+
+def test_the_newest_summary_of_a_filer_wins(tmp_path: Path):
+    """Mota-Engil's March summary (MOTA.LS) beside its current one (EGL):
+    the stale file sorted last and overwrote 2022 without a currency."""
+    summaries = tmp_path / "summaries"
+    summaries.mkdir()
+    _summary(summaries / "EGL.json", "2026-11-22T10:33:01+00:00",
+             [{"year": 2022, "currency": "EUR", "revenue": 3_804_258_000.0}])
+    _summary(summaries / "MOTA.LS.json", "2026-03-26T12:22:16+00:00",
+             [{"year": 2022, "revenue": 3_800_000_000.0},
+              {"year": 2021, "revenue": 2_591_776_000.0}])
+    _log, emit = _mock_log()
+    assert emit_financials(emit, summaries) == 2
+    years = _filings_emitted(emit)
+    assert (years[2022]["revenue"], years[2022]["currency"]) == (3_804_258_000.0, "EUR")
+    assert years[2021]["revenue"] == 2_591_776_000.0

@@ -4,7 +4,7 @@ Pydantic response schemas for the /fundamentals endpoint.
 from __future__ import annotations
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class FundamentalsMarketSnapshot(BaseModel):
@@ -48,6 +48,8 @@ class FundamentalsRatiosSummary(BaseModel):
 class FundamentalsPerYearRow(BaseModel):
     """All raw figures and computed ratios for a single fiscal year."""
     year: int
+    currency: str | None = Field(
+        None, description="ISO 4217 code the year's amounts are in, as filed")
     avg_price: float | None = None
     # Income statement
     revenue: float | None = None
@@ -99,6 +101,8 @@ class FundamentalsResponse(BaseModel):
     gmr_id: str | None = None
     company_name: str | None = None
     data_source: str | None = None
+    currency: str | None = Field(
+        None, description="ISO 4217 code the latest year's amounts are in, as filed")
     market_snapshot: FundamentalsMarketSnapshot | None = None
     ratios_summary: FundamentalsRatiosSummary
     per_year: list[FundamentalsPerYearRow | None] = None

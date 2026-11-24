@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .fundamentals import latest_currency, year_currency
 from .gmr_data_source import FinancialDataSource, MarketSnapshot
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,8 @@ class ValuationResult:  # pylint: disable=too-many-instance-attributes
     current_price: float
     market_cap: float
     last_dividend: dict = field(default_factory=dict)
+    # ISO 4217 code the latest year's amounts are in (None: not known)
+    currency: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +121,7 @@ class Valuation:  # pylint: disable=too-few-public-methods
         interest_exp     = fundamentals.get("interest_expense",          pd.Series(dtype=float))
         income_tax       = fundamentals.get("income_tax_expense",        pd.Series(dtype=float))
         net_income       = fundamentals.get("net_income",                pd.Series(dtype=float))
+        currencies       = fundamentals.get("currency",                  pd.Series(dtype=object))
 
         # ── Determine fiscal years ──────────────────────────────────────
         all_series = [operating_income, revenue, equity, long_term_debt,
@@ -203,6 +207,7 @@ class Valuation:  # pylint: disable=too-few-public-methods
 
             rows.append({
                 "year":               yr,
+                "currency":           year_currency(currencies, yr),
                 "da":                 da_v if abs(da_v) > 1e-9 else nan,
                 "interest_expense":   int_exp,
                 "cash_and_equivalents": cash_v if abs(cash_v) > 1e-9 else nan,
@@ -275,6 +280,7 @@ class Valuation:  # pylint: disable=too-few-public-methods
                 "date": snapshot.last_dividend_date,
                 "amount": snapshot.last_dividend_amount,
             },
+            currency=latest_currency(currencies, sorted_years),
         )
 
     # ------------------------------------------------------------------

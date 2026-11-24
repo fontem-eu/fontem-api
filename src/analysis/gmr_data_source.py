@@ -83,6 +83,9 @@ class FinancialDataSource(ABC):
             inventory, prepaid_expenses, shares_outstanding, eps,
             long_term_debt, cash_and_equivalents,
             depreciation_amortization, interest_expense, income_tax_expense
+
+        Optional: ``currency``, a Series of the ISO 4217 code each year's
+        amounts are in (absent or missing for a year: not known).
         """
 
     @abstractmethod

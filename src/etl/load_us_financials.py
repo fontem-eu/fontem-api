@@ -34,8 +34,10 @@ import json
 import datetime
 import logging
 import os
+import re
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from fontem_event_schemas import builders
@@ -125,57 +127,66 @@ _CONCEPT_MAP = {
 }
 
 
-# Each `if` branch handles a distinct US-GAAP concept (revenue, op_income,
-# net_income, eps, equity, debt, dividends, inventory, ...) with its own
-# unit-conversion + fiscal-year-alignment quirk. Splitting would scatter the
-# concept-by-concept table across files. Locals are loop variables of the
-# single annual-fact aggregation pass.
-def _extract_annual(facts_json: dict) -> list[dict]:  # pylint: disable=too-many-locals,too-many-branches
-    """Extract annual financial data from a companyfacts JSON."""
-    usgaap = facts_json.get("facts", {}).get("us-gaap", {})
-    if not usgaap:
-        return []
+_ISO_CODE = re.compile(r"[A-Z]{3}")
 
-    raw: dict[str, dict[str, float]] = {}
+
+def _annual_values(usgaap: dict) -> dict[str, dict[str, dict[str, float]]]:
+    """field -> year -> unit -> value, from the annual (FY) facts of each
+    field's concepts. The first concept of a field wins over later ones; a
+    later filing of a value wins over an earlier one."""
+    raw: dict[str, dict[str, dict[str, float]]] = {}
     for field, concepts in _CONCEPT_MAP.items():
-        merged: dict[str, float] = {}
+        merged: dict[str, dict[str, float]] = {}
         for concept in reversed(concepts):
-            data = usgaap.get(concept, {})
-            for _unit_key, entries in data.get("units", {}).items():
+            for unit, entries in usgaap.get(concept, {}).get("units", {}).items():
                 for e in entries:
-                    if e.get("form") not in _ANNUAL_FORMS:
+                    if e.get("form") not in _ANNUAL_FORMS or e.get("fp") != "FY":
                         continue
-                    if e.get("fp") != "FY":
-                        continue
-                    end = e.get("end", "")
-                    val = e.get("val")
+                    end, val = e.get("end", ""), e.get("val")
                     if end and val is not None:
-                        year = end[:4]
-                        merged[year] = float(val)
+                        merged.setdefault(end[:4], {})[unit] = float(val)
         if merged:
             raw[field] = merged
+    return raw
 
-    if not raw:
-        return []
 
-    all_years = set()
-    for vals in raw.values():
-        all_years.update(vals.keys())
+def _year_currency(raw: dict, year: str) -> str | None:
+    """The ISO 4217 code most of the year's amounts are in. A foreign filer
+    gives many figures twice, in its own currency and translated to USD for
+    convenience (Fangdd: CNY and USD); amounts in two currencies must not
+    mix. A tie goes to the code first in alphabetical order, so the answer
+    never depends on the order of the facts."""
+    counts: Counter[str] = Counter(
+        unit for by_year in raw.values() for unit in by_year.get(year, {})
+        if _ISO_CODE.fullmatch(unit))
+    if not counts:
+        return None
+    return min(counts, key=lambda code: (-counts[code], code))
+
+
+def _extract_annual(facts_json: dict) -> list[dict]:
+    """Extract annual financial data from a companyfacts JSON: per year,
+    every amount in one currency (``currency``), EPS in that currency per
+    share, share counts as shares."""
+    usgaap = facts_json.get("facts", {}).get("us-gaap", {})
+    raw = _annual_values(usgaap) if usgaap else {}
+    all_years = {year for by_year in raw.values() for year in by_year}
 
     records = []
     for year_str in sorted(all_years, reverse=True)[:10]:
         year_i = int(year_str)
         if not _plausible_filing_year(year_i):
             continue
-        rec = {"year": year_i}
-        has_data = False
+        currency = _year_currency(raw, year_str)
+        units = ([currency, f"{currency}/shares"] if currency else []) + ["shares"]
+        rec: dict = {}
         for field in _CONCEPT_MAP:
-            val = raw.get(field, {}).get(year_str)
+            by_unit = raw.get(field, {}).get(year_str, {})
+            val = next((by_unit[u] for u in units if u in by_unit), None)
             if val is not None:
                 rec[field] = val
-                has_data = True
-        if has_data:
-            records.append(rec)
+        if rec:
+            records.append({"year": year_i, "currency": currency, **rec})
     return records
 
 

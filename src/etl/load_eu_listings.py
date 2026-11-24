@@ -32,6 +32,7 @@ import json
 import datetime
 import logging
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -89,18 +90,9 @@ def _plausible_filing_year(year: int) -> bool:
     """
     return 1990 <= year <= datetime.date.today().year + 1
 
-# Simplified country → currency mapping for major EU/EEA markets
-COUNTRY_CURRENCY = {
-    "AT": "EUR", "BE": "EUR", "CY": "EUR", "DE": "EUR",
-    "EE": "EUR", "ES": "EUR", "FI": "EUR", "FR": "EUR",
-    "GR": "EUR", "IE": "EUR", "IT": "EUR", "LT": "EUR",
-    "LU": "EUR", "LV": "EUR", "MT": "EUR", "NL": "EUR",
-    "PT": "EUR", "SI": "EUR", "SK": "EUR", "HR": "EUR",
-    "GB": "GBP", "CH": "CHF", "SE": "SEK", "DK": "DKK",
-    "NO": "NOK", "PL": "PLN", "CZ": "CZK", "HU": "HUF",
-    "RO": "RON", "BG": "BGN", "IS": "ISK", "UA": "UAH",
-    "LI": "CHF",
-}
+# A summary's currency is the ISO 4217 code its report's amounts are in
+# (esef-data-fetcher reads it from the report's units).
+_ISO_CODE = re.compile(r"[A-Z]{3}")
 
 _FILING_FIELDS = (
     "filing_date", "revenue", "gross_profit",
@@ -176,7 +168,10 @@ def emit_listings(emit, entities: dict) -> tuple[int, int]:
                 company_gmr_id=gid,
                 exchange=meta.get("exchange") or None,
                 isin=isin,
-                currency=COUNTRY_CURRENCY.get(meta.get("country") or "", "EUR"),
+                # No currency: the filer's country doesn't say which
+                # currency a listing trades in (the old country table read
+                # London's pence and dollar lines as GBP). The price source
+                # says it per listing, and /listings reads it from there.
                 active=True,
             ),
         )
@@ -184,9 +179,41 @@ def emit_listings(emit, entities: dict) -> tuple[int, int]:
     return companies, listings
 
 
+def _newest_filings(docs: list[dict]) -> dict[str, dict[int, dict]]:
+    """Each filer's filings by year, the newest summary's where several
+    summaries have the same year.
+
+    A filer's summary file is named after its ticker, so a filer whose
+    ticker changed has two (2026-11: 6,720 of 7,179 filers kept a March
+    file beside the current one, e.g. Mota-Engil's MOTA.LS and EGL). The
+    stale one sorted last and its figures, without a currency, overwrote
+    the current ones."""
+    out: dict[str, dict[int, dict]] = {}
+    for doc in sorted(docs, key=lambda d: d.get("updated_at") or ""):
+        years = out.setdefault(doc["lei"], {})
+        for filing in doc.get("filings", []):
+            if filing.get("year") is not None:
+                years[int(filing["year"])] = filing
+    return out
+
+
+def _filing_payload(company_gmr: str, year: int, filing: dict) -> dict:
+    """The UpsertFiling payload of one summary year: its figures, and its
+    currency when that is an ISO 4217 code."""
+    currency = filing.get("currency")
+    return builders.upsert_filing(
+        gmr_id=company_gmr,
+        year=year,
+        source=SOURCE,
+        currency=currency if _ISO_CODE.fullmatch(currency or "") else None,
+        **{k: filing[k] for k in _FILING_FIELDS if filing.get(k) is not None},
+    )
+
+
 def emit_financials(emit, summaries_dir: Path) -> int:
     """Emit one UpsertFiling event per (company, fiscal year) found
-    in ``summaries_dir``. Returns the total filing events emitted.
+    in ``summaries_dir``, in the currency the report gives. Returns the
+    total filing events emitted.
 
     Each event is independently MERGEable in the sinks. The Filing
     IRI is deterministic on (gmr_id, year, source), so re-runs are
@@ -210,20 +237,12 @@ def emit_financials(emit, summaries_dir: Path) -> int:
         docs.append(doc)
 
     filings = 0
-    files_processed = 0
-    for doc in docs:
-        company_gmr = str(gmr_id.from_lei(doc["lei"]))
-        for filing in doc.get("filings", []):
-            year = filing.get("year")
-            if year is None:
-                continue
-            year_int = int(year)
+    filers = 0
+    for lei, by_year in _newest_filings(docs).items():
+        company_gmr = str(gmr_id.from_lei(lei))
+        for year_int, filing in sorted(by_year.items()):
             if not _plausible_filing_year(year_int):
                 continue
-            extras = {
-                k: filing.get(k) for k in _FILING_FIELDS
-                if filing.get(k) is not None
-            }
             emit.upsert(
                 "UpsertFiling",
                 iri=(
@@ -231,25 +250,20 @@ def emit_financials(emit, summaries_dir: Path) -> int:
                     f"{_filing_uuid(company_gmr, year_int, SOURCE)}"
                 ),
                 domain="financials/esef",
-                payload=builders.upsert_filing(
-                    gmr_id=company_gmr,
-                    year=year_int,
-                    source=SOURCE,
-                    **extras,
-                ),
+                payload=_filing_payload(company_gmr, year_int, filing),
             )
             filings += 1
-        files_processed += 1
-        if files_processed % 1000 == 0:
+        filers += 1
+        if filers % 1000 == 0:
             logger.info(
-                "  %d files, %d filings",
-                files_processed, filings,
+                "  %d filers, %d filings",
+                filers, filings,
             )
 
     logger.info(
-        "ESEF: %d filings emitted from %d files (%d entities had "
+        "ESEF: %d filings emitted for %d filers from %d files (%d had "
         "no LEI / unparseable summary)",
-        filings, files_processed, len(summaries) - len(docs),
+        filings, filers, len(docs), len(summaries) - len(docs),
     )
     return filings
 

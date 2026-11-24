@@ -18,9 +18,11 @@ from tests.dishka_fixtures import cleanup_dishka, make_test_client
 MOTA = "9d2d9b38-844e-57dc-b350-30241dab71d0"
 YEARS = [
     {"f": {"year": 2022, "revenue": 3_806e6, "net_income": 41e6, "total_assets": 8_532e6,
-           "total_liabilities": 7_542e6, "equity": 990e6, "source": "ESEF"}},
+           "total_liabilities": 7_542e6, "equity": 990e6, "source": "ESEF",
+           "currency": "EUR"}},
     {"f": {"year": 2021, "revenue": 2_588e6, "net_income": 21e6, "total_assets": 7_391e6,
-           "total_liabilities": 6_605e6, "equity": 786e6, "source": "ESEF"}},
+           "total_liabilities": 6_605e6, "equity": 786e6, "source": "ESEF",
+           "currency": "EUR"}},
 ]
 
 
@@ -61,3 +63,12 @@ def test_a_company_asked_by_gmr_id_has_its_filed_years(client, gmr_id):
 @pytest.mark.parametrize("route", ["valuation", "gmr_long"])
 def test_the_other_analyses_find_the_company_by_gmr_id_too(client, route):
     assert client.get(f"/{MOTA}/{route}?years=10").status_code == 200
+
+
+@pytest.mark.parametrize("route", ["fundamentals", "valuation"])
+def test_the_amounts_say_which_currency_they_are_in(client, route):
+    """The page labelled every company's amounts in dollars, Mota-Engil's
+    euros included."""
+    body = client.get(f"/{MOTA}/{route}?years=10").json()
+    assert body["currency"] == "EUR"
+    assert [row["currency"] for row in body["per_year"]] == ["EUR", "EUR"]
