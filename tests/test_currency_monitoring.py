@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.data_quality.assertions.catalog import by_id
+from src.data_quality.price_index import get_price_stats
 from src.services.currency.client import RateSeries
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
@@ -89,3 +90,38 @@ def test_a_filing_currency_must_be_an_iso_code():
     check = by_id()["values.financialyear_currency_iso"]
     assert not check.evaluate({"violations": 3})[0]
     assert check.evaluate({"violations": 0})[0]
+
+
+def test_known_filers_currencies_are_a_canary():
+    check = by_id()["golden.filing_currencies"]
+    assert check.evaluate({"found": 5})[0]
+    ok, observed = check.evaluate({"found": 4})
+    assert not ok and "4" in observed
+
+
+def test_mixed_currency_filings_stay_in_one_currency():
+    check = by_id()["golden.filing_figures_in_one_currency"]
+    assert check.evaluate({"found": 2})[0]
+    assert not check.evaluate({"found": 1})[0]
+
+
+def test_the_last_fiscal_year_must_be_loaded():
+    esef = by_id()["coverage.esef_previous_fiscal_year_loaded"]
+    edgar = by_id()["coverage.edgar_previous_fiscal_year_loaded"]
+    assert esef.evaluate({"found": 2341})[0] and not esef.evaluate({"found": 12})[0]
+    assert edgar.evaluate({"found": 4125})[0] and not edgar.evaluate({"found": 98})[0]
+
+
+def test_home_listings_must_mostly_say_their_currency(tmp_path):
+    """The price layer counts the universe's home symbols with prices and
+    those with a recorded currency; the check wants 90%."""
+    (tmp_path / "_index.yml").write_text(INDEX, encoding="utf-8")
+    (tmp_path / "universe_graph.json").write_text(json.dumps({
+        "a": {"ticker": "EGL.LS"}, "b": {"ticker": "NBK.KW"}, "c": {"ticker": "AAPL"}}))
+    (tmp_path / "_index.yml").write_text(INDEX + "AAPL:\n  latest_date: '2026-11-21'\n"
+                                         "  status: in_progress\n", encoding="utf-8")
+    stats = get_price_stats(str(tmp_path))
+    assert (stats["home_symbols_with_data"], stats["home_symbols_with_currency"]) == (3, 2)
+    check = by_id()["pipeline.home_listing_currency_known"]
+    ok, observed = check.evaluate(stats)
+    assert not ok and "2 of 3" in observed

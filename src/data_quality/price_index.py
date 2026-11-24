@@ -155,6 +155,22 @@ def unconvertible(currencies: list[str] | None, client, today: date | None = Non
     return out
 
 
+def _home_currency_coverage(homes: set, index: dict) -> dict:
+    """A company's price ratios use its home listing, and only when the
+    fetcher has recorded the currency that listing is quoted in: how many
+    home symbols with prices have one."""
+    with_data = [s for s in homes
+                 if s in index and index[s].get("status") != "no_data"
+                 and _parse_date(index[s].get("latest_date")) is not None]
+    with_currency = sum(1 for s in with_data if index[s].get("currency"))
+    return {
+        "home_symbols_with_data": len(with_data),
+        "home_symbols_with_currency": with_currency,
+        "home_currency_ratio": (round(with_currency / len(with_data), 3)
+                                if with_data else None),
+    }
+
+
 def get_price_stats(data_dir: str, today: date | None = None) -> dict:
     """Freshness + coverage summary for the DQ dashboard and the
     dq-assert prices engine."""
@@ -197,6 +213,7 @@ def get_price_stats(data_dir: str, today: date | None = None) -> dict:
             round(covered / len(universe_symbols), 3)
             if universe_symbols else 0.0
         ),
+        **_home_currency_coverage(universe_symbols, index),
         **_export_counts(data_dir),
         **_listing_coverage(universe, index),
         "index_present": bool(index),
