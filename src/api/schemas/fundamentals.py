@@ -8,8 +8,12 @@ from pydantic import BaseModel, Field
 
 
 class FundamentalsMarketSnapshot(BaseModel):
-    """Current market data: price, market cap, volume, last dividend, and price range."""
+    """Current market data: price, market cap, volume, last dividend, and price range.
+    The price and its range are in ``currency`` (the listing's: EUR, GBp);
+    the market cap in the response's ``currency`` (the latest filing's)."""
     current_price: float | None = None
+    currency: str | None = Field(
+        None, description="Currency the price is quoted in (EUR, GBp for pence)")
     market_cap: float | None = None
     shares_outstanding: float | None = None
     avg_volume: float | None = None

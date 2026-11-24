@@ -41,7 +41,8 @@ class ValuationSummary(BaseModel):
 
 
 class ValuationSnapshot(BaseModel):
-    """Current enterprise-value metrics derived from live market data + latest EDGAR year."""
+    """Current enterprise-value metrics derived from live market data + latest EDGAR year.
+    Market cap and EV are in the response's ``currency`` (the latest filing's)."""
     enterprise_value: float | None = None
     market_cap: float | None = None
     ev_ebitda: float | None = None

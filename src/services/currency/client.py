@@ -29,6 +29,7 @@ from datetime import date
 from decimal import Decimal
 
 import httpx
+import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,14 @@ class ConversionResult:
     rate_used: Decimal | None
     rate_date: date | None
     source: str
+
+
+@dataclass
+class RateSeries:
+    """A currency's daily rates, as /v1/rates gives them."""
+    currency: str       # ISO 4217 (GBP when GBp was asked)
+    scale: float        # an amount in the asked code x scale is in ``currency``
+    rates: pd.Series    # units of ``currency`` per EUR, by calendar day
 
 
 class CurrencyClient:
@@ -146,6 +155,24 @@ class CurrencyClient:
             rate_date=date.fromisoformat(rate_date) if rate_date else None,
             source=data.get("source", "unknown"),
         )
+
+    def rates(self, currency: str, start: date, end: date) -> RateSeries | None:
+        """Daily rates of ``currency`` from ``start`` to ``end``, each the
+        one /v1/convert would use that day. None when the service is
+        unreachable or doesn't know the currency."""
+        try:
+            r = self._client.get("/v1/rates", params={
+                "currency": currency, "start": start.isoformat(), "end": end.isoformat()})
+            r.raise_for_status()
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("currency.rates failed for %s: %s", currency, exc)
+            return None
+        if not data.get("currency"):
+            return None
+        rates = pd.Series({pd.Timestamp(day): float(rate)
+                           for day, rate in (data.get("rates") or {}).items()}, dtype=float)
+        return RateSeries(data["currency"], float(data.get("scale") or 1), rates)
 
     def to_eur(
         self,

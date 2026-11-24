@@ -134,6 +134,7 @@ def fundamentals(
     last_div = result.last_dividend or {}
     snapshot = FundamentalsMarketSnapshot(
         current_price=nan_to_none(result.current_price),
+        currency=result.price_currency,
         market_cap=nan_to_none(result.market_cap),
         shares_outstanding=(
             nan_to_none(result.shares_outstanding) if result.shares_outstanding else None

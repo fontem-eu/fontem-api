@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .fundamentals import latest_currency, year_currency
+from .fundamentals import latest_currency, market_cap_of, year_currency
 from .gmr_data_source import FinancialDataSource, MarketSnapshot
 
 logger = logging.getLogger(__name__)
@@ -234,10 +234,7 @@ class Valuation:  # pylint: disable=too-few-public-methods
 
         # ── Enterprise Value (current market cap + most-recent net debt) ─
         current_price = float(snapshot.current_price or nan)
-        snap_shares   = float(snapshot.shares_outstanding or 0)
-        market_cap    = (current_price * snap_shares
-                         if not np.isnan(current_price) and snap_shares > 0
-                         else nan)
+        market_cap    = market_cap_of(snapshot)
 
         # Prefer EDGAR most-recent-year net debt for EV calculation
         most_recent_yr = sorted_years[0] if sorted_years else None
@@ -287,10 +284,7 @@ class Valuation:  # pylint: disable=too-few-public-methods
     def _empty_result(self, ticker: str, snapshot: MarketSnapshot) -> ValuationResult:
         nan = float("nan")
         current_price = float(snapshot.current_price or nan)
-        snap_shares   = float(snapshot.shares_outstanding or 0)
-        market_cap    = (current_price * snap_shares
-                         if not np.isnan(current_price) and snap_shares > 0
-                         else nan)
+        market_cap    = market_cap_of(snapshot)
         return ValuationResult(
             ticker=ticker.upper(),
             per_year=pd.DataFrame(),
