@@ -31,7 +31,8 @@ COMPANIES = {
         {"year": 2021, "net_income": 15e6, "eps": 0.05, "currency": "EUR", "source": "esef"},
     ]),
     SHELL: ("SHELL PLC", "SHEL.L", [
-        {"year": 2024, "net_income": 15e9, "eps": 2.50, "currency": "USD", "source": "esef"},
+        {"year": 2024, "net_income": 15e9, "eps": 2.50, "currency": "USD", "source": "esef",
+         "long_term_debt": 40e9, "cash_and_equivalents": 30e9},
     ]),
     NOPRICE: ("NO CURRENCY SA", "NOC.PA", [
         {"year": 2024, "net_income": 1e6, "eps": 0.50, "currency": "EUR", "source": "esef"},
@@ -141,3 +142,20 @@ def test_the_market_cap_is_in_the_filings_currency(client):
     expected = 2500 * 0.01 * 1.10 / 0.85 * (15e9 / 2.50)
     assert body["valuation_snapshot"]["market_cap"] == pytest.approx(expected)
     assert body["currency"] == "USD"
+
+
+def test_the_enterprise_value_adds_the_filings_net_debt(client):
+    """Market cap + long-term debt - cash, all in USD."""
+    body = client.get(f"/{SHELL}/valuation?years=10").json()
+    market_cap = 2500 * 0.01 * 1.10 / 0.85 * (15e9 / 2.50)
+    assert body["valuation_snapshot"]["enterprise_value"] == pytest.approx(market_cap + 10e9)
+    assert body["per_year"][0]["net_debt"] == pytest.approx(10e9)
+
+
+def test_no_enterprise_value_when_the_debt_is_not_known(client):
+    """Mota-Engil's filings tag no long-term debt: its EV is not its market
+    cap, and its net debt is not minus its cash."""
+    body = client.get(f"/{MOTA}/valuation?years=10").json()
+    assert body["valuation_snapshot"]["market_cap"] > 0
+    assert "enterprise_value" not in body["valuation_snapshot"]
+    assert all("net_debt" not in row for row in body["per_year"])
