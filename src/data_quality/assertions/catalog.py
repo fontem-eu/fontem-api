@@ -1304,6 +1304,76 @@ ASSERTIONS: list[Assertion] = [
         "lost their prices.",
     ),
     Assertion(
+        "golden.filing_currencies", GOLDEN,
+        "Known filers' years are in their own currencies", WARN, "cypher",
+        "UNWIND [['9d2d9b38-844e-57dc-b350-30241dab71d0', 2024, 'EUR'], "
+        "['5fa9aa2b-a33a-55d6-9496-bca94903be49', 2025, 'HUF'], "
+        "['ba5be2bb-3caa-50d7-8809-704afb8eea69', 2024, 'PLN'], "
+        "['4a2bbcfa-a23f-575f-aff5-33c7193e221e', 2024, 'CNY'], "
+        "['8a52d9dd-1d35-5a7b-b339-7f176298f5fc', 2024, 'USD']] AS e "
+        "MATCH (:Company {gmr_id: e[0]})-[:REPORTED]->(f:FinancialYear {year: e[1]}) "
+        "WHERE f.currency = e[2] RETURN count(f) AS found",
+        at_least("found", 5, "of 5 known filing currencies"),
+        "Canary for the filing currency: Mota-Engil reports in EUR, ENEFI in HUF, "
+        "Fabryki Mebli Forte in PLN (ESEF); Fangdd in CNY and Apple in USD (EDGAR). "
+        "One missing means a loader stopped passing the currency on, or read "
+        "another one.",
+    ),
+    Assertion(
+        "golden.filing_figures_in_one_currency", GOLDEN,
+        "A filer's figures stay in its report's currency", WARN, "cypher",
+        "MATCH (:Company {gmr_id: '4a2bbcfa-a23f-575f-aff5-33c7193e221e'})"
+        "-[:REPORTED]->(fangdd:FinancialYear {year: 2024}) "
+        "MATCH (:Company {gmr_id: '5fa9aa2b-a33a-55d6-9496-bca94903be49'})"
+        "-[:REPORTED]->(enefi:FinancialYear {year: 2025}) "
+        "RETURN CASE WHEN fangdd.eps = 3.45 THEN 1 ELSE 0 END "
+        "+ CASE WHEN enefi.eps IS NULL THEN 1 ELSE 0 END AS found",
+        at_least("found", 2, "of 2 mixed-currency filings read in one currency"),
+        "Fangdd files every figure in CNY and again in USD; its 2024 EPS is "
+        "CNY 3.45, not the USD 0.47 translation. ENEFI reports in HUF but tags "
+        "its EPS as EUR per share; that EPS must stay out. Either failing means "
+        "amounts in two currencies are mixed on one year again.",
+    ),
+    Assertion(
+        "coverage.esef_previous_fiscal_year_loaded", COVERAGE,
+        "Last fiscal year's ESEF reports are in the graph (>=1,500)", WARN, "cypher",
+        "WITH CASE WHEN date().month >= 7 THEN date().year - 1 ELSE date().year - 2 END AS fy "
+        "MATCH (f:FinancialYear {source: 'esef'}) WHERE f.year = fy "
+        "RETURN count(f) AS found",
+        at_least("found", 1500, "ESEF financial years for the last fiscal year"),
+        "Annual reports for a fiscal year are filed by May; from July the year "
+        "must be loaded (2,341 for 2025 in November 2026). On 2026-11-22 the "
+        "fetcher's summaries had never been loaded (load_eu_listings ran before "
+        "them), and stale summaries kept 2025 out of the graph.",
+    ),
+    Assertion(
+        "coverage.edgar_previous_fiscal_year_loaded", COVERAGE,
+        "Last fiscal year's EDGAR 10-K/20-F figures are in the graph (>=3,000)",
+        WARN, "cypher",
+        "WITH CASE WHEN date().month >= 7 THEN date().year - 1 ELSE date().year - 2 END AS fy "
+        "MATCH (f:FinancialYear {source: 'edgar'}) WHERE f.year = fy "
+        "RETURN count(f) AS found",
+        at_least("found", 3000, "EDGAR financial years for the last fiscal year"),
+        "4,125 for 2025 in November 2026 (5,535 for 2024). Fewer means the "
+        "companyfacts download or load_us_financials stopped.",
+    ),
+    Assertion(
+        "pipeline.home_listing_currency_known", PIPELINE,
+        "Home listings with prices say their currency (>=90%)", WARN, "prices",
+        "home_currency_ratio",
+        lambda row: (
+            row.get("home_currency_ratio") is None
+            or float(row["home_currency_ratio"]) >= 0.9,
+            f"home_currency_ratio={row.get('home_currency_ratio')} "
+            f"({row.get('home_symbols_with_currency')} of "
+            f"{row.get('home_symbols_with_data')})",
+        ),
+        "A company's P/E, P/B and market cap convert its home listing's prices "
+        "into its filing's currency, and only when the fetcher has recorded the "
+        "listing's currency (fetcher CURRENCY phase, #126). Below this, many "
+        "companies show no ratios.",
+    ),
+    Assertion(
         "coverage.financialyear_currency_recent", COVERAGE,
         "Recent financial years say which currency their amounts are in (>=95%)",
         WARN, "cypher",
