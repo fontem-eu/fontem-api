@@ -1335,6 +1335,23 @@ ASSERTIONS: list[Assertion] = [
         "amounts in two currencies are mixed on one year again.",
     ),
     Assertion(
+        "values.eps_scale_consistent", VALUES,
+        "Few companies' EPS jumps in scale between years (<=15%)", WARN, "cypher",
+        "MATCH (c:Company)-[:REPORTED]->(f:FinancialYear) "
+        "WHERE f.year >= date().year - 5 AND f.eps IS NOT NULL AND f.eps <> 0 "
+        "AND f.net_income IS NOT NULL AND f.net_income / f.eps > 0 "
+        "WITH c, collect(f.net_income / f.eps) AS shares WHERE size(shares) >= 2 "
+        "WITH c, reduce(mx = 0.0, s IN shares | CASE WHEN s > mx THEN s ELSE mx END) "
+        "/ reduce(mn = 1e30, s IN shares | CASE WHEN s < mn THEN s ELSE mn END) AS spread "
+        "RETURN count(c) AS total, count(CASE WHEN spread > 20 THEN 1 END) AS hits",
+        max_ratio(0.15, "companies whose implied share count jumps >20x"),
+        "Net income / EPS is the share count; a jump of more than 20x between "
+        "years is a reverse split or, mostly, EPS in another scale (Beazley's "
+        "2025 report: 149.4 'USD', cents). Price ratios skip such years "
+        "(trusted_implied_shares); 11.6% of ESEF and 7.3% of EDGAR companies on "
+        "2026-11-24. More means a loader started mis-scaling per-share figures.",
+    ),
+    Assertion(
         "coverage.esef_previous_fiscal_year_loaded", COVERAGE,
         "Last fiscal year's ESEF reports are in the graph (>=1,500)", WARN, "cypher",
         "WITH CASE WHEN date().month >= 7 THEN date().year - 1 ELSE date().year - 2 END AS fy "

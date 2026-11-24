@@ -12,7 +12,7 @@ import re
 
 import pandas as pd
 
-from ...analysis.fundamentals import implied_shares
+from ...analysis.fundamentals import trusted_implied_shares
 from ...analysis.gmr_data_source import FinancialDataSource, MarketSnapshot
 from ...services.currency import CurrencyClient
 from ..north_america.local_edgar_fetcher import LocalEdgarFetcher
@@ -229,15 +229,18 @@ class GraphDataSource(FinancialDataSource):
     def _market_cap(self, ticker: str, symbol: str, listing: str | None) -> float | None:
         """The latest close x the latest filing's shares, in that filing's
         currency. Shares as filed, else the ones its EPS implies (ESEF
-        reports tag EPS, rarely a share count). None when a currency, the
-        price or the shares are missing."""
-        rows = self._year_rows(ticker, 1)
+        reports tag EPS, rarely a share count) when they agree with the
+        company's other years. None when a currency, the price or the
+        shares are missing."""
+        rows = self._year_rows(ticker, 10)
         if not rows or not listing:
             return None
         latest = rows[0]["f"]
         filing = latest.get("currency")
-        shares = latest.get("shares_outstanding") or implied_shares(
-            latest.get("net_income"), latest.get("eps"))
+        implied = trusted_implied_shares(
+            {r["f"]["year"]: r["f"].get("net_income") for r in rows},
+            {r["f"]["year"]: r["f"].get("eps") for r in rows})
+        shares = latest.get("shares_outstanding") or implied.get(latest.get("year"))
         # Its last close is the snapshot's price, however old.
         hist = self._prices.get_history(symbol, period="10y")
         if not filing or not shares or hist.empty:

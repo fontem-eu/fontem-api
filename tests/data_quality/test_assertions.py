@@ -141,6 +141,11 @@ def test_values_block_except_documented_warn():
         # votes; an exact tie still leaves both. Worth seeing, not a
         # release stopper.
         "values.yahoo_exchange_one_operator",
+        # A band on a population, not an invariant: some share counts do
+        # jump (reverse splits), and price ratios already skip the years
+        # whose EPS is in another scale. It warns when that population
+        # grows, which means a loader started mis-scaling.
+        "values.eps_scale_consistent",
     }
 
 

@@ -133,6 +133,30 @@ def implied_shares(net_income, eps) -> float | None:
     return shares if shares > 0 else None
 
 
+#: How far a year's implied share count may stray from the company's median
+#: before its EPS is taken to be in another scale (cents as units: Beazley's
+#: 2025 report gives EPS 149.4 "USD", its 2024 one 1.751).
+SHARE_SCALE_TOLERANCE = 10.0
+
+
+def trusted_implied_shares(net_income: dict, eps: dict) -> dict:
+    """{year: shares} the filed EPS implies (net income / EPS), only for
+    years whose count agrees with the company's other years: within
+    SHARE_SCALE_TOLERANCE of the median when there are three or more years.
+    Two years that disagree that much are both left out (which one is
+    right can't be told); a single year is taken as filed."""
+    shares = {y: s for y in net_income
+              if (s := implied_shares(net_income.get(y), eps.get(y))) is not None}
+    if len(shares) < 2:
+        return shares
+    values = sorted(shares.values())
+    if len(values) == 2:
+        return shares if values[1] / values[0] < SHARE_SCALE_TOLERANCE else {}
+    median = float(np.median(values))
+    return {y: s for y, s in shares.items()
+            if median / SHARE_SCALE_TOLERANCE <= s <= median * SHARE_SCALE_TOLERANCE}
+
+
 def market_cap_of(snapshot: MarketSnapshot) -> float:
     """The snapshot's market cap when the source gave one (in the filing's
     currency), else price x shares, else NaN."""
@@ -209,6 +233,8 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
         capex            = fundamentals.get("capex",              pd.Series(dtype=float))
         currencies       = fundamentals.get("currency",           pd.Series(dtype=object))
         reported_eps     = fundamentals.get("eps",                pd.Series(dtype=float))
+        implied = trusted_implied_shares(net_income.dropna().to_dict(),
+                                         reported_eps.dropna().to_dict())
 
         # ── Determine fiscal years (union — include any year with any data) ──
         all_series = [revenue, net_income, equity, shares, annual_prices,
@@ -249,9 +275,9 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
             sh     = _v(shares,           yr)
             fcf_v  = _v(fcf,              yr)
             div    = _v(dividends,        yr, 0.0)
-            # Per-share figures: filed shares, else the ones the filed EPS implies
-            per_sh = sh if not np.isnan(sh) else (
-                implied_shares(ni, _v(reported_eps, yr)) or _NAN)
+            # Per-share figures: filed shares, else the ones the filed EPS
+            # implies when they agree with the company's other years
+            per_sh = sh if not np.isnan(sh) else implied.get(yr, _NAN)
 
             eps_v  = _safe(ni, per_sh)
             bvps   = _safe(eq, per_sh)

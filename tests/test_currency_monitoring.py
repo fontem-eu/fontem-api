@@ -125,3 +125,9 @@ def test_home_listings_must_mostly_say_their_currency(tmp_path):
     check = by_id()["pipeline.home_listing_currency_known"]
     ok, observed = check.evaluate(stats)
     assert not ok and "2 of 3" in observed
+
+
+def test_eps_scale_breaks_must_stay_rare():
+    check = by_id()["values.eps_scale_consistent"]
+    assert check.evaluate({"total": 7568, "hits": 661})[0]
+    assert not check.evaluate({"total": 7568, "hits": 2000})[0]
