@@ -94,8 +94,10 @@ class FundamentalsResult:  # pylint: disable=too-many-instance-attributes
     beta: float = float("nan")
     week_52_high: float = float("nan")
     week_52_low: float = float("nan")
-    # ISO 4217 code the latest year's amounts are in (None: not known)
+    # ISO 4217 code the latest year's amounts (and market_cap) are in
     currency: str | None = None
+    # The currency current_price is in (EUR, GBp); None: not known
+    price_currency: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +120,27 @@ def _safe(num: float, denom: float) -> float:
     if denom and not np.isnan(denom) and denom != 0 and num and not np.isnan(num):
         return num / denom
     return _NAN
+
+
+def implied_shares(net_income, eps) -> float | None:
+    """The share count a filing's EPS implies: net income / EPS. ESEF
+    reports tag EPS but rarely a share count, so without this no per-share
+    ratio exists for them. None when either is missing or zero, or their
+    signs differ."""
+    if not net_income or not eps or np.isnan(net_income) or np.isnan(eps):
+        return None
+    shares = net_income / eps
+    return shares if shares > 0 else None
+
+
+def market_cap_of(snapshot: MarketSnapshot) -> float:
+    """The snapshot's market cap when the source gave one (in the filing's
+    currency), else price x shares, else NaN."""
+    if snapshot.market_cap is not None:
+        return float(snapshot.market_cap)
+    price = float(snapshot.current_price or _NAN)
+    shares = float(snapshot.shares_outstanding or 0)
+    return price * shares if not np.isnan(price) and shares > 0 else _NAN
 
 
 def year_currency(currencies: pd.Series, yr: int) -> str | None:
@@ -185,6 +208,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
         operating_cf     = fundamentals.get("operating_cashflow", pd.Series(dtype=float))
         capex            = fundamentals.get("capex",              pd.Series(dtype=float))
         currencies       = fundamentals.get("currency",           pd.Series(dtype=object))
+        reported_eps     = fundamentals.get("eps",                pd.Series(dtype=float))
 
         # ── Determine fiscal years (union — include any year with any data) ──
         all_series = [revenue, net_income, equity, shares, annual_prices,
@@ -225,11 +249,14 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
             sh     = _v(shares,           yr)
             fcf_v  = _v(fcf,              yr)
             div    = _v(dividends,        yr, 0.0)
+            # Per-share figures: filed shares, else the ones the filed EPS implies
+            per_sh = sh if not np.isnan(sh) else (
+                implied_shares(ni, _v(reported_eps, yr)) or _NAN)
 
-            eps_v  = _safe(ni, sh)
-            bvps   = _safe(eq, sh)
-            rev_ps = _safe(rev, sh)
-            fcf_ps = _safe(fcf_v, sh)
+            eps_v  = _safe(ni, per_sh)
+            bvps   = _safe(eq, per_sh)
+            rev_ps = _safe(rev, per_sh)
+            fcf_ps = _safe(fcf_v, per_sh)
 
             pe = _price_ratio(price, eps_v)
             pb = _price_ratio(price, bvps)
@@ -316,9 +343,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
         current_price  = float(snapshot.current_price or _NAN)
         snap_shares    = float(snapshot.shares_outstanding or 0)
         volume         = float(snapshot.avg_volume or 0)
-        market_cap     = current_price * snap_shares if (
-            not np.isnan(current_price) and snap_shares > 0
-        ) else _NAN
+        market_cap     = market_cap_of(snapshot)
 
         return FundamentalsResult(
             ticker=ticker.upper(),
@@ -359,6 +384,7 @@ class Fundamentals:  # pylint: disable=too-few-public-methods
             ),
             week_52_low=float(snapshot.week_52_low) if snapshot.week_52_low is not None else _NAN,
             currency=latest_currency(currencies, sorted_years),
+            price_currency=snapshot.currency,
         )
 
     # ------------------------------------------------------------------

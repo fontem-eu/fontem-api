@@ -60,7 +60,11 @@ class MarketSnapshot:  # pylint: disable=too-many-instance-attributes
     beta: float | None = None
     week_52_high: float | None = None
     week_52_low: float | None = None
+    # In the currency of the company's latest filing, when the source can
+    # say (prices converted, shares from the filing); else None.
     market_cap: float | None = None
+    # The currency current_price/week_52_* are in (EUR, GBp); None: not known.
+    currency: str | None = None
 
 
 class FinancialDataSource(ABC):

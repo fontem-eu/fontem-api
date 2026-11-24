@@ -127,6 +127,12 @@ class PriceSymbols:
             return symbol
         return self._esef.get().get(lei) if lei else None
 
+    def currency_of(self, symbol: str | None) -> str | None:
+        """The currency Yahoo quotes ``symbol`` in (EUR, GBp), as the
+        fetcher recorded it; None when it hasn't. Never the graph's
+        listing currency, which can't say pence."""
+        return self._currencies.get().get(symbol) if symbol else None
+
     def listings_for(self, gmr_id: str, lei: str | None = None) -> list[dict]:
         """The company's listings with prices, home first: the universe's,
         else its one symbol (from either list) as its home. Each in the

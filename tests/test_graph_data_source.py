@@ -90,13 +90,15 @@ def test_price_history_delegates_to_price_fetcher():
 
 # ── get_annual_avg_prices ────────────────────────────────────────────
 
-def test_annual_avg_prices_delegates():
-    """Annual avg prices delegates to LocalPriceFetcher."""
-    ds, _, mock_price = _make_source(session_data=[])
-    mock_price.get_annual_avg_prices.return_value = pd.Series({2024: 50.0})
-    result = ds.get_annual_avg_prices("AAPL", years=5)
-    mock_price.get_annual_avg_prices.assert_called_once_with("AAPL", period="5y")
-    assert result.iloc[0] == 50.0
+def test_annual_avg_prices_need_a_known_listing_currency():
+    """A price whose currency the fetcher hasn't recorded makes no annual
+    price: converted into the filing's currency, or none (see
+    test_prices_in_filing_currency for the conversions)."""
+    ds, _, mock_price = _make_source(session_data=[
+        {"f": {"year": 2024, "currency": "USD"}}])
+    mock_price.get_history.return_value = pd.DataFrame(
+        {"Close": [50.0]}, index=pd.to_datetime(["2024-06-03"]))
+    assert ds.get_annual_avg_prices("AAPL", years=5).empty
 
 
 # ── search_tickers ───────────────────────────────────────────────────
