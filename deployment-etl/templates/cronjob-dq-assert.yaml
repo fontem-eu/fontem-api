@@ -8,6 +8,11 @@ run instead of none.
 
 dqAssert.version pins the job's image apart from the chart's `version`, so a
 new assertion reaches an environment without moving every ETL job with it.
+
+Where the price universe runs (priceUniverse.enabled), the job reads the
+price layer too (/edgar-data, read-only): without it every `prices` check
+(listing and home-listing currencies, convertibility, home market) reported
+"no runner for engine 'prices'" and only the Kuma monitors saw them.
 */ -}}
 {{- $extra := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
 {{- if .Values.virtuoso.enabled }}
@@ -25,5 +30,6 @@ new assertion reaches an environment without moving every ETL job with it.
       "memRequest"      "256Mi"
       "memLimit"        "512Mi"
       "extraEnv"        $extra
+      "needsEdgarData"  (default (dict) .Values.priceUniverse).enabled
       "Values"          .Values
       "Release"         .Release) -}}
