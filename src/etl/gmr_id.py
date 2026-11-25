@@ -27,3 +27,11 @@ def from_name(country: str, name: str) -> str:
 def from_vat(country: str, vat: str) -> str:
     """Generate a gmr_id from a country + VAT number."""
     return str(uuid.uuid5(GMR_NAMESPACE, f"{country.upper()}:{vat.strip()}"))
+
+
+def from_ftm(dataset: str, ftm_id: str) -> str:
+    """Generate a gmr_id from a register record: a FollowTheMoney entity id
+    within its dataset. People from national registers are keyed this way
+    (Zucman Z2): the same person in two registers is two ids until a rule
+    links them."""
+    return str(uuid.uuid5(GMR_NAMESPACE, f"ftm:{dataset}:{ftm_id}"))

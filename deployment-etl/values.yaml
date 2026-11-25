@@ -271,6 +271,22 @@ ftmDatasets:
   datasets:
     - lv_business_register
 
+# Latvia's Register of Enterprises, whole (src/etl/registers/lv.py, Zucman
+# Z2): companies, the people it names and their ownership and board links.
+# Off by default; an environment turns it on in gitops (and turns
+# ftmDatasets' Latvian run off). Monthly, after the 9th's FtM job slot.
+registerLv:
+  enabled: false
+  schedule: "40 4 9 * *"
+  # Runs even where cronjobsSuspended pauses the loaders.
+  suspended: false
+  # The image this job runs, when it should not follow `version`. Empty: `version`.
+  version: ""
+  # Non-prod: only the first N linked companies and what they touch.
+  slice: null
+  # At most this many events a second (null: as fast as the sinks take them).
+  pace: null
+
 # Search ranks + the thin search table (src/etl/search_rank.py). Off by
 # default; needs fontem-api's searchMigrate.lex on in the same database.
 searchRank:
