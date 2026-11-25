@@ -76,7 +76,18 @@ def test_no_nif_and_no_legal_form_is_a_person_kept_apart_per_buyer():
     assert here.natural_person and here.gmr_id == again.gmr_id != elsewhere.gmr_id
     assert here.vat is None and here.registered_as is None
     _, _, _, payload = here.event()
-    assert payload["entity_kind"] == "natural_person"
+    assert payload["entity_kind"] == "NATURAL_PERSON"
+    assert payload["name"] == "Pessoa singular"
+    assert payload["private_name"] == "Filomena Guimarães Ferreira"
+    validate("UpsertCompany", 1, payload)
+
+
+def test_a_persons_name_is_not_repeated_in_the_contract():
+    rec = _rec(adjudicatarios=[{"nifEntContrato": "-", "descEntContrato": "Mónica Gonçalves"}],
+               concorrentes=[])
+    contract = b.events_for(rec, {}, set())[-1][3]
+    assert [p["name"] for p in contract["parties"]] == ["Pessoa singular"]
+    assert "Mónica" not in str(contract)
 
 
 def test_a_record_yields_buyer_suppliers_and_contract_all_valid():
