@@ -27,7 +27,7 @@ def search_persons(
     return {"results": source.search_persons(q, limit=limit)}
 
 
-@router.get("/{gmr_id}")
+@router.get("/{gmr_id}", responses={404: {"description": "No such person"}})
 @inject
 def person_detail(
     gmr_id: str,
