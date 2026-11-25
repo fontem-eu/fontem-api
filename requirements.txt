@@ -71,6 +71,9 @@ prometheus-client>=0.20
 pycountry
 maxminddb
 minio>=7.2
+# Streams BASE's yearly contract files (src/etl/load_base_pt): one JSON array
+# per year, up to ~700 MB unzipped -- too big to json.load in a Job.
+ijson>=3.3
 
 # Verifies the community API's access tokens so the operator endpoints
 # (entity-resolution, value-review) can be restricted to data admins.

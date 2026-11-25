@@ -1,0 +1,141 @@
+"""load_base_pt: one BASE record -> the events that put it in the graph.
+
+The records below follow the IMPIC bulk JSON field for field. No network,
+no Neo4j: the known-authorities map and the event log are doubles.
+"""
+
+import json
+import zipfile
+
+import pytest
+from fontem_event_schemas import validate
+
+from src.etl import gmr_id
+from src.etl import load_base_pt as b
+
+BUYER_NIF = "509574513"  # A. R. M. - Águas e Resíduos da Madeira (valid NIF)
+WINNER_NIF = "500326517"
+LOSER_NIF = "511005083"
+
+
+def _rec(**over):
+    rec = {
+        "idcontrato": "11486932", "idprocedimento": "7256/2025", "nAnuncio": "7256/2025",
+        "tipoContrato": ["Aquisição de serviços"], "tipoprocedimento": "Concurso público",
+        "objectoContrato": "Prestação de Serviços de Exploração da Lavandaria",
+        "adjudicante": [{"nifEntContrato": BUYER_NIF, "descEntContrato": "A. R. M., SA"}],
+        "adjudicatarios": [{"nifEntContrato": WINNER_NIF, "descEntContrato": "CJR, Lda"}],
+        "dataPublicacao": "09/06/2025", "dataCelebracaoContrato": "05/06/2025",
+        "dataDecisaoAdjudicacao": "20/05/2025", "precoContratual": "236343,29",
+        "precoBaseProcedimento": 250000, "CPV": [{"cpvID": "98310000-9"}],
+        "prazoExecucao": "365 dias", "NUTs": ["PT300 - Região Autónoma da Madeira"],
+        "concorrentes": [f"{WINNER_NIF}-CJR, Lda",
+                         f"{LOSER_NIF}-Mendes Gomes & Companhia, Lda."],
+        "numAcordoQuadro": "", "TipoMEC": "PRR - Plano de Recuperação",
+        "estadoContrato": "Celebrado",
+    }
+    rec.update(over)
+    return rec
+
+
+@pytest.mark.parametrize("nif,ok", [(BUYER_NIF, True), ("509574514", False), ("12345", False)])
+def test_nif_check_digit(nif, ok):
+    assert b.nif_valid(nif) is ok
+
+
+def test_dates_amounts_and_procedures():
+    assert b.iso_date("05/06/2025") == "2025-06-05" and b.iso_date("") is None
+    assert b.amount("236.343,29") == 236343.29 and b.amount(250000) == 250000.0
+    assert b.procedure_type("Concurso público") == "open"
+    assert b.procedure_type("Ajuste Direto Regime Geral") == "neg-wo-call"
+    assert b.procedure_type("Consulta Prévia Simplificada") == "neg-wo-call"
+    assert b.procedure_type("Ao abrigo de acordo-quadro (art.º 259.º)") is None
+
+
+def test_a_company_nif_names_the_company():
+    s = b.supplier(f"PT{WINNER_NIF}", "CJR, Lda", BUYER_NIF)
+    assert s.gmr_id == gmr_id.from_national_id("PRT", WINNER_NIF)
+    assert (s.vat, s.registered_as, s.natural_person) == (f"PT{WINNER_NIF}", WINNER_NIF, False)
+
+
+def test_a_foreign_vat_names_a_foreign_company():
+    s = b.supplier("ESB12345678", "Rolls-Royce Solutions Iberica SL", BUYER_NIF)
+    assert s.vat == "ESB12345678" and s.country == "ESP" and not s.natural_person
+
+
+def test_no_nif_and_a_legal_form_is_a_company_by_name():
+    s = b.supplier("-", "ROLLS-ROYCE SOLUTIONS IBERICA SL", BUYER_NIF)
+    assert not s.natural_person
+    assert s.gmr_id == gmr_id.from_name("PRT", "ROLLS-ROYCE SOLUTIONS IBERICA SL")
+
+
+def test_no_nif_and_no_legal_form_is_a_person_kept_apart_per_buyer():
+    here = b.supplier("-", "Filomena Guimarães Ferreira", BUYER_NIF)
+    again = b.supplier("-", "FILOMENA GUIMARÃES FERREIRA", BUYER_NIF)
+    elsewhere = b.supplier("-", "Filomena Guimarães Ferreira", "600075974")
+    assert here.natural_person and here.gmr_id == again.gmr_id != elsewhere.gmr_id
+    assert here.vat is None and here.registered_as is None
+    _, _, _, payload = here.event()
+    assert payload["entity_kind"] == "natural_person"
+
+
+def test_a_record_yields_buyer_suppliers_and_contract_all_valid():
+    new = set()
+    events = b.events_for(_rec(), {}, new)
+    kinds = [e[0] for e in events]
+    assert kinds == ["UpsertAuthority", "UpsertCompany", "UpsertCompany", "UpsertContract"]
+    for event_type, _, _, payload in events:
+        validate(event_type, 1, payload)
+    contract = events[-1][3]
+    assert events[-1][1] == "http://data.fontem.eu/id/Contract/base-pt:11486932"
+    assert contract["source"] == "base-pt" and contract["contract_key"] == "base-pt:11486932"
+    assert contract["value_eur"] == 236343.29 and contract["signed_date"] == "2025-06-05"
+    assert contract["procedure_type"] == "open" and contract["cpv"] == "98310000"
+    assert contract["nuts"] == "PT300" and contract["execution_days"] == 365
+    assert contract["tenders_received"] == 2 and contract["eu_funded"] is True
+    roles = {p["role"]: p["company_gmr_id"] for p in contract["parties"]}
+    assert roles == {"winner": gmr_id.from_national_id("PRT", WINNER_NIF),
+                     "named_tenderer": gmr_id.from_national_id("PRT", LOSER_NIF)}
+    assert len(new) == 1
+
+
+def test_a_buyer_the_graph_knows_is_reused_and_not_announced():
+    events = b.events_for(_rec(), {BUYER_NIF: "ted-authority-1"}, set())
+    assert [e[0] for e in events][0] == "UpsertCompany"
+    assert events[-1][3]["authority_id"] == "ted-authority-1"
+
+
+class _Batch:
+    def __init__(self, sink):
+        self.sink = sink
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def upsert(self, event_type, *, iri, domain, payload):  # pylint: disable=unused-argument
+        self.sink.append(event_type)
+
+
+class _Log:
+    def __init__(self):
+        self.events = []
+
+    def batch(self, *_args, **_kw):
+        return _Batch(self.events)
+
+
+def test_an_unchanged_record_is_not_emitted_again(tmp_path):
+    path = tmp_path / "contratos2025.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contratos2025.json", json.dumps([_rec(), _rec(idcontrato="2")]))
+    state, log = b.State(None, tmp_path / "state"), _Log()
+    first = b.load_year(path, 2025, log, state, {})
+    assert first["emitted"] == 2 and first["events"] == len(log.events)
+    # one buyer, two suppliers, two contracts: each entity announced once
+    assert sorted(log.events) == ["UpsertAuthority", "UpsertCompany", "UpsertCompany",
+                                  "UpsertContract", "UpsertContract"]
+    again = b.load_year(path, 2025, _Log(), state, {})
+    assert again == {"records": 2, "emitted": 0, "unchanged": 2, "events": 0}
