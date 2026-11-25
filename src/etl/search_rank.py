@@ -71,6 +71,8 @@ RANK_TYPES: tuple[str, ...] = (
     "AWARDED_TO", "AWARDED", "BID_ON", "LISTED_AS", "SUBSIDIARY_OF",
     "REPORTED", "FILED_BY", "SANCTIONED", "HAS_WIKI", "UNDER_PROGRAMME",
     "REGISTERED_BY", "ANSWERED_BY",
+    # National registers (Zucman Z2): who owns a company, who sits on its board.
+    "OWNS", "DIRECTS", "DIRECTOR_OF",
 )
 
 #: Contracts: ln(1 + value_eur / CONTRACT_VALUE_UNIT) — a €1M contract 0.7,
@@ -126,6 +128,9 @@ SPECS: tuple[NodeSpec, ...] = (
              extra="coalesce(toInteger(n.total_supporters), 0) / 10000"),
     NodeSpec("legislation", "LegalAct", "celex", extra=_LEGAL_ACT_WEIGHT),
     NodeSpec("wikidata", "WikidataItem", "qid", wikidata=True),
+    # People national registers name (Zucman Z2, the owner's decision of
+    # 2026-11-25), ranked by the companies they own and direct.
+    NodeSpec("person", "Person", "gmr_id"),
 )
 
 #: The search key of an entity a Wikidata item describes (HAS_WIKI).

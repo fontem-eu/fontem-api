@@ -1,12 +1,13 @@
 """
 Persons API Router
 ===================
-Endpoints for company directors and officers.
+The people national company registers name -- owners and board members
+(Zucman Z2, the owner's decision of 2026-11-25), keyed by gmr_id.
 """
 from __future__ import annotations
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from src.analysis.person_data_source import PersonDataSource
 
@@ -26,14 +27,14 @@ def search_persons(
     return {"results": source.search_persons(q, limit=limit)}
 
 
-@router.get("/{person_id}")
+@router.get("/{gmr_id}")
 @inject
 def person_detail(
-    person_id: str,
+    gmr_id: str,
     source: FromDishka[PersonDataSource],
 ):
-    """Return all roles held by a person."""
-    roles = source.get_person_roles(person_id)
-    if not roles:
-        return {"person_id": person_id, "roles": []}
-    return {"person_id": person_id, "roles": roles}
+    """A person, with the companies they sit on the board of or own shares in."""
+    person = source.get_person(gmr_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="no such person")
+    return {"person": person, "roles": source.get_person_roles(gmr_id)}

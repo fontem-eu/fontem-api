@@ -82,7 +82,15 @@ def test_every_search_type_but_contracts_is_read_from_the_graph():
     # them has a spec, or it would silently never rank.
     assert {s.entity_type for s in sr.SPECS} == {
         "company", "authority", "fund", "eu_cohesion", "eu_lobbying", "sanction", "petition",
-        "legislation", "wikidata"}
+        "legislation", "wikidata", "person"}
+
+
+def test_people_rank_by_the_companies_they_own_and_direct():
+    """Register people (Zucman Z2) are searchable: ranked like the others,
+    by their links, and the register links lift companies too."""
+    person = next(s for s in sr.SPECS if s.entity_type == "person")
+    assert (person.label, person.key) == ("Person", "gmr_id")
+    assert {"OWNS", "DIRECTS", "DIRECTOR_OF"} <= set(sr.RANK_TYPES)
 
 
 def test_a_petitions_supporters_and_an_acts_weight_count_like_a_relationship():
