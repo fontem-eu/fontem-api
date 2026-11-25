@@ -21,6 +21,7 @@ from .identity import identity_class
 from ._value_quality import (
     canonical_count,
     canonical_predicate,
+    uncovered_predicate,
     trusted_value_sum,
 )
 from .neo4j_client import Neo4jClient
@@ -163,7 +164,7 @@ class GraphContractSource(ContractDataSource):
                 # two members of the class is reachable twice.
                 identity_class("Company", "gmr_id")
                 + "MATCH (a:Authority)-[:AWARDED]->(ct:Contract)"
-                "-[:AWARDED_TO]->(me) "
+                f"-[:AWARDED_TO]->(me) WHERE {uncovered_predicate('ct')} "
                 # Same grain fix as the authority list, mirrored: here
                 # the fan-out is the BUYER side, because 22,156 prod
                 # contracts carry more than one :AWARDED edge (worst:
@@ -173,7 +174,7 @@ class GraphContractSource(ContractDataSource):
                 "WITH ct, collect(DISTINCT a) AS buyers "
                 "OPTIONAL MATCH (ct)-[:CATEGORIZED_AS]->(cpv:CPV) "
                 "WITH ct, cpv, buyers, head(buyers) AS a "
-                "RETURN ct.ted_notice_id AS notice_id, "
+                "RETURN ct.ted_notice_id AS notice_id, ct{.contract_key, .source} AS reg, "
                 # ted_publication_number is the human-readable TED ID
                 # ("295342-2026"); the UI uses it to short-circuit the
                 # /api/contracts/<id>/ted-link redirector and link
@@ -241,7 +242,7 @@ class GraphContractSource(ContractDataSource):
             if r.get("cpv_description"):
                 cpv_label = f"{r['cpv']} - {r['cpv_description']}"
             contracts.append({
-                "ted_notice_id": r["notice_id"],
+                "ted_notice_id": r["notice_id"], **(r.get("reg") or {}),
                 "ted_publication_number": r.get("publication_number"),
                 "title": r["title"],
                 # The original, when `title` is a translation (else None).
@@ -313,7 +314,7 @@ class GraphContractSource(ContractDataSource):
                 # contract, so the row's authority fields stay truthful.
                 identity_class("Authority", "authority_id", param="aid",
                                out="a")
-                + "MATCH (a)-[:AWARDED]->(ct:Contract) "
+                + f"MATCH (a)-[:AWARDED]->(ct:Contract) WHERE {uncovered_predicate('ct')} "
                 # The supplier is optional, as on the detail page: a
                 # contract whose only supplier the cleaning stage
                 # withheld (data-backlog Part 5, C2 - the name field
@@ -342,7 +343,7 @@ class GraphContractSource(ContractDataSource):
                 # UI already reads; contractor_count is what lets it say
                 # there are others rather than silently showing one.
                 "WITH ct, cpv, winners, head(winners) AS c "
-                "RETURN ct.ted_notice_id AS notice_id, "
+                "RETURN ct.ted_notice_id AS notice_id, ct{.contract_key, .source} AS reg, "
                 "  ct.ted_publication_number AS publication_number, "
                 f"  {title_expr} AS title, "
                 f"  {title_original_expr('ct', lang)} AS title_original, "
@@ -400,7 +401,7 @@ class GraphContractSource(ContractDataSource):
             if r.get("cpv_description"):
                 cpv_label = f"{r['cpv']} - {r['cpv_description']}"
             contracts.append({
-                "ted_notice_id": r["notice_id"],
+                "ted_notice_id": r["notice_id"], **(r.get("reg") or {}),
                 "ted_publication_number": r.get("publication_number"),
                 "title": r["title"],
                 # The original, when `title` is a translation (else None).

@@ -32,12 +32,15 @@ def test_cast_wraps_in_tofloat():
     assert "coalesce(coalesce(ct.current_value, ct.value_eur), 0)" not in frag
 
 
-def test_canonical_predicate_is_is_current_only():
+def test_canonical_predicate_is_current_and_not_covered():
     """The sink maintains is_current on every contract entity; the old
     notice_type fallback (a raw can-modif notice is not canonical) is
-    gone because modifications are :Notice nodes, never :Contract."""
+    gone because modifications are :Notice nodes, never :Contract. A
+    BASE contract covered by a TED one -- or proposed as covered and not
+    declined -- carries covered = true and is left out, so the pair counts
+    once."""
     pred = canonical_predicate("ct")
-    assert pred == "ct.is_current = true"
+    assert pred == "ct.is_current = true AND NOT coalesce(ct.covered, false)"
     assert "notice_type" not in pred
 
 

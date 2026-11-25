@@ -20,7 +20,9 @@ authority is one body here:
                     a member of the class benefits from
 
 Notices are counted, never summed: a TED ``:Contract`` is one notice, and a
-modification restates the whole value, so a sum would double-count.
+modification restates the whole value, so a sum would double-count. Only TED
+contracts count here (``source`` unset); a national register's contracts
+(Portugal's BASE) are not TED notices.
 
 Amounts are what the 100 largest recipients received, not the whole plan:
 ``plan_total_eur`` is the export's own total for those rows, which the
@@ -64,8 +66,10 @@ RETURN d.disclosure_id AS disclosure_id, d.detail_amount_eur AS eur,
        c.gmr_id AS gmr_id,
        coalesce(lei_names[0], c.name, d.detail_recipient_names[0]) AS name,
        [a IN auths | a.authority_id][0] AS authority_id,
-       reduce(n = 0, x IN cls | n + COUNT { (x)<-[:AWARDED_TO]-() }) AS ted_awards_won,
-       reduce(n = 0, a IN auths | n + COUNT { (a)-[:AWARDED]->() }) AS ted_notices,
+       reduce(n = 0, x IN cls |
+              n + COUNT { (x)<-[:AWARDED_TO]-(k:Contract) WHERE k.source IS NULL }) AS ted_awards_won,
+       reduce(n = 0, a IN auths |
+              n + COUNT { (a)-[:AWARDED]->(k:Contract) WHERE k.source IS NULL }) AS ted_notices,
        reduce(n = 0, x IN cls |
               n + COUNT { (x)<-[:FILED_BY]-(:Disclosure {system: 'eu-cohesion'}) }) AS cohesion
 ORDER BY eur DESC, name

@@ -20,6 +20,18 @@ handles them identically:
    one canonical node per underlying contract). Aggregates therefore sum
    ``current_value`` over canonical nodes only.
 
+3. **One contract, two registers.** A contract Portugal's BASE register
+   publishes may also be a TED award (BASE has every contract; TED the
+   ones above EU thresholds). The BASE copy is kept and linked
+   ``(:Contract {source: 'base-pt'})-[:COVERED_BY]->(:Contract)``; a
+   proposed link awaiting review is ``COVERED_BY_CANDIDATE``. Whoever
+   writes either edge stamps ``covered = true`` on the BASE contract
+   (the sink for COVERED_BY, the consolidator for a candidate, cleared
+   when a reviewer declines it), and aggregates leave covered contracts
+   out: the TED contract is counted, an uncertain link never counts
+   twice. A property, not an edge test: an EXISTS subquery per contract
+   cost ~70% on a 45k-contract aggregate, the property nothing measurable.
+
 Both flags are absent on rows written before their producers shipped, so they
 coalesce safely: ``value_low_confidence`` → false (trust old rows), and a node
 with no ``is_current`` is treated as canonical unless it is a ``can-modif``
@@ -27,6 +39,13 @@ notice (so the ~4/5 of never-modified contracts need no backfill, while raw
 modification notices are excluded until the collapse pass stamps them).
 """
 from __future__ import annotations
+
+
+def uncovered_predicate(binding: str = "ct") -> str:
+    """Boolean Cypher: not a register contract covered by another (module
+    doc, point 3). For lists, which show every contract but must not show
+    one twice."""
+    return f"NOT coalesce({binding}.covered, false)"
 
 
 def canonical_predicate(binding: str = "ct") -> str:
@@ -37,9 +56,12 @@ def canonical_predicate(binding: str = "ct") -> str:
     chain of award + modifications, or a modification-only contract
     whose award was never ingested). Modification notices are :Notice
     nodes, never :Contract, so nothing here needs to look at
-    ``notice_type`` any more: ``is_current`` is the whole predicate.
+    ``notice_type`` any more.
+
+    A register contract covered by another (module doc, point 3) is not
+    canonical: the contract it duplicates is counted instead.
     """
-    return f"{binding}.is_current = true"
+    return f"{binding}.is_current = true AND {uncovered_predicate(binding)}"
 
 
 def _current_value(binding: str, *, cast: bool) -> str:

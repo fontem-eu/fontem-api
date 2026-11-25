@@ -26,7 +26,7 @@ data and should not appear in a chart.</p>
 <code>SUBSIDIARY_OF</code>, <code>SAME_AS</code>, <code>SANCTIONED</code>,
 <code>UNDER_PROGRAMME</code>, <code>FINANCED_BY</code>,
 <code>LOCATED_IN</code>, <code>PART_OF</code>, <code>CHILD_OF</code>,
-<code>MODIFIES</code>, <code>NOTICE_OF</code>, <code>LISTED_AS</code>,
+<code>MODIFIES</code>, <code>NOTICE_OF</code>, <code>COVERED_BY</code>, <code>LISTED_AS</code>,
 <code>REGISTERED_BY</code>, <code>FILED_BY</code>, <code>REPORTED</code>,
 <code>ANSWERED_BY</code>, <code>PRODUCED</code>, <code>APPLIED</code>.</p>
 <h2>Two things to know before counting</h2>
@@ -35,6 +35,13 @@ as several nodes — country subsidiaries, spelling variants, punctuation.
 <code>SAME_AS</code> links some of them, and it is <em>reviewed</em>: an
 unreviewed link is a candidate, not a fact. A <code>count(DISTINCT c)</code>
 over name matches will overcount.</p>
+<p><strong>Some contracts are published twice.</strong> Contracts come from
+TED and from Portugal's BASE register (<code>source: 'base-pt'</code>), which
+lists every Portuguese public contract, including the ones TED also carries.
+A BASE contract that is a TED contract points at it with
+<code>COVERED_BY</code> and carries <code>covered = true</code>. Count and sum
+contracts with <code>WHERE ct.is_current = true AND NOT coalesce(ct.covered,
+false)</code> so each is counted once.</p>
 <p><strong>Direction is not always what it reads like.</strong> Match
 relationships without a direction arrow unless you have checked which way
 round they are stored.</p>
@@ -47,5 +54,6 @@ cap, and counting across every <code>AWARDED_TO</code> relationship — three
 quarters of a million and growing — exceeds it. Anchor the match on an indexed
 property first, then group:</p>
 <pre><code>MATCH (ct:Contract {country: 'DEU'})-[:AWARDED_TO]-(c:Company)
+WHERE ct.is_current = true AND NOT coalesce(ct.covered, false)
 RETURN c.name AS supplier, count(ct) AS contracts, sum(ct.value_eur) AS total_eur
 ORDER BY contracts DESC LIMIT 20</code></pre>
