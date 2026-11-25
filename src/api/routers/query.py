@@ -364,9 +364,23 @@ def _notifications(result) -> list[dict]:
     return out
 
 
-def _jsonable(v):
+#: Properties no query result carries: a natural-person supplier's name
+#: (Portugal's BASE), kept in the graph and never shown.
+_PRIVATE_PROPS = frozenset({"private_name"})
+
+
+def _reject_private(query: str) -> None:
+    if any(p in query for p in _PRIVATE_PROPS):
+        raise HTTPException(status_code=400,
+                            detail="private_name holds a person's name and is not queryable")
+
+
+def _jsonable(v):  # pylint: disable=too-many-return-statements
     if isinstance(v, (str, int, float, bool)) or v is None:
         return v
+    if hasattr(v, "labels") and hasattr(v, "items"):  # a neo4j Node: its text, unnamed
+        props = {k: x for k, x in v.items() if k not in _PRIVATE_PROPS}
+        return f"<Node element_id={v.element_id!r} labels={v.labels!r} properties={props!r}>"
     if isinstance(v, decimal.Decimal):
         return float(v)
     if isinstance(v, (_dt.date, _dt.datetime, _dt.time)):
@@ -374,7 +388,7 @@ def _jsonable(v):
     if isinstance(v, (list, tuple)):
         return [_jsonable(x) for x in v]
     if isinstance(v, dict):
-        return {str(k): _jsonable(x) for k, x in v.items()}
+        return {str(k): _jsonable(x) for k, x in v.items() if k not in _PRIVATE_PROPS}
     return str(v)
 
 
@@ -396,6 +410,7 @@ def cypher_query(body: Annotated[dict, Body(...)], neo4j: FromDishka[Neo4jClient
     query = _validate(body.get("query") or "", _CYPHER_FORBIDDEN, "Cypher")
     params = _validate_params(body.get("params"))
     _reject_cypher_reach(query)
+    _reject_private(query)
 
     def _run(tx):
         # `parameters=` (not **kwargs) so a caller-supplied bind can never
@@ -550,12 +565,14 @@ def _cypher_schema(neo4j: Neo4jClient) -> dict:
             name = lbl.replace("`", "``")
             out[lbl] = [r["k"] for r in tx.run(
                 f"MATCH (n:`{name}`) WITH n LIMIT {_SCHEMA_SAMPLE} "
-                "UNWIND keys(n) AS k RETURN DISTINCT k ORDER BY k")]
+                "UNWIND keys(n) AS k RETURN DISTINCT k ORDER BY k")
+                if r["k"] not in _PRIVATE_PROPS]
         return {k: v for k, v in out.items() if v}
 
     def _keys(tx):
         return [r["propertyKey"] for r in tx.run(
-                "CALL db.propertyKeys() YIELD propertyKey RETURN propertyKey ORDER BY propertyKey")]
+                "CALL db.propertyKeys() YIELD propertyKey RETURN propertyKey ORDER BY propertyKey")
+                if r["propertyKey"] not in _PRIVATE_PROPS]
 
     with neo4j.session() as session:
         labels = session.execute_read(_labels)

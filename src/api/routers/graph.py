@@ -49,15 +49,17 @@ _ALWAYS_EXCLUDED = {
     "CLIENT_OF", "SUPPLIER_OF",
 }
 _EXCLUDED = _ALWAYS_EXCLUDED
-_LABEL_ID = {
-    "Company": "gmr_id",
-    "Authority": "authority_id",
-    "Person": "person_id",
-    "Contract": "ted_notice_id",
+_LABEL_ID = (
+    ("Company", "gmr_id"),
+    ("Authority", "authority_id"),
+    ("Person", "person_id"),
+    ("Contract", "ted_notice_id"),
+    # A national register's contract (Portugal's BASE) has no TED notice.
+    ("Contract", "contract_key"),
     # disclosure_id, not tr_id: tr_id is present on ZERO Lobbyist nodes,
     # so this lookup could never match one.
-    "Lobbyist": "disclosure_id",
-}
+    ("Lobbyist", "disclosure_id"),
+)
 
 
 # ── Neo4j helpers ─────────────────────────────────────────────
@@ -65,7 +67,7 @@ _LABEL_ID = {
 
 def _detect_entity(session, entity_id: str) -> tuple[str, str] | None:
     """Return (label, id_property) or None if entity not found."""
-    for label, id_prop in _LABEL_ID.items():
+    for label, id_prop in _LABEL_ID:
         result = session.run(
             f"MATCH (n:{label} {{{id_prop}: $eid}}) "
             f"RETURN labels(n)[0] AS label LIMIT 1",
@@ -137,6 +139,7 @@ def _node_id(node) -> str:
         or props.get("authority_id")
         or props.get("person_id")
         or props.get("ted_notice_id")
+        or props.get("contract_key")
         or props.get("tr_id")
         or str(node.element_id)
     )
@@ -163,8 +166,9 @@ def _json_safe(value):
 
 
 def _clean_props(props: dict) -> dict:
-    """Remove None values and internal IDs; JSON-safe the rest."""
-    skip = {"gmr_id", "authority_id", "person_id", "ted_notice_id", "tr_id"}
+    """Remove None values, internal IDs and a natural person's name (kept
+    in private_name, never shown); JSON-safe the rest."""
+    skip = {"gmr_id", "authority_id", "person_id", "ted_notice_id", "tr_id", "private_name"}
     return {
         k: _json_safe(v) for k, v in props.items()
         if v is not None and k not in skip
