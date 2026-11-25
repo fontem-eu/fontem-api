@@ -6,12 +6,15 @@ contract detail, sector summary, and unified search.
 """
 from __future__ import annotations
 
+import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 
 import httpx
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -21,6 +24,7 @@ from src.analysis.person_data_source import PersonDataSource
 from src.api import graph_schema
 from src.api.lang import authority_name_expr, safe_lang
 from src.api.listed_companies import ListedCompanies
+from src.api.ttl_cache import KeyedStore
 from src.data.graph.authority_ensemble import company_side
 from src.data.graph.identity import authority_twin
 from src.data.graph.wikidata_link import linked_qid
@@ -539,12 +543,35 @@ _LOBBYIST_QUERY = (
 )
 
 
+#: How long a header-search answer is reused, in seconds (0: not at all;
+#: the tests set that). The search box asks on every pause in typing, and
+#: the same prefixes come back as people type, delete and retype; the
+#: graph's names change when an ETL run lands, a few times a day.
+SEARCH_CACHE_SECONDS_ENV = "SEARCH_CACHE_SECONDS"
+_SEARCH_CACHE_DEFAULT_S = 300.0
+#: How long a browser may reuse an answer without asking again.
+_SEARCH_BROWSER_MAX_AGE_S = 60
+_SEARCH_CACHE = KeyedStore(maxsize=4096)
+#: The branches of one search run side by side, each in its own session.
+#: A pool shared by all requests bounds how many queries searches send at
+#: once (five per search: about six searches at a time).
+_SEARCH_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="search")
+
+
+def _search_cache_seconds() -> float:
+    try:
+        return float(os.environ.get(SEARCH_CACHE_SECONDS_ENV, _SEARCH_CACHE_DEFAULT_S))
+    except ValueError:
+        return _SEARCH_CACHE_DEFAULT_S
+
+
 @router.get("/search")
 @inject
 # contract_source is injected to pin the dependency in the OpenAPI surface
 # and keep the dishka container wired the same as the other contract endpoints,
 # even though this handler reads directly from Neo4j.
-def unified_search(  # pylint: disable=too-many-locals,unused-argument,too-many-arguments
+def unified_search(  # pylint: disable=unused-argument,too-many-arguments
+    response: Response,
     q: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=50),
     lang: str | None = Query(None),
@@ -553,183 +580,220 @@ def unified_search(  # pylint: disable=too-many-locals,unused-argument,too-many-
     neo4j: FromDishka[Neo4jClient],
     listed_companies: FromDishka[ListedCompanies],
 ):
-    """Unified search across companies and authorities.
+    """Unified search across companies and authorities: the header search
+    box's suggestions.
 
     Prioritizes: listed companies > companies with contracts > all others.
     Matches on both company name AND ticker symbol.
     Deduplicates by gmr_id (a company with multiple listings appears once).
+
+    The answer for a query (case and spacing aside) is reused for
+    SEARCH_CACHE_SECONDS, and a browser may reuse it for a minute.
+    """
+    query = " ".join(q.split())
+    key = (query.lower(), limit, safe_lang(lang))
+    computed = []
+
+    def compute():
+        computed.append(True)
+        return _search_entities(neo4j, listed_companies, query, limit, safe_lang(lang))
+
+    found = _SEARCH_CACHE.get_or_compute(key, _search_cache_seconds(), compute)
+    response.headers["Cache-Control"] = f"public, max-age={_SEARCH_BROWSER_MAX_AGE_S}"
+    return {"query": q, **found, "cached": not computed}
+
+
+def _search_entities(  # pylint: disable=too-many-locals
+    neo4j: Neo4jClient, listed_companies: ListedCompanies,
+    q: str, limit: int, lang: str | None,
+) -> dict:
+    """The header search's branches. Listed companies first (in memory);
+    then the graph branches side by side, each in its own session: they
+    used to run one after another, about 90 + 185 ms for "siemens" in the
+    two company branches alone.
 
     No branch reads a whole label: listed companies come from an in-memory
     directory, authorities and lobbyists from their name indexes. Each
     keystroke used to read ~790k records, which cost ~0.3 s with the page
     cache warm and ~10 s on the shared graph once it had turned over.
     """
-    with neo4j.session() as session:
-        # 1. Listed companies matching by ticker OR name, answered from the
-        # in-memory directory (src/api/listed_companies.py), which applies
-        # the same rules as the query below. The query runs only until the
-        # directory's first load, seconds after a start: it reads every
-        # listing and its company, 605,081 db accesses for "Apple".
-        #
-        # Without a rank,
-        # a CONTAINS-only hit ("Pineapple" contains "apple") can outrank
-        # an exact-name match ("Apple Inc.") because Neo4j has no implicit
-        # ordering — smoke test SEARCH-04 caught this when PINEAPPL.L
-        # surfaced before AAPL for q="Apple". Score tiers:
-        #   4 → name equals q exactly
-        #   3 → ticker equals q exactly
-        #   2 → name starts with q (Apple Inc., Apple Hospitality, ...)
-        #   1 → ticker starts with q
-        #   0 → name contains q (the fallback that PINEAPPLE POWER hits)
-        # Within a tier, shorter names win (Apple Inc. → 10 chars beats
-        # Apple Hospitality REIT, Inc. → 28 chars); alphabetical tiebreak
-        # after that for determinism across reruns.
-        listed = listed_companies.search(q, limit)
-        if listed is None:
-            listed = session.run(
-                "MATCH (c:Company)-[:LISTED_AS]->(l:Listing) "
-                "WHERE toLower(l.ticker) STARTS WITH toLower($q) "
-                "   OR toLower(c.name) CONTAINS toLower($q) "
-                "WITH c, l, "
-                "  CASE "
-                "    WHEN toLower(c.name) = toLower($q) THEN 4 "
-                "    WHEN toLower(l.ticker) = toLower($q) THEN 3 "
-                "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
-                "    WHEN toLower(l.ticker) STARTS WITH toLower($q) THEN 1 "
-                "    ELSE 0 END AS rank "
-                "WITH c, max(rank) AS rank, "
-                "  collect(l.ticker)[0] AS ticker, "
-                "  collect(l.exchange)[0] AS exchange, "
-                "  collect(l.currency)[0] AS currency "
-                "RETURN c.gmr_id AS gmr_id, c.name AS name, "
-                "  c.country AS country, "
-                "  ticker, exchange, currency, "
-                "  true AS is_active, rank "
-                "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
-                "LIMIT $limit",
-                q=q, limit=limit,
-            ).data()
+    started = time.perf_counter()
+    ft = _fulltext_query(q)
 
-        seen = {r["gmr_id"] for r in listed}
+    def run(cypher: str, **params) -> list[dict]:
+        with neo4j.session() as session:
+            return session.run(cypher, **params).data()
 
-        # 2. Companies with contracts (procurement-only, no listing).
-        # Same tier scheme as above; no ticker tier because there's no
-        # Listing edge on these.
-        remaining = max(0, limit - len(listed))
-        procurement = []
-        if remaining > 0 and _fulltext_query(q):
-            procurement = session.run(
-                # Candidates come from the full-text index on Company.name,
-                # then we check they have a contract. The old shape started
-                # from (:Contract) and scanned 2.4M of them to find the
-                # companies, with toLower(name) CONTAINS defeating every
-                # index on the way: 5.5s for one branch of one search.
-                # Measured after: 0.02-0.10s, same top-5 results.
-                "CALL db.index.fulltext.queryNodes('company_name_ft', $ft) "
-                "YIELD node AS c "
-                "WHERE NOT c.gmr_id IN $seen "
-                "  AND toLower(c.name) CONTAINS toLower($q) "
-                "  AND EXISTS { (:Contract)-[:AWARDED_TO]->(c) } "
-                "WITH DISTINCT c, "
-                "  CASE "
-                "    WHEN toLower(c.name) = toLower($q) THEN 4 "
-                "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
-                "    ELSE 0 END AS rank "
-                "RETURN c.gmr_id AS gmr_id, c.name AS name, "
-                "  c.country AS country, "
-                "  null AS ticker, null AS exchange, null AS currency, "
-                "  null AS is_active, rank "
-                "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
-                "LIMIT $remaining",
-                q=q, ft=_fulltext_query(q), seen=list(seen), remaining=remaining,
-            ).data()
-
-        # 3. Cohesion-only beneficiaries (no listing, no contract) — EU
-        # cohesion (Kohesio) grant recipients. They are canonical :Company
-        # nodes now, so make them findable. Excludes the unnamed 'nan'
-        # collapse node.
-        seen |= {r["gmr_id"] for r in procurement}
-        remaining = max(0, limit - len(listed) - len(procurement))
-        cohesion = []
-        if remaining > 0 and _fulltext_query(q):
-            cohesion = session.run(
-                "CALL db.index.fulltext.queryNodes('company_name_ft', $ft) "
-                "YIELD node AS c "
-                "WHERE NOT c.gmr_id IN $seen "
-                "  AND toLower(c.name) CONTAINS toLower($q) "
-                "  AND EXISTS { (c)<-[:FILED_BY]-"
-                "      (:Disclosure {system:'eu-cohesion'}) } "
-                # Cypher has no `x NOT IN list` operator (that's SQL) — it must
-                # be `NOT x IN list`. The old form raised CypherSyntaxError, but
-                # only when this branch ran (listed+procurement < limit), so it
-                # slipped past common queries and 500'd on narrower ones.
-                "  AND NOT toLower(trim(coalesce(c.name, ''))) IN "
-                "      ['nan', '', 'n/a', 'none', 'null', '-'] "
-                "WITH DISTINCT c, "
-                "  CASE WHEN toLower(c.name) = toLower($q) THEN 4 "
-                "       WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
-                "       ELSE 0 END AS rank "
-                "RETURN c.gmr_id AS gmr_id, c.name AS name, "
-                "  c.country AS country, "
-                "  null AS ticker, null AS exchange, null AS currency, "
-                "  null AS is_active, rank "
-                "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
-                "LIMIT $remaining",
-                q=q, ft=_fulltext_query(q), seen=list(seen), remaining=remaining,
-            ).data()
-
-        company_rows = listed + procurement + cohesion
-        for r in company_rows:
-            r["symbol"] = r.get("ticker")
-            r["search_name"] = (
-                f"{r.get('name', '')} {r.get('ticker', '')}".lower()
-            )
-            r["search_keywords"] = r["search_name"]
-            r["data_source"] = (
-                "esef" if r.get("currency") not in (None, "USD")
-                else "edgar"
-            )
-            # `rank` is only used to sort inside the Cypher; clients see
-            # the ordered list, not the raw score.
-            r.pop("rank", None)
-
-        # 3. Authorities — name coalesces with translation if lang given.
-        # A query with no searchable token has nothing to ask the index:
-        # Lucene rejects an empty query rather than returning nothing.
-        ft = _fulltext_query(q)
-        auth_rows = session.run(
-            _authority_query(safe_lang(lang)),
-            q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES,
-        ).data() if ft else []
-        # The published name beside a translated one, as on contract rows.
-        for r in auth_rows:
-            published = r.pop("published", None)
-            r["name_original"] = published if published and published != r["name"] else None
-
-        # 4. Persons
-        person_rows = session.run(
-            "MATCH (p:Person) "
-            "WHERE toLower(p.first_name + ' ' + p.name) "
-            "  CONTAINS toLower($q) "
-            "OPTIONAL MATCH (p)-[r:DIRECTS {current: true}]->"
-            "  (c:Company) "
-            "RETURN DISTINCT p.person_id AS person_id, "
-            "  p.first_name AS first_name, p.name AS name, "
-            "  p.birth_year AS birth_year, "
-            "  collect(DISTINCT c.name)[0..2] AS companies "
+    # 1. Listed companies matching by ticker OR name, answered from the
+    # in-memory directory (src/api/listed_companies.py), which applies
+    # the same rules as the query below. The query runs only until the
+    # directory's first load, seconds after a start: it reads every
+    # listing and its company, 605,081 db accesses for "Apple".
+    #
+    # Without a rank,
+    # a CONTAINS-only hit ("Pineapple" contains "apple") can outrank
+    # an exact-name match ("Apple Inc.") because Neo4j has no implicit
+    # ordering — smoke test SEARCH-04 caught this when PINEAPPL.L
+    # surfaced before AAPL for q="Apple". Score tiers:
+    #   4 → name equals q exactly
+    #   3 → ticker equals q exactly
+    #   2 → name starts with q (Apple Inc., Apple Hospitality, ...)
+    #   1 → ticker starts with q
+    #   0 → name contains q (the fallback that PINEAPPLE POWER hits)
+    # Within a tier, shorter names win (Apple Inc. → 10 chars beats
+    # Apple Hospitality REIT, Inc. → 28 chars); alphabetical tiebreak
+    # after that for determinism across reruns.
+    listed = listed_companies.search(q, limit)
+    if listed is None:
+        listed = run(
+            "MATCH (c:Company)-[:LISTED_AS]->(l:Listing) "
+            "WHERE toLower(l.ticker) STARTS WITH toLower($q) "
+            "   OR toLower(c.name) CONTAINS toLower($q) "
+            "WITH c, l, "
+            "  CASE "
+            "    WHEN toLower(c.name) = toLower($q) THEN 4 "
+            "    WHEN toLower(l.ticker) = toLower($q) THEN 3 "
+            "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
+            "    WHEN toLower(l.ticker) STARTS WITH toLower($q) THEN 1 "
+            "    ELSE 0 END AS rank "
+            "WITH c, max(rank) AS rank, "
+            "  collect(l.ticker)[0] AS ticker, "
+            "  collect(l.exchange)[0] AS exchange, "
+            "  collect(l.currency)[0] AS currency "
+            "RETURN c.gmr_id AS gmr_id, c.name AS name, "
+            "  c.country AS country, "
+            "  ticker, exchange, currency, "
+            "  true AS is_active, rank "
+            "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
             "LIMIT $limit",
             q=q, limit=limit,
-        ).data()
+        )
+    seen = [r["gmr_id"] for r in listed]
+    remaining = max(0, limit - len(listed))
+    branches = {}
 
-        # 5. Lobbyists
-        lobbyist_rows = session.run(
-            _LOBBYIST_QUERY, q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES,
-        ).data() if ft else []
+    # 2. Companies with contracts (procurement-only, no listing).
+    # Same tier scheme as above; no ticker tier because there's no
+    # Listing edge on these.
+    if remaining > 0 and ft:
+        branches["procurement"] = _SEARCH_POOL.submit(
+            run,
+            # Candidates come from the full-text index on Company.name,
+            # then we check they have a contract. The old shape started
+            # from (:Contract) and scanned 2.4M of them to find the
+            # companies, with toLower(name) CONTAINS defeating every
+            # index on the way: 5.5s for one branch of one search.
+            # Measured after: 0.02-0.10s, same top-5 results.
+            "CALL db.index.fulltext.queryNodes('company_name_ft', $ft) "
+            "YIELD node AS c "
+            "WHERE NOT c.gmr_id IN $seen "
+            "  AND toLower(c.name) CONTAINS toLower($q) "
+            "  AND EXISTS { (:Contract)-[:AWARDED_TO]->(c) } "
+            "WITH DISTINCT c, "
+            "  CASE "
+            "    WHEN toLower(c.name) = toLower($q) THEN 4 "
+            "    WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
+            "    ELSE 0 END AS rank "
+            "RETURN c.gmr_id AS gmr_id, c.name AS name, "
+            "  c.country AS country, "
+            "  null AS ticker, null AS exchange, null AS currency, "
+            "  null AS is_active, rank "
+            "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
+            "LIMIT $remaining",
+            q=q, ft=ft, seen=seen, remaining=remaining,
+        )
+
+    # 3. Cohesion-only beneficiaries (no listing, no contract) — EU
+    # cohesion (Kohesio) grant recipients. They are canonical :Company
+    # nodes now, so make them findable. Excludes the unnamed 'nan'
+    # collapse node.
+    # It runs beside the procurement branch, so it can't exclude that
+    # branch's companies in the query: it asks for `limit` (more than can
+    # be left once those are taken out below), in the same order.
+    if remaining > 0 and ft:
+        branches["cohesion"] = _SEARCH_POOL.submit(
+            run,
+            "CALL db.index.fulltext.queryNodes('company_name_ft', $ft) "
+            "YIELD node AS c "
+            "WHERE NOT c.gmr_id IN $seen "
+            "  AND toLower(c.name) CONTAINS toLower($q) "
+            "  AND EXISTS { (c)<-[:FILED_BY]-"
+            "      (:Disclosure {system:'eu-cohesion'}) } "
+            # Cypher has no `x NOT IN list` operator (that's SQL) — it must
+            # be `NOT x IN list`. The old form raised CypherSyntaxError, but
+            # only when this branch ran (listed+procurement < limit), so it
+            # slipped past common queries and 500'd on narrower ones.
+            "  AND NOT toLower(trim(coalesce(c.name, ''))) IN "
+            "      ['nan', '', 'n/a', 'none', 'null', '-'] "
+            "WITH DISTINCT c, "
+            "  CASE WHEN toLower(c.name) = toLower($q) THEN 4 "
+            "       WHEN toLower(c.name) STARTS WITH toLower($q) THEN 2 "
+            "       ELSE 0 END AS rank "
+            "RETURN c.gmr_id AS gmr_id, c.name AS name, "
+            "  c.country AS country, "
+            "  null AS ticker, null AS exchange, null AS currency, "
+            "  null AS is_active, rank "
+            "ORDER BY rank DESC, size(c.name) ASC, c.name ASC "
+            "LIMIT $remaining",
+            q=q, ft=ft, seen=seen, remaining=limit,
+        )
+
+    # Authorities — name coalesces with translation if lang given.
+    # A query with no searchable token has nothing to ask the index:
+    # Lucene rejects an empty query rather than returning nothing.
+    if ft:
+        branches["authorities"] = _SEARCH_POOL.submit(
+            run, _authority_query(lang),
+            q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES)
+        branches["lobbyists"] = _SEARCH_POOL.submit(
+            run, _LOBBYIST_QUERY,
+            q=q, ft=ft, limit=limit, candidates=_SEARCH_CANDIDATES)
+    branches["persons"] = _SEARCH_POOL.submit(
+        run,
+        "MATCH (p:Person) "
+        "WHERE toLower(p.first_name + ' ' + p.name) "
+        "  CONTAINS toLower($q) "
+        "OPTIONAL MATCH (p)-[r:DIRECTS {current: true}]->"
+        "  (c:Company) "
+        "RETURN DISTINCT p.person_id AS person_id, "
+        "  p.first_name AS first_name, p.name AS name, "
+        "  p.birth_year AS birth_year, "
+        "  collect(DISTINCT c.name)[0..2] AS companies "
+        "LIMIT $limit",
+        q=q, limit=limit,
+    )
+    rows = {name: future.result() for name, future in branches.items()}
+
+    procurement = rows.get("procurement", [])
+    taken = set(seen) | {r["gmr_id"] for r in procurement}
+    cohesion = [r for r in rows.get("cohesion", [])
+                if r["gmr_id"] not in taken][:max(0, remaining - len(procurement))]
+
+    company_rows = listed + procurement + cohesion
+    for r in company_rows:
+        r["symbol"] = r.get("ticker")
+        r["search_name"] = (
+            f"{r.get('name', '')} {r.get('ticker', '')}".lower()
+        )
+        r["search_keywords"] = r["search_name"]
+        r["data_source"] = (
+            "esef" if r.get("currency") not in (None, "USD")
+            else "edgar"
+        )
+        # `rank` is only used to sort inside the Cypher; clients see
+        # the ordered list, not the raw score.
+        r.pop("rank", None)
+
+    auth_rows = rows.get("authorities", [])
+    # The published name beside a translated one, as on contract rows.
+    for r in auth_rows:
+        published = r.pop("published", None)
+        r["name_original"] = published if published and published != r["name"] else None
 
     return {
-        "query": q,
         "companies": company_rows,
         "authorities": auth_rows,
-        "persons": person_rows,
-        "lobbyists": lobbyist_rows,
+        "persons": rows["persons"],
+        "lobbyists": rows.get("lobbyists", []),
+        "timing_ms": {"total": round((time.perf_counter() - started) * 1000, 1)},
     }
