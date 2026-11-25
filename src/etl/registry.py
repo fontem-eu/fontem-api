@@ -69,11 +69,13 @@ def _describe_module(path: pathlib.Path) -> DataDescription | None:
 
 def discover(etl_dir: pathlib.Path | None = None) -> list[DataDescription]:
     """Every producer that declares itself, sorted by theme then label: the
-    loaders, and the jobs of the legislative package (the CELLAR mirror, the
-    sanctions regimes projection)."""
+    loaders, the jobs of the legislative package (the CELLAR mirror, the
+    sanctions regimes projection) and the national registers (one module a
+    country, Zucman Z2)."""
     root = etl_dir or _ETL_DIR
     found: list[DataDescription] = []
-    for path in sorted([*root.glob("*.py"), *root.glob("legislative/*.py")]):
+    for path in sorted([*root.glob("*.py"), *root.glob("legislative/*.py"),
+                        *root.glob("registers/*.py")]):
         described = _describe_module(path)
         if described is not None:
             found.append(described)

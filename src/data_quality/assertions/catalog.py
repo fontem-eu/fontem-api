@@ -311,7 +311,7 @@ _ISO_LIST_CYPHER = "[" + ", ".join(f"'{c}'" for c in _ISO_4217) + "]"
 # Company-to-company edges written by src/etl/load_ftm.py (Zucman thread):
 # register ownership, control, board seats and representation, only ever
 # between two legal entities.
-_FTM_EDGES = "OWNS|CONTROLS|DIRECTOR_OF|REPRESENTATIVE_OF"
+_FTM_EDGES = "OWNS|CONTROLS|DIRECTOR_OF|REPRESENTATIVE_OF|DIRECTS"
 
 # Expected max age (hours) between successful runs, per ETL cronjob.
 # Tunable — these are the cadences a healthy staging/prod should hold.
@@ -352,6 +352,9 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # few hours' slack, and the Sunday reconcile with a day's.
     # Monthly (the 9th) FollowTheMoney registers; a week of slack.
     "etl-ftm-datasets": 912,
+    # Latvia's register, whole (src/etl/registers/lv.py, Zucman Z2):
+    # monthly, OpenSanctions re-exports it about weekly.
+    "etl-register-lv": 912,
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -756,24 +759,55 @@ ASSERTIONS: list[Assertion] = [
     # only exception is EU-sanctioned people, as :SanctionedEntity). The FtM
     # loader drops every Person and every link touching one before it emits;
     # these hold it to that downstream.
+    # People national registers name (owners, board members): loaded as
+    # :Person since the owner's decision of 2026-11-25 (Zucman Z2).
     Assertion(
-        "refs.no_person_nodes", REFS,
-        "The graph holds no :Person nodes", BLOCK, "cypher",
-        "MATCH (p:Person) RETURN count(p) AS violations",
-        zero_violations(":Person nodes"),
-        "Natural persons are out of scope (GDPR). A :Person node means a loader "
-        "let one through; register links to people must be dropped at source.",
+        "keys.person_has_register", KEYS,
+        "Every person names the register it comes from", BLOCK, "cypher",
+        "MATCH (p:Person) WHERE p._stub IS NULL OR NOT p._stub "
+        "RETURN count(p) AS total, "
+        "count(CASE WHEN p.source_dataset IS NULL OR p.ftm_id IS NULL THEN 1 END) AS violations",
+        zero_violations("people without a register record", "total"),
+        "A person is keyed by its register record (dataset + FtM id). One without "
+        "them was minted by something else, which nothing is meant to do.",
+    ),
+    Assertion(
+        "values.person_has_name", VALUES,
+        "Every person has a name", BLOCK, "cypher",
+        "MATCH (p:Person) WHERE (p._stub IS NULL OR NOT p._stub) "
+        "AND (p.name IS NULL OR trim(p.name) = '') RETURN count(p) AS violations",
+        zero_violations("people without a name"),
+        "Search and every page show a person by name; the loader builds one from "
+        "the first and last names when the register gives no full name.",
+    ),
+    Assertion(
+        "refs.person_no_stub", REFS,
+        "No person is a placeholder a link created", BLOCK, "cypher",
+        "MATCH (p:Person) WHERE p._stub RETURN count(p) AS violations",
+        zero_violations("placeholder people"),
+        "The register loaders upsert every person before the links that name them, "
+        "so a stub is a link to someone the loader never emitted.",
     ),
     Assertion(
         "refs.ftm_edges_between_legal_entities", REFS,
-        "Register ownership and board links join two companies", BLOCK, "cypher",
-        f"MATCH (a)-[r:{_FTM_EDGES}]->(b) "
-        "RETURN count(r) AS total, count(CASE WHEN NOT ((a:Company OR a:InvestmentFund) "
-        "AND (b:Company OR b:InvestmentFund)) THEN 1 END) AS violations",
-        zero_violations("links with an endpoint that is not a company", "total"),
-        "OWNS / CONTROLS / DIRECTOR_OF / REPRESENTATIVE_OF come only from "
-        "company-to-company register statements; any other endpoint means a "
-        "person or a mis-keyed IRI got through.",
+        "Register links run from a company or a person to a company", BLOCK, "cypher",
+        f"MATCH (a)-[r:{_FTM_EDGES}]->(b) WHERE r.source_dataset IS NOT NULL "
+        "RETURN count(r) AS total, count(CASE WHEN NOT ((a:Company OR a:InvestmentFund "
+        "OR a:Person) AND (b:Company OR b:InvestmentFund)) THEN 1 END) AS violations",
+        zero_violations("links with an unexpected endpoint", "total"),
+        "OWNS / CONTROLS / DIRECTOR_OF / REPRESENTATIVE_OF / DIRECTS come from "
+        "register statements about a company: its owner or director is a company "
+        "or a person, and what they own or direct is a company. Anything else is "
+        "a mis-keyed IRI.",
+    ),
+    Assertion(
+        "refs.register_directs_person_to_company", REFS,
+        "A register's DIRECTS link runs from a person", BLOCK, "cypher",
+        "MATCH (a)-[r:DIRECTS]->() WHERE r.source_dataset IS NOT NULL "
+        "RETURN count(r) AS total, count(CASE WHEN NOT a:Person THEN 1 END) AS violations",
+        zero_violations("DIRECTS links whose director is not a person", "total"),
+        "A company on another company's board is DIRECTOR_OF; DIRECTS is a person's "
+        "seat. The legacy readers (contracts, person pages) rely on the split.",
     ),
     Assertion(
         "refs.ftm_edges_no_stub_endpoint", REFS,
@@ -805,14 +839,15 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "coverage.ftm_latvia_links_in_band", COVERAGE,
-        "Latvian register: company links within the measured band", WARN, "cypher",
-        "MATCH ()-[r:OWNS|DIRECTOR_OF]->() "
-        "WHERE r.source_dataset = 'lv_business_register' RETURN count(r) AS links",
+        "Latvian register: company-to-company links within the measured band", WARN, "cypher",
+        "MATCH (a)-[r:OWNS|DIRECTOR_OF]->() "
+        "WHERE r.source_dataset = 'lv_business_register' AND (a:Company OR a:InvestmentFund) "
+        "RETURN count(r) AS links",
         in_band_once_loaded("links", 12000, 22000, "Latvian register links"),
         "OpenSanctions' lv_business_register (2026-11-14) gave 16,866 distinct "
-        "company pairs (15,815 ownership, 1,051 board) after people were "
-        "dropped. Far below: a silent drop; far above: people or duplicates "
-        "got through.",
+        "company pairs (15,815 ownership, 1,051 board); the whole register "
+        "(2026-11-24 profile) has 17,682 company-to-company links. People's links "
+        "are not counted here. Far below: a silent drop; far above: duplicates.",
     ),
     Assertion(
         "refs.sameas_confidence_range", REFS,

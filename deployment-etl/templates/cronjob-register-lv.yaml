@@ -1,0 +1,45 @@
+{{- if .Values.registerLv.enabled }}
+{{- /*
+src/etl/registers/lv.py: Latvia's Register of Enterprises, whole -- companies,
+the people it names (the owner's decision of 2026-11-25) and the ownership
+and board links between them (Zucman Z2, fontem/gitops#767). It replaces
+load_ftm's Latvian run: turn ftmDatasets off where this is on.
+
+Cached: an export already loaded in this environment is not read again (the
+state is in the environment's events database), and an unchanged record is
+neither resolved nor emitted. The download (800 MB) goes to node-local
+scratch, not the shared edgar-data export. The first full load resolves
+~495k companies through the consolidator (~2 h); a monthly run after it,
+only what changed.
+
+registerLv.slice (non-prod): only the first N linked companies and what
+their links touch -- shared holds a representative slice, not the register.
+registerLv.pace: at most this many events a second.
+*/}}
+{{- $args := list }}
+{{- with .Values.registerLv.slice }}
+{{- $args = append $args "--slice" }}
+{{- $args = append $args (toString .) }}
+{{- end }}
+{{- with .Values.registerLv.pace }}
+{{- $args = append $args "--pace" }}
+{{- $args = append $args (toString .) }}
+{{- end }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-register-lv"
+      "schedule"         .Values.registerLv.schedule
+      "suspend"          (.Values.registerLv.suspended | default false)
+      "version"          .Values.registerLv.version
+      "module"           "src.etl.registers.lv"
+      "args"             $args
+      "deadlineSeconds"  21600
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "1536Mi"
+      "scratchSize"      "4Gi"
+      "extraEnv"         (list (dict "name" "TMPDIR" "value" "/var/tmp/scratch")
+                               (dict "name" "REGISTERS_CACHE" "value" "/var/tmp/scratch/registers"))
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

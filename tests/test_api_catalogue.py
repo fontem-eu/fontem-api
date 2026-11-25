@@ -91,6 +91,13 @@ def test_producers_carry_the_fields_an_assistant_needs():
     assert ted["answers"], "a producer with no answerable questions cannot be routed to"
 
 
+def test_a_national_register_is_discoverable():
+    """registers/<country>.py describe themselves like the loaders do
+    (Zucman Z2): Latvia's register, with its people, is in the catalogue."""
+    lv = next(d for d in discover() if d.producer == "register_lv")
+    assert "Person" in lv.entities and "Company" in lv.entities
+
+
 def test_demographic_data_is_discoverable():
     """The regression that motivated the endpoint."""
     body = _client(datasets=DATASETS).get("/catalogue").json()
