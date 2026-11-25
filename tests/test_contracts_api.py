@@ -181,22 +181,23 @@ class TestUnifiedSearch:
         call_count = {"n": 0}
 
         def _run_side(*args, **kwargs):
+            # The branches run side by side: answer by query, not by order.
             call_count["n"] += 1
+            cypher = args[0]
             result = MagicMock()
-            if call_count["n"] == 1:
+            if "LISTED_AS" in cypher:
                 result.data.return_value = [
                     {"gmr_id": "gid-1", "name": "SOCOMEC", "country": "FR",
                      "ticker": None, "exchange": None, "currency": None,
                      "is_active": True},
                 ]
-            elif call_count["n"] in (2, 3):
-                # procurement-only companies + cohesion beneficiaries
-                result.data.return_value = []
-            else:
+            elif "authority_name_ft" in cypher:
                 result.data.return_value = [
                     {"authority_id": "aid-1", "name": "DB Netz AG",
                      "country": "DE"},
                 ]
+            else:
+                result.data.return_value = []
             return result
 
         session.run = MagicMock(side_effect=_run_side)
@@ -234,7 +235,7 @@ class TestUnifiedSearch:
         # We assert the query shape rather than rerunning a real graph.
         from src.api.routers import contracts as contracts_router  # pylint: disable=import-outside-toplevel
         import inspect  # pylint: disable=import-outside-toplevel
-        source = inspect.getsource(contracts_router.unified_search)
+        source = inspect.getsource(contracts_router._search_entities)  # pylint: disable=protected-access
         assert "CASE" in source
         assert "STARTS WITH toLower($q)" in source
         assert "ORDER BY rank DESC" in source
@@ -250,7 +251,7 @@ class TestUnifiedSearch:
         """
         from src.api.routers import contracts as contracts_router  # pylint: disable=import-outside-toplevel
         import inspect  # pylint: disable=import-outside-toplevel
-        source = inspect.getsource(contracts_router.unified_search)
+        source = inspect.getsource(contracts_router._search_entities)  # pylint: disable=protected-access
         assert ") NOT IN" not in source, "Cypher has no `NOT IN`; use `NOT <expr> IN`"
         assert "NOT toLower(trim(coalesce(c.name, ''))) IN" in source
 
@@ -261,10 +262,10 @@ class TestUnifiedSearch:
         session = MagicMock()
         call_count = {"n": 0}
 
-        def _run_side(*_args, **_kwargs):
+        def _run_side(*args, **_kwargs):
             call_count["n"] += 1
             result = MagicMock()
-            if call_count["n"] == 1:
+            if "LISTED_AS" in args[0]:
                 # Listed companies — Neo4j returns rank=3 for an exact
                 # name match. The response must strip it.
                 result.data.return_value = [
