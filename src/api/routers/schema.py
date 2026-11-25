@@ -59,6 +59,13 @@ CONVENTIONS = (
     "Contracts point at their winners: (Contract)-[:AWARDED_TO]->(Company). "
     "Buyers point at contracts: (Authority)-[:AWARDED]->(Contract). "
     "Company->Contract patterns return nothing.",
+    "Contracts come from TED (no `source`) and from national registers "
+    "(`source`: 'base-pt' is Portugal's BASE, every Portuguese public contract "
+    "since 2012, with `contract_key` 'base-pt:<id>' and no `ted_notice_id`). A "
+    "register contract that duplicates a TED one points at it, "
+    "(:Contract {source: 'base-pt'})-[:COVERED_BY]->(:Contract), and carries "
+    "covered = true. Count or sum contracts once with "
+    "`WHERE ct.is_current = true AND NOT coalesce(ct.covered, false)`.",
     "LISTED_AS, REPORTED and CATEGORIZED_AS are internal bookkeeping "
     "edges, not analytical relationships.",
     "SAME_AS joins records the consolidator has confirmed are the same "
@@ -135,6 +142,15 @@ CONVENTIONS = (
 #: types and their endpoints are derived live; these say what a match is
 #: evidence of. A type without an entry is described by its name.
 RELATIONSHIP_NOTES: dict[str, str] = {
+    "COVERED_BY": (
+        "A national register's contract (Portugal's BASE) that is the same contract as "
+        "a TED award: (base)-[:COVERED_BY]->(ted). Several BASE contracts (the lots) may "
+        "point at one TED contract (the procedure). The BASE contract carries covered = "
+        "true; count the TED one."),
+    "COVERED_BY_CANDIDATE": (
+        "A proposed COVERED_BY awaiting review (status 'pending' / 'declined'). Never "
+        "treat it as the same contract; until declined, the BASE contract is kept out "
+        "of totals so an uncertain pair does not count twice."),
     "SUBSIDIARY_OF": (
         "Accounting consolidation reported to GLEIF: (child)-[:SUBSIDIARY_OF]->(parent), "
         "consolidation_type 'direct' or 'ultimate'. Only companies with an LEI."),

@@ -23,6 +23,7 @@ WHERE {
             f:awardedTo ?supplier ;
             f:valueEur ?value .
   ?authority wdt:P17 "DEU" .
+  FILTER NOT EXISTS { ?contract f:coveredBy ?twin }
   ?supplier f:subsidiaryOf* ?top .
   FILTER NOT EXISTS { ?top f:subsidiaryOf ?any }
   ?top rdfs:label ?parent .
@@ -30,5 +31,8 @@ WHERE {
 GROUP BY ?parent
 ORDER BY DESC(?totalEur)
 LIMIT 20</code></pre>
+<p>A contract from Portugal's BASE register that is also a TED contract
+points at it with <code>f:coveredBy</code>; leaving those out, as above,
+counts each contract once.</p>
 <p>Results come back as bindings and are flattened to columns and rows
 before a plot sees them, so a SPARQL source is used exactly like any other.</p>

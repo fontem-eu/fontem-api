@@ -38,6 +38,7 @@ from fastapi import APIRouter, HTTPException, Response
 from neo4j import READ_ACCESS
 
 from src.data import sitemap_lists
+from src.data.graph._value_quality import canonical_predicate
 from src.data.contract_ids import url_id
 from src.data.graph.neo4j_client import Neo4jClient
 
@@ -57,9 +58,9 @@ AUTHORITIES_PER_COUNTRY = 500
 #: against a pathological plan, not a tuning knob.
 _QUERY_TIMEOUT_S = 30.0
 
-_TOP_AUTHORITIES = """
+_TOP_AUTHORITIES = f"""
 MATCH (a:Authority)-[:AWARDED]->(c:Contract)
-WHERE a.country = $country AND c.is_current AND c.value_eur IS NOT NULL
+WHERE a.country = $country AND {canonical_predicate('c')} AND c.value_eur IS NOT NULL
 WITH a, sum(c.value_eur) AS total
 ORDER BY total DESC
 LIMIT $limit
