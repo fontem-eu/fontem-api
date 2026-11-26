@@ -1,7 +1,7 @@
 """
 Consolidator Review Proxy
 =========================
-The four consolidator endpoints the admin review screen needs, behind
+The consolidator endpoints the admin review screen needs, behind
 this service's own data-admin gate.
 
 Why a proxy rather than authentication in the consolidator itself:
@@ -13,7 +13,8 @@ trigger posts to /webhooks/neo4j-trigger, our ETL posts
 So a token gate there would have to be per-route anyway, and the
 machine routes would still need to leave the public edge.
 
-Meanwhile the browser-facing half is exactly four routes, and every
+Meanwhile the browser-facing half is six routes (company and authority
+proposals, relationships, BASE -> TED cover proposals), and every
 environment already runs a fontem-api holding its OWN JWT secret.
 Proxying through here verifies the token against the secret of the
 environment that minted it, so no signing key has to be copied into the
@@ -157,3 +158,20 @@ async def decide_relationship(
     return await _forward(
         "POST", f"/relationships/{edge_id}/decide", request, body,
     )
+
+
+@router.get("/cover-candidates")
+async def list_cover_candidates(request: Request) -> JSONResponse:
+    """BASE contracts proposed as duplicates of a TED procedure."""
+    return await _forward("GET", "/cover-candidates", request)
+
+
+@router.post("/cover-candidates/decide")
+async def decide_cover_candidate(
+    request: Request, claims: Annotated[dict, Depends(require_data_admin)],
+) -> JSONResponse:
+    """Approve or decline one BASE procedure as covered by one TED procedure
+    (the pair travels in the body: BASE procedure ids may contain "/")."""
+    body = await _json_body(request)
+    body["reviewer"] = _reviewer(claims)
+    return await _forward("POST", "/cover-candidates/decide", request, body)
