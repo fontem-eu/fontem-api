@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import html
 import io
 import json
 import logging
@@ -198,7 +199,7 @@ def performance_nuts(rec: dict) -> str | None:
 
 def supplier(raw_nif: Any, name: str, buyer_nif: str | None) -> Supplier | None:
     """Who a BASE supplier is, by what its NIF field holds (see module doc)."""
-    name = re.sub(r"\s+", " ", str(name or "")).strip()
+    name = re.sub(r"\s+", " ", html.unescape(str(name or ""))).strip()
     raw = re.sub(r"[\s.\-/]", "", str(raw_nif or "")).upper()
     digits = raw[2:] if raw.startswith("PT") else raw
     if nif_valid(digits):
@@ -248,7 +249,8 @@ def buyer(rec: dict) -> tuple[str | None, str | None]:
     """(NIF, name) of the first contracting entity."""
     for party in rec.get("adjudicante") or []:
         nif = re.sub(r"\D", "", str(party.get("nifEntContrato") or ""))
-        return (nif if nif_valid(nif) else None), (party.get("descEntContrato") or None)
+        name = html.unescape(str(party.get("descEntContrato") or "")).strip()
+        return (nif if nif_valid(nif) else None), (name or None)
     return None, None
 
 
@@ -265,7 +267,7 @@ def authority_id_for(nif: str | None, name: str | None, known: dict[str, str]) -
 def _text(raw: Any) -> str | None:
     if isinstance(raw, list):
         raw = "; ".join(str(x) for x in raw if x)
-    s = str(raw or "").strip()
+    s = html.unescape(str(raw or "")).strip()
     return s or None
 
 

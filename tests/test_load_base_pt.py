@@ -150,3 +150,19 @@ def test_an_unchanged_record_is_not_emitted_again(tmp_path):
                                   "UpsertContract", "UpsertContract"]
     again = b.load_year(path, 2025, _Log(), state, {})
     assert again == {"records": 2, "emitted": 0, "unchanged": 2, "events": 0}
+
+
+def test_html_entities_in_the_bulk_files_are_decoded():
+    # 2.6% of BASE party names arrive HTML-escaped ("&amp;"); the graph and the
+    # name-keyed ids must hold the text, not the markup.
+    rec = _rec(adjudicatarios=[{"nifEntContrato": "-",
+                                "descEntContrato": "Pedro Falcão &amp; Associados, Lda"}],
+               objectoContrato="Fornecimento de &quot;kits&quot; de diagnóstico",
+               adjudicante=[{"nifEntContrato": BUYER_NIF, "descEntContrato": "A. R. M. &amp; Cª"}],
+               concorrentes=[])
+    events = b.events_for(rec, {}, set())
+    authority, company, contract = (e[3] for e in events)
+    assert authority["name"] == "A. R. M. & Cª"
+    assert company["name"] == "Pedro Falcão & Associados, Lda"
+    assert company["gmr_id"] == gmr_id.from_name("PRT", "Pedro Falcão & Associados, Lda")
+    assert contract["title"] == 'Fornecimento de "kits" de diagnóstico'
