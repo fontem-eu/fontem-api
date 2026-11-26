@@ -83,6 +83,8 @@ class TestTheGate:
         ("get", "/consolidator/relationships"),
         ("post", "/consolidator/candidates/a/b/decide"),
         ("post", "/consolidator/relationships/e1/decide"),
+        ("get", "/consolidator/cover-candidates"),
+        ("post", "/consolidator/cover-candidates/decide"),
     ])
     def test_no_token_is_refused(self, client, method, path):
         kwargs = {"json": {}} if method == "post" else {}
@@ -150,6 +152,20 @@ class TestForwarding:
         assert res.status_code == 200
         assert up.calls[0]["url"].endswith("/candidates/gmr-1/gmr-2/decide")
         assert up.calls[0]["json"]["decision"] == "approve"
+
+    def test_a_cover_decision_reaches_the_consolidator_with_the_token_holder(
+            self, client, monkeypatch):
+        up = _FakeUpstream(payload={"outcome": "approved"}).install(monkeypatch)
+        res = client.post(
+            "/consolidator/cover-candidates/decide",
+            json={"ted_key": "123456-2025", "procedure_id": "7256/2025",
+                  "decision": "approve", "reviewer": "impostor"},
+            headers=_admin(email="real.admin@fontem.eu"))
+        assert res.status_code == 200
+        assert up.calls[0]["url"].endswith("/cover-candidates/decide")
+        assert up.calls[0]["json"] == {
+            "ted_key": "123456-2025", "procedure_id": "7256/2025",
+            "decision": "approve", "reviewer": "real.admin@fontem.eu"}
 
     def test_upstream_status_codes_survive(self, client, monkeypatch):
         """409 means 'already settled'. Flattening it would make the
