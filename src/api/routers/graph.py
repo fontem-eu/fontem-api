@@ -166,9 +166,8 @@ def _json_safe(value):
 
 
 def _clean_props(props: dict) -> dict:
-    """Remove None values, internal IDs and a natural person's name (kept
-    in private_name, never shown); JSON-safe the rest."""
-    skip = {"gmr_id", "authority_id", "person_id", "ted_notice_id", "tr_id", "private_name"}
+    """Remove None values and internal IDs; JSON-safe the rest."""
+    skip = {"gmr_id", "authority_id", "person_id", "ted_notice_id", "tr_id"}
     return {
         k: _json_safe(v) for k, v in props.items()
         if v is not None and k not in skip
