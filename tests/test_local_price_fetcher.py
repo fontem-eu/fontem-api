@@ -11,14 +11,28 @@ Fixture tickers:
 from __future__ import annotations
 # pylint: disable=missing-function-docstring,redefined-outer-name,protected-access
 
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from src.data.north_america import local_price_fetcher
 from src.data.north_america.local_price_fetcher import LocalPriceFetcher
 
 _FIXTURES_DIR = Path(__file__).parent / "fixtures" / "prices"
+
+
+@pytest.fixture(autouse=True)
+def _as_of_the_fixture(monkeypatch):
+    """The fixture files are a snapshot ending 2024-12-02. Periods ("3y")
+    count back from today, so read as of the snapshot's last day: against
+    the run date the 2023 rows left the 3-year window on 2026-12-02."""
+    class _Day(date):
+        @classmethod
+        def today(cls):
+            return cls(2024, 12, 2)
+    monkeypatch.setattr(local_price_fetcher, "date", _Day)
 
 
 @pytest.fixture(scope="module")
