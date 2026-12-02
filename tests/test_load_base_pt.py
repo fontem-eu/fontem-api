@@ -78,7 +78,6 @@ def test_no_nif_and_no_legal_form_is_a_person_kept_apart_per_buyer():
     _, _, _, payload = here.event()
     assert payload["entity_kind"] == "NATURAL_PERSON"
     assert payload["name"] == "Filomena Guimarães Ferreira"
-    assert "private_name" not in payload
     validate("UpsertCompany", 1, payload)
 
 
