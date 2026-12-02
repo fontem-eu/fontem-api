@@ -259,8 +259,12 @@ def _slice(path: pathlib.Path, kinds: dict[str, str], companies: int) -> set[str
 class _Run:  # pylint: disable=too-few-public-methods
     """One pass over an export, with its counts."""
 
-    def __init__(self, state: common.State, resolve: Resolve, emit: Emit):
+    def __init__(self, state: common.State, resolve: Resolve, emit: Emit,
+                 checkpoint: Callable[[], None]):
         self.state, self.resolve, self.emit = state, resolve, emit
+        # Called after a batch's events and before the cache remembers the
+        # batch: the cache never says "loaded" for events that did not land.
+        self.checkpoint = checkpoint
         self.ids: dict[str, str] = {}
         self.counts = {"companies_new": 0, "companies_matched": 0, "companies_changed": 0,
                        "persons_new": 0, "persons_changed": 0, "links_new": 0,
@@ -306,6 +310,7 @@ class _Run:  # pylint: disable=too-few-public-methods
                     self.counts["companies_new"] += 1
             self.ids[rid] = gid
             remember.append((rid, common.content_hash(record), gid))
+        self.checkpoint()
         self.state.remember(DATASET, "entity", remember)
 
     def links(self, batch: list[dict], kinds: dict[str, str]) -> None:
@@ -323,6 +328,7 @@ class _Run:  # pylint: disable=too-few-public-methods
                 emitted.discard(link.iri)
         self.counts["links_new"] += len(todo.new)
         self.counts["links_changed"] += len(todo.changed)
+        self.checkpoint()
         self.state.remember(DATASET, "link", [(iri, digests[iri], "") for iri in
                                               list(todo.new) + list(todo.changed)])
 
@@ -337,20 +343,9 @@ def _kinds(path: pathlib.Path) -> dict[str, str]:
     return kinds
 
 
-# Keyword-only, each a separate concern (where state lives, how companies are
-# resolved, where events go, and three run options); a bundle would only
-# rename them at every call site.
-def load(  # pylint: disable=too-many-arguments
-        path: pathlib.Path, version: str, *, state: common.State, resolve: Resolve,
-        emit: Emit, force: bool = False, slice_companies: int | None = None,
-        batch: int = 1000) -> dict:
-    """Load one export of the register: companies and people, then links."""
-    if not force and state.last_version(DATASET) == version:
-        logger.info("%s %s already loaded here: nothing to do", DATASET, version)
-        return {"version": version, "unchanged_version": True}
-    kinds = _kinds(path)
-    keep = _slice(path, kinds, slice_companies) if slice_companies else None
-    run = _Run(state, resolve, emit)
+def _pass(path: pathlib.Path, run: "_Run", kinds: dict[str, str], keep: set[str] | None,
+          batch: int) -> None:
+    """Companies and people first (links need their ids), then the links."""
     wanted = (r for r in common.read_entities(path)
               if r["id"] in kinds and (keep is None or r["id"] in keep))
     for chunk in common.batched(wanted, batch):
@@ -359,6 +354,24 @@ def load(  # pylint: disable=too-many-arguments
                  if classify(r)[0] == LINK and (keep is None or r["id"] in keep))
     for chunk in common.batched(intervals, batch):
         run.links(chunk, kinds)
+
+
+# Keyword-only, each a separate concern (where state lives, how companies are
+# resolved, where events go, and three run options); a bundle would only
+# rename them at every call site.
+def load(  # pylint: disable=too-many-arguments
+        path: pathlib.Path, version: str, *, state: common.State, resolve: Resolve,
+        emit: Emit, force: bool = False, slice_companies: int | None = None,
+        batch: int = 1000, checkpoint: Callable[[], None] | None = None) -> dict:
+    """Load one export of the register: companies and people, then links.
+    ``checkpoint`` commits what a batch emitted, before the cache keeps it."""
+    if not force and state.last_version(DATASET) == version:
+        logger.info("%s %s already loaded here: nothing to do", DATASET, version)
+        return {"version": version, "unchanged_version": True}
+    kinds = _kinds(path)
+    keep = _slice(path, kinds, slice_companies) if slice_companies else None
+    run = _Run(state, resolve, emit, checkpoint or (lambda: None))
+    _pass(path, run, kinds, keep, batch)
     summary = {"version": version, **run.counts}
     state.set_version(DATASET, version, summary)
     logger.info("%s %s: %s", DATASET, version, summary)
@@ -386,19 +399,48 @@ def consolidator_resolver(client) -> Resolve:
     return resolve
 
 
-def _event_log_emit(emit_batch, pace: float | None) -> Emit:
-    """Emit through an EventLog batch, at most ``pace`` events a second."""
-    sent = {"n": 0, "t0": time.time()}
+class _Committer:
+    """One EventLog transaction per loader batch.
 
-    def emit(event_type: str, iri: str, payload: dict) -> None:
+    An EventLog batch is one transaction: what a whole run emitted landed at
+    its end, or not at all, while the cache had already remembered every
+    batch -- a run that died part-way left records marked loaded whose
+    events had rolled back, and the next run would never emit them. Here
+    each loader batch commits at its checkpoint, before the cache keeps it,
+    and the sinks see the load as it goes, which is also what makes
+    ``pace`` mean anything."""
+
+    def __init__(self, log, pace: float | None):
+        self._log, self._pace = log, pace
+        self._open = None
+        self._batch = None
+        self._sent, self._t0 = 0, time.time()
+
+    def emit(self, event_type: str, iri: str, payload: dict) -> None:
+        """Emit into the open transaction, at most ``pace`` events a second."""
+        if self._batch is None:
+            self._open = self._log.batch(uuid.uuid4(), producer="register_lv", chunk=1000)
+            self._batch = self._open.__enter__()  # pylint: disable=unnecessary-dunder-call
         domain = "person" if event_type == "UpsertPerson" else "company"
-        emit_batch.upsert(event_type, iri=iri, domain=domain, payload=payload)
-        sent["n"] += 1
-        if pace and sent["n"] % 1000 == 0:
-            ahead = sent["n"] / pace - (time.time() - sent["t0"])
+        self._batch.upsert(event_type, iri=iri, domain=domain, payload=payload)
+        self._sent += 1
+        if self._pace and self._sent % 1000 == 0:
+            ahead = self._sent / self._pace - (time.time() - self._t0)
             if ahead > 0:
                 time.sleep(ahead)
-    return emit
+
+    def checkpoint(self) -> None:
+        """Commit what was emitted since the last checkpoint."""
+        if self._open is not None:
+            opened, self._open, self._batch = self._open, None, None
+            opened.__exit__(None, None, None)
+
+    def abort(self) -> None:
+        """Roll back what was emitted since the last checkpoint."""
+        if self._open is not None:
+            opened, self._open, self._batch = self._open, None, None
+            failure = RuntimeError("register load aborted")
+            opened.__exit__(RuntimeError, failure, None)
 
 
 class _ReadOnly:
@@ -450,14 +492,19 @@ def _export(args, state, client) -> tuple[pathlib.Path, str] | None:
 def _emit_for_real(args, state, resolve, path, version) -> int:
     from fontem_events import EventLog  # pylint: disable=import-outside-toplevel
     log = EventLog.from_env()
+    committer = _Committer(log, args.pace)
     try:
-        with log.batch(uuid.uuid4(), producer="register_lv", chunk=1000) as batch:
-            load(path, version, state=state, resolve=resolve,
-                 emit=_event_log_emit(batch, args.pace), force=args.force,
-                 slice_companies=args.slice_companies)
+        load(path, version, state=state, resolve=resolve, emit=committer.emit,
+             checkpoint=committer.checkpoint, force=args.force,
+             slice_companies=args.slice_companies)
+        committer.checkpoint()
     except ResolverDown as exc:
-        logger.error("%s; nothing marked loaded, the next run starts again", exc)
+        committer.abort()
+        logger.error("%s; what committed stays, the next run carries on from there", exc)
         return 1
+    except BaseException:
+        committer.abort()
+        raise
     finally:
         log.close()
     return 0
