@@ -201,3 +201,80 @@ def test_a_slice_keeps_whole_links(export):
     nodes = {p["gmr_id"] for et, _, p in events if et in ("UpsertCompany", "UpsertPerson")}
     assert rels and ends <= nodes | {"existing-parent"}
     assert len(rels) < 4
+
+
+# ── commits before the cache remembers ─────────────────────────────────
+
+
+class _Recording(MemoryState):
+    """A state that notes when it remembers, next to the run's checkpoints."""
+
+    def __init__(self, log):
+        super().__init__()
+        self.log = log
+
+    def remember(self, dataset, kind, rows):
+        self.log.append(("remember", kind, len(rows)))
+        super().remember(dataset, kind, rows)
+
+
+def test_a_batch_is_committed_before_the_cache_remembers_it(export):
+    """The cache must never say "loaded" for events that did not land: each
+    batch's events are committed (checkpoint) before its records are kept."""
+    log = []
+    lv.load(export(RECORDS), "v1", state=_Recording(log), resolve=Resolver(),
+            emit=lambda *e: log.append(("emit", e[0])),
+            checkpoint=lambda: log.append(("checkpoint",)))
+    for i, entry in enumerate(log):
+        if entry[0] == "remember":
+            assert log[i - 1] == ("checkpoint",), log[:i + 1]
+
+
+def test_a_failed_commit_leaves_the_batch_unremembered(export):
+    state = MemoryState()
+
+    def failing():
+        raise RuntimeError("commit failed")
+
+    with pytest.raises(RuntimeError):
+        lv.load(export(RECORDS), "v1", state=state, resolve=Resolver(),
+                emit=lambda *_: None, checkpoint=failing)
+    assert not state.records and state.last_version(lv.DATASET) is None
+
+
+class _FakeLog:
+    """EventLog.batch's shape: a generator context manager, one transaction."""
+
+    def __init__(self):
+        self.committed, self.rolled_back, self.pending = [], 0, None
+
+    def batch(self, *_, **__):
+        import contextlib  # pylint: disable=import-outside-toplevel
+
+        @contextlib.contextmanager
+        def _tx():
+            emitted = []
+
+            class _B:
+                def upsert(self, event_type, **_kw):
+                    emitted.append(event_type)
+            try:
+                yield _B()
+                self.committed.append(list(emitted))
+            except BaseException:
+                self.rolled_back += 1
+                raise
+        return _tx()
+
+
+def test_the_committer_commits_at_each_checkpoint_and_rolls_back_on_abort():
+    log = _FakeLog()
+    committer = lv._Committer(log, pace=None)  # pylint: disable=protected-access
+    committer.checkpoint()                      # nothing open: nothing to do
+    committer.emit("UpsertPerson", "iri:1", {})
+    committer.emit("UpsertCompany", "iri:2", {})
+    committer.checkpoint()
+    committer.emit("UpsertRelationship", "iri:3", {})
+    committer.abort()
+    assert log.committed == [["UpsertPerson", "UpsertCompany"]]
+    assert log.rolled_back == 1
