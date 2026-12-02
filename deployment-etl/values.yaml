@@ -297,3 +297,20 @@ searchRank:
   # The image this job runs, when it should not follow `version` — prod
   # ranks with a newer image than its loaders run. Empty: `version`.
   version: ""
+
+# Portugal's procurement register (templates/cronjob-base-pt.yaml). Off by
+# default: an environment opts in. from/to are signing years (to empty =
+# up to the current year).
+basePt:
+  enabled: false
+  suspended: false
+  schedule: "30 2 * * 1"
+  from: 2012
+  to: null
+  raw:
+    enabled: false
+    endpoint: ""
+    bucket: base-pt-raw
+    credentialsSecret: minio-credentials
+    accessKeyKey: MINIO_ROOT_USER
+    secretKeyKey: MINIO_ROOT_PASSWORD

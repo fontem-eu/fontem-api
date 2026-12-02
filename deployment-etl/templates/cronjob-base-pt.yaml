@@ -1,0 +1,46 @@
+{{- if .Values.basePt.enabled }}
+{{- /*
+src/etl/load_base_pt.py: Portugal's public-procurement register (BASE,
+IMPIC bulk files on dados.gov.pt): contracts, buyers, suppliers, bidders.
+Files are per signing year and IMPIC republishes them weekly, so a run
+re-reads them all; an unchanged file is not downloaded again (SHA-1 from
+the dataset API) and an unchanged record is not emitted again (per-year
+state beside the raw files).
+
+basePt.from / basePt.to: signing years (non-prod loads a slice: shared
+holds a representative slice, never the register). basePt.raw: the MinIO
+the raw files and the emitted-state live in; without it the cache is the
+pod's scratch and every run re-emits everything.
+
+The cover job (fontem-consolidator consolidator-cover) runs after it and
+links the BASE contracts TED already reports.
+*/}}
+{{- $args := list "--from" (toString .Values.basePt.from) "--cache" "/var/tmp/scratch/base-pt" }}
+{{- with .Values.basePt.to }}
+{{- $args = concat $args (list "--to" (toString .)) }}
+{{- end }}
+{{- $extra := list (dict "name" "TMPDIR" "value" "/var/tmp/scratch") }}
+{{- with .Values.basePt.raw }}
+{{- if .enabled }}
+{{- $extra = append $extra (dict "name" "BASE_RAW_ENDPOINT" "value" .endpoint) }}
+{{- $extra = append $extra (dict "name" "BASE_RAW_BUCKET" "value" (.bucket | default "base-pt-raw")) }}
+{{- $extra = append $extra (dict "name" "BASE_RAW_ACCESS_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .accessKeyKey))) }}
+{{- $extra = append $extra (dict "name" "BASE_RAW_SECRET_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .secretKeyKey))) }}
+{{- end }}
+{{- end }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-base-pt"
+      "schedule"         .Values.basePt.schedule
+      "suspend"          (.Values.basePt.suspended | default false)
+      "module"           "src.etl.load_base_pt"
+      "args"             $args
+      "deadlineSeconds"  21600
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "2Gi"
+      "scratchSize"      "4Gi"
+      "extraEnv"         $extra
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
