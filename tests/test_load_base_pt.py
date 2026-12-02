@@ -77,17 +77,16 @@ def test_no_nif_and_no_legal_form_is_a_person_kept_apart_per_buyer():
     assert here.vat is None and here.registered_as is None
     _, _, _, payload = here.event()
     assert payload["entity_kind"] == "NATURAL_PERSON"
-    assert payload["name"] == "Pessoa singular"
-    assert payload["private_name"] == "Filomena Guimarães Ferreira"
+    assert payload["name"] == "Filomena Guimarães Ferreira"
+    assert "private_name" not in payload
     validate("UpsertCompany", 1, payload)
 
 
-def test_a_persons_name_is_not_repeated_in_the_contract():
+def test_a_person_is_named_in_the_contract_like_any_supplier():
     rec = _rec(adjudicatarios=[{"nifEntContrato": "-", "descEntContrato": "Mónica Gonçalves"}],
                concorrentes=[])
     contract = b.events_for(rec, {}, set())[-1][3]
-    assert [p["name"] for p in contract["parties"]] == ["Pessoa singular"]
-    assert "Mónica" not in str(contract)
+    assert [p["name"] for p in contract["parties"]] == ["Mónica Gonçalves"]
 
 
 def test_a_record_yields_buyer_suppliers_and_contract_all_valid():
@@ -150,3 +149,19 @@ def test_an_unchanged_record_is_not_emitted_again(tmp_path):
                                   "UpsertContract", "UpsertContract"]
     again = b.load_year(path, 2025, _Log(), state, {})
     assert again == {"records": 2, "emitted": 0, "unchanged": 2, "events": 0}
+
+
+def test_html_entities_in_the_bulk_files_are_decoded():
+    # 2.6% of BASE party names arrive HTML-escaped ("&amp;"); the graph and the
+    # name-keyed ids must hold the text, not the markup.
+    rec = _rec(adjudicatarios=[{"nifEntContrato": "-",
+                                "descEntContrato": "Pedro Falcão &amp; Associados, Lda"}],
+               objectoContrato="Fornecimento de &quot;kits&quot; de diagnóstico",
+               adjudicante=[{"nifEntContrato": BUYER_NIF, "descEntContrato": "A. R. M. &amp; Cª"}],
+               concorrentes=[])
+    events = b.events_for(rec, {}, set())
+    authority, company, contract = (e[3] for e in events)
+    assert authority["name"] == "A. R. M. & Cª"
+    assert company["name"] == "Pedro Falcão & Associados, Lda"
+    assert company["gmr_id"] == gmr_id.from_name("PRT", "Pedro Falcão & Associados, Lda")
+    assert contract["title"] == 'Fornecimento de "kits" de diagnóstico'

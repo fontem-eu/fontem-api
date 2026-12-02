@@ -17,9 +17,8 @@ files, cached by SHA-1; 2012 onwards) and emits, per contract:
     have none): a name with a legal form is a company keyed by its name;
     any other is a natural person, ``entity_kind = 'NATURAL_PERSON'``,
     keyed by name AND buyer -- two people of one name are never merged
-    into one node. ``name`` is the label "Pessoa singular" (the register's
-    own term); the person's name is kept in ``private_name``, which no
-    display surface renders, and is not repeated in the contract's parties.
+    into one node. Named as the register names them, like any supplier
+    (owner, 2026-12-02: no hiding for now).
 - ``UpsertContract`` with ``source = 'base-pt'`` (fontem-event-schemas
   0.28.0): one per BASE contract, ``contract_key = 'base-pt:<idcontrato>'``,
   winners and losing bidders in ``parties``.
@@ -38,6 +37,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import html
 import io
 import json
 import logging
@@ -93,8 +93,6 @@ DESCRIPTION = DataDescription(
 )
 
 IRI = "http://data.fontem.eu/id/"
-# What every natural-person supplier is called wherever a name is shown.
-PERSON_LABEL = "Pessoa singular"
 SOURCE = "base-pt"
 PRODUCER = "load_base_pt"
 
@@ -127,19 +125,14 @@ class Supplier:
     registered_as: str | None = None
     natural_person: bool = False
 
-    @property
-    def shown_name(self) -> str:
-        return PERSON_LABEL if self.natural_person else self.name
-
     def event(self) -> tuple[str, str, str, dict]:
         identity: dict[str, Any] = {}
         if self.registered_as:
             identity["registered_as"] = self.registered_as
         if self.natural_person:
             identity["entity_kind"] = "NATURAL_PERSON"
-            identity["private_name"] = self.name
         payload = builders.upsert_company(
-            gmr_id=self.gmr_id, name=self.shown_name, country=self.country, vat=self.vat,
+            gmr_id=self.gmr_id, name=self.name, country=self.country, vat=self.vat,
             active=True, identity=identity or None)
         return "UpsertCompany", f"{IRI}Company/{self.gmr_id}", "company", payload
 
@@ -198,7 +191,7 @@ def performance_nuts(rec: dict) -> str | None:
 
 def supplier(raw_nif: Any, name: str, buyer_nif: str | None) -> Supplier | None:
     """Who a BASE supplier is, by what its NIF field holds (see module doc)."""
-    name = re.sub(r"\s+", " ", str(name or "")).strip()
+    name = re.sub(r"\s+", " ", html.unescape(str(name or ""))).strip()
     raw = re.sub(r"[\s.\-/]", "", str(raw_nif or "")).upper()
     digits = raw[2:] if raw.startswith("PT") else raw
     if nif_valid(digits):
@@ -248,7 +241,8 @@ def buyer(rec: dict) -> tuple[str | None, str | None]:
     """(NIF, name) of the first contracting entity."""
     for party in rec.get("adjudicante") or []:
         nif = re.sub(r"\D", "", str(party.get("nifEntContrato") or ""))
-        return (nif if nif_valid(nif) else None), (party.get("descEntContrato") or None)
+        name = html.unescape(str(party.get("descEntContrato") or "")).strip()
+        return (nif if nif_valid(nif) else None), (name or None)
     return None, None
 
 
@@ -265,7 +259,7 @@ def authority_id_for(nif: str | None, name: str | None, known: dict[str, str]) -
 def _text(raw: Any) -> str | None:
     if isinstance(raw, list):
         raw = "; ".join(str(x) for x in raw if x)
-    s = str(raw or "").strip()
+    s = html.unescape(str(raw or "")).strip()
     return s or None
 
 
@@ -309,7 +303,7 @@ def contract_payload(rec: dict, authority_id: str | None,
         contract_status=_text(rec.get("estadoContrato")),
         notice_reference=_text(rec.get("nAnuncio")),
         execution_days=int(days.group(0)) if days else None,
-        parties=[builders.contract_party(company_gmr_id=s.gmr_id, name=s.shown_name, role=role)
+        parties=[builders.contract_party(company_gmr_id=s.gmr_id, name=s.name, role=role)
                  for s, role in found] or None,
     )
 
