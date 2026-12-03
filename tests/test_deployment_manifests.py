@@ -174,3 +174,17 @@ def test_the_stats_postgres_gets_the_settings_its_values_name():
     assert 'printf "%s=%v" $name $value' in template
     values = pathlib.Path("deployment-stats/values.yaml").read_text(encoding="utf-8")
     assert re.search(r"^pgConfig: \{\}$", values, re.M)
+
+
+def test_every_deployment_follows_the_env_placement():
+    """A Deployment without the env's nodeSelector and tolerations lands
+    on whatever node has room. In prod that put the Wikidata consumer and
+    relay on a non-prod node, where they sat Pending for 8 h once that
+    node died (2026-12-03)."""
+    offenders = [
+        str(p) for p in sorted(_TEMPLATES.rglob("*.yaml"))
+        if re.search(r"^kind:\s*Deployment\b", p.read_text(encoding="utf-8"), re.M)
+        and not all(v in p.read_text(encoding="utf-8")
+                    for v in (".Values.nodeSelector", ".Values.tolerations"))
+    ]
+    assert not offenders, f"Deployments without the env placement: {offenders}"
