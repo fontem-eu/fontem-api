@@ -151,6 +151,13 @@ RELATIONSHIP_NOTES: dict[str, str] = {
         "A proposed COVERED_BY awaiting review (status 'pending' / 'declined'). Never "
         "treat it as the same contract; until declined, the BASE contract is kept out "
         "of totals so an uncertain pair does not count twice."),
+    "INVITED_TO": (
+        "A firm a buyer invited to tender (Portugal's BASE prior consultation): "
+        "(company)-[:INVITED_TO]->(contract). An invitation, not a bid nor an award: a "
+        "firm that won also has AWARDED_TO. Never count it as a supplier's contract."),
+    "SUBCONTRACTOR_ON": (
+        "A subcontractor named in a contract modification (Portugal's BASE): "
+        "(company)-[:SUBCONTRACTOR_ON]->(contract). Not the contract's winner."),
     "SUBSIDIARY_OF": (
         "Accounting consolidation reported to GLEIF: (child)-[:SUBSIDIARY_OF]->(parent), "
         "consolidation_type 'direct' or 'ultimate'. Only companies with an LEI."),

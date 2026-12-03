@@ -14,18 +14,33 @@ files, cached by SHA-1; 2012 onwards) and emits, per contract:
     company with that VAT and the GLEIF record registered under that NIF;
   * a foreign VAT -> the company under that VAT;
   * no NIF (BASE withholds natural persons' NIFs, and foreign firms often
-    have none): a name with a legal form is a company keyed by its name;
+    have none): a name with a legal form is a company keyed by its name
+    under the country BASE gives it (codPaisEntContrato: a Spanish "SL"
+    is keyed in Spain, not Portugal);
     any other is a natural person, ``entity_kind = 'NATURAL_PERSON'``,
     keyed by name AND buyer -- two people of one name are never merged
     into one node. Named as the register names them, like any supplier
     (owner, 2026-12-02: no hiding for now).
+  A winner carries its seat NUTS-3 and, on its edge, BASE's SME mark; a
+  buyer announced here its type, main activity and seat.
 - ``UpsertContract`` with ``source = 'base-pt'`` (fontem-event-schemas
-  0.28.0): one per BASE contract, ``contract_key = 'base-pt:<idcontrato>'``,
-  winners and losing bidders in ``parties``.
+  0.31.0): one per BASE contract, ``contract_key = 'base-pt:<idcontrato>'``,
+  with winners, losing bidders, firms invited to tender and (from the
+  modifications) subcontractors in ``parties``; the procedure's legal
+  ground and regime; tenders per lot and the award criterion; the framework
+  a call-off is placed under (``framework_id`` ``base-pt:<numAcordoQuadro>``,
+  the framework's procedure id); the procedure notice (base_pt_companions:
+  publication, tender deadline and period, links); and the execution and
+  modification history, ``current_value`` being the price after the last
+  modification.
 
 A record whose events are unchanged since the last run is not emitted
 again (the SHA-1 of its payloads, kept per year beside the raw files), so
 the weekly re-pull of the last years only emits what IMPIC changed.
+
+Notices are read from three years before the first contract year (a
+procedure is opened before its contract is signed), modifications from the
+first contract year to the latest file.
 
 usage: python -m src.etl.load_base_pt [--from 2012] [--to 2026] [--dry-run] [--limit N]
 env: NEO4J_URI / NEO4J_USER / NEO4J_PASSWORD (read: buyers by NIF),
@@ -46,13 +61,13 @@ import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from fontem_event_schemas import builders
 
-from src.etl import fetch_base_pt, gmr_id
+from src.etl import base_pt_companions, fetch_base_pt, gmr_id
+from src.etl.base_pt_values import amount, iso_date, nif_valid, whole_number
 from src.etl.cleaning.rules.names import has_legal_form
 from src.etl.data_description import DataDescription
 from src.etl.identifiers import canon_vat
@@ -112,11 +127,10 @@ _DIRECT = ("ajuste direto", "ajuste direto simplificado", "consulta prévia")
 _FRAMEWORK_CALL_OFF = "ao abrigo de acordo-quadro"
 # NIF first digits of natural persons (1-3) and non-resident persons (45).
 _PERSON_NIF = re.compile(r"^(?:[123]|45)")
-_DATE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})")
 
 
 @dataclass(frozen=True)
-class Supplier:
+class Supplier:  # pylint: disable=too-many-instance-attributes  # a value record
     """A winner or bidder as the graph keys it."""
     gmr_id: str
     name: str
@@ -124,51 +138,21 @@ class Supplier:
     vat: str | None = None
     registered_as: str | None = None
     natural_person: bool = False
+    nuts: str | None = None       # seat NUTS-3 (BASE gives it for winners)
+    sme: bool | None = None       # BASE's SME mark on a winner: on its edge
 
     def event(self) -> tuple[str, str, str, dict]:
         identity: dict[str, Any] = {}
         if self.registered_as:
             identity["registered_as"] = self.registered_as
+        if self.nuts:
+            identity["nuts"] = self.nuts
         if self.natural_person:
             identity["entity_kind"] = "NATURAL_PERSON"
         payload = builders.upsert_company(
             gmr_id=self.gmr_id, name=self.name, country=self.country, vat=self.vat,
             active=True, identity=identity or None)
         return "UpsertCompany", f"{IRI}Company/{self.gmr_id}", "company", payload
-
-
-def nif_valid(nif: str) -> bool:
-    """A Portuguese NIF: nine digits, mod-11 check digit."""
-    if not re.fullmatch(r"\d{9}", nif or ""):
-        return False
-    total = sum(int(d) * w for d, w in zip(nif[:8], range(9, 1, -1)))
-    check = 11 - total % 11
-    return int(nif[8]) == (0 if check >= 10 else check)
-
-
-def iso_date(raw: Any) -> str | None:
-    """BASE writes DD/MM/YYYY; ISO dates pass through."""
-    s = str(raw or "").strip()
-    if m := _DATE.match(s):
-        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
-    return s[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", s) else None
-
-
-def amount(raw: Any) -> float | None:
-    """A BASE amount (ijson yields Decimal; strings use a decimal comma)."""
-    if isinstance(raw, bool) or raw is None:
-        return None
-    if isinstance(raw, (int, float, Decimal)):
-        return float(raw)
-    s = str(raw).strip().replace(" ", "").replace("€", "")
-    if not s:
-        return None
-    if "," in s:
-        s = s.replace(".", "").replace(",", ".")
-    try:
-        return float(s)
-    except ValueError:
-        return None
 
 
 def procedure_type(raw: str | None) -> str | None:
@@ -189,8 +173,14 @@ def performance_nuts(rec: dict) -> str | None:
     return None
 
 
-def supplier(raw_nif: Any, name: str, buyer_nif: str | None) -> Supplier | None:
-    """Who a BASE supplier is, by what its NIF field holds (see module doc)."""
+def supplier(raw_nif: Any, name: str, buyer_nif: str | None,  # pylint: disable=too-many-return-statements
+             country: str | None = None) -> Supplier | None:
+    """Who a BASE supplier is, by what its NIF field holds (see module doc).
+    ``country`` is BASE's alpha-3 code for the supplier, used where nothing
+    else says where it is (no NIF, no VAT)."""
+    country = (country or "").strip().upper() or None
+    if country is not None and not re.fullmatch(r"[A-Z]{3}", country):
+        country = None
     name = re.sub(r"\s+", " ", html.unescape(str(name or ""))).strip()
     raw = re.sub(r"[\s.\-/]", "", str(raw_nif or "")).upper()
     digits = raw[2:] if raw.startswith("PT") else raw
@@ -207,9 +197,9 @@ def supplier(raw_nif: Any, name: str, buyer_nif: str | None) -> Supplier | None:
     if not name or name == "-":
         return None
     if has_legal_form(name):
-        return Supplier(gmr_id.from_name("PRT", name), name, None)
+        return Supplier(gmr_id.from_name(country or "PRT", name), name, country)
     key = f"base-pt-person:{buyer_nif or '-'}:{name.upper()}"
-    return Supplier(str(uuid.uuid5(gmr_id.GMR_NAMESPACE, key)), name, "PRT",
+    return Supplier(str(uuid.uuid5(gmr_id.GMR_NAMESPACE, key)), name, country or "PRT",
                     natural_person=True)
 
 
@@ -220,21 +210,53 @@ def _bidders(rec: dict) -> Iterator[tuple[str, str]]:
         yield nif.strip(), name.strip()
 
 
-def parties(rec: dict, buyer_nif: str | None) -> list[tuple[Supplier, str]]:
-    """Winners, then the bidders who did not win (one entry per supplier)."""
+def _yes(raw: Any) -> bool | None:
+    s = str(raw or "").strip().lower()
+    return True if s == "sim" else (False if s in ("não", "nao") else None)
+
+
+def parties(rec: dict, buyer_nif: str | None,
+            mods: "Iterable[base_pt_companions.Modification]" = ()) -> list[tuple[Supplier, str]]:
+    """Winners, then the bidders who did not win (one entry per supplier),
+    then the firms invited to tender and the subcontractors a modification
+    names (a winner can also have been invited: both are recorded)."""
     out: list[tuple[Supplier, str]] = []
     seen: set[str] = set()
     for party in rec.get("adjudicatarios") or []:
-        s = supplier(party.get("nifEntContrato"), party.get("descEntContrato"), buyer_nif)
+        s = supplier(party.get("nifEntContrato"), party.get("descEntContrato"), buyer_nif,
+                     party.get("codPaisEntContrato"))
         if s and s.gmr_id not in seen:
             seen.add(s.gmr_id)
-            out.append((s, "winner"))
+            nuts = str(party.get("NUTsCod") or "").strip() or None
+            out.append((Supplier(s.gmr_id, s.name, s.country, s.vat, s.registered_as,
+                                 s.natural_person, nuts=nuts,
+                                 sme=_yes(party.get("adjudicatarioPME"))), "winner"))
     for nif, name in _bidders(rec):
         s = supplier(nif, name, buyer_nif)
         if s and s.gmr_id not in seen:
             seen.add(s.gmr_id)
             out.append((s, "named_tenderer"))
+    for role, entries in (
+        ("invited", ((e.get("NIPCEntidade"), e.get("Entidade"), e.get("AliasPais"))
+                     for e in rec.get("entidadesConvidadas") or [] if isinstance(e, dict))),
+        ("subcontractor", ((nif, name, None) for m in mods for nif, name in m.subcontractors)),
+    ):
+        seen_role: set[str] = set()
+        for nif, name, country in entries:
+            s = supplier(nif, name, buyer_nif, country)
+            if s and s.gmr_id not in seen_role:
+                seen_role.add(s.gmr_id)
+                out.append((s, role))
     return out
+
+
+def buyer_detail(rec: dict) -> dict[str, str | None]:
+    """Type, main activity and seat of the first contracting entity."""
+    for party in rec.get("adjudicante") or []:
+        return {"authority_type": _text(party.get("tipoEntidade")),
+                "main_activity": _text(party.get("atividadeEntidade")),
+                "nuts": _text(party.get("NUTsCod"))}
+    return {}
 
 
 def buyer(rec: dict) -> tuple[str | None, str | None]:
@@ -270,9 +292,51 @@ def _eu_funded(funding: str | None) -> bool | None:
     return True if ("PRR" in text or "Recupera" in text) else None
 
 
-def contract_payload(rec: dict, authority_id: str | None,
-                     found: list[tuple[Supplier, str]]) -> dict:
-    """The UpsertContract of one BASE record."""
+def _positive(raw: Any) -> float | None:
+    """A price BASE writes as 0 when it is not set."""
+    value = amount(raw)
+    return value if value else None
+
+
+def _lots(rec: dict) -> tuple[int | None, str | None, str | None]:
+    """(tenders received, award criterion, lot title) from the contract's
+    lots: the most tenders any of its lots received; 'meat' when any lot was
+    awarded on several criteria, 'price' when on one (BASE's single factor
+    is the price: Monofator); the lots' names."""
+    lots = [lot for lot in rec.get("Lotes") or [] if isinstance(lot, dict)]
+    counts = [n for n in (whole_number(lot.get("NumPropostas")) for lot in lots) if n]
+    kinds = {str(lot.get("criterioAdjudicacaoTipo") or "").strip().lower() for lot in lots}
+    criterion = "meat" if "multifator" in kinds else ("price" if "monofator" in kinds else None)
+    names = list(dict.fromkeys(t for t in (_text(lot.get("designacaoLote")) for lot in lots) if t))
+    return (max(counts) if counts else None), criterion, ("; ".join(names) or None)
+
+
+def _modifications(mods: "list[base_pt_companions.Modification]") -> dict[str, Any]:
+    if not mods:
+        return {}
+    prices = [m.price for m in mods]
+    last_price = next((v for v in reversed(prices) if v is not None), None)
+    days = next((m.days for m in reversed(mods) if m.days is not None), None)
+    return {"modification_count": len(mods),
+            "modification_dates": [m.date for m in mods] if all(m.date for m in mods) else None,
+            "modification_values": prices if any(v is not None for v in prices) else None,
+            "modification_grounds": [m.ground for m in mods],
+            "modified_execution_days": days, "current_value": last_price}
+
+
+def _notice(notice: "base_pt_companions.Notice | None") -> dict[str, Any]:
+    if notice is None:
+        return {}
+    return {"notice_url": notice.url, "notice_publication_date": notice.published,
+            "submission_deadline": notice.deadline, "submission_days": notice.days}
+
+
+def contract_payload(rec: dict, authority_id: str | None,  # pylint: disable=too-many-locals
+                     found: list[tuple[Supplier, str]],
+                     notice: "base_pt_companions.Notice | None" = None,
+                     mods: "list[base_pt_companions.Modification] | None" = None) -> dict:
+    """The UpsertContract of one BASE record, with its procedure notice and
+    modifications when the companion files have them."""
     rid = str(rec["idcontrato"])
     raw_procedure = _text(rec.get("tipoprocedimento"))
     winners = [s for s, role in found if role == "winner"]
@@ -280,6 +344,9 @@ def contract_payload(rec: dict, authority_id: str | None,
     funding = _text(rec.get("TipoMEC"))
     cpvs = [str(c.get("cpvID") or "")[:8] for c in rec.get("CPV") or [] if c.get("cpvID")]
     days = re.match(r"\d+", str(rec.get("prazoExecucao") or ""))
+    tenders, criterion, lot_title = _lots(rec)
+    framework = _text(rec.get("numAcordoQuadro"))
+    detail = {**_notice(notice), **_modifications(mods or [])}
     return builders.upsert_contract(
         source=SOURCE, source_id=rid, contract_key=f"{SOURCE}:{rid}",
         source_procedure_id=_text(rec.get("idprocedimento")),
@@ -293,26 +360,47 @@ def contract_payload(rec: dict, authority_id: str | None,
         cpv=cpvs[0] if cpvs else None, nuts=performance_nuts(rec), country="PRT",
         procedure_type=procedure_type(raw_procedure), procedure_type_raw=raw_procedure,
         contract_type=_text(rec.get("tipoContrato")),
-        tenders_received=len(bids) or None,
-        is_framework=bool(_text(rec.get("numAcordoQuadro")))
+        tenders_received=tenders or len(bids) or None,
+        award_criterion_type=criterion, lot_title=lot_title,
+        is_framework=bool(framework)
         or (raw_procedure or "").lower().startswith(_FRAMEWORK_CALL_OFF),
+        framework_id=f"{SOURCE}:{framework}" if framework else None,
+        framework_id_source=SOURCE if framework else None,
+        framework_title=_text(rec.get("DescrAcordoQuadro")),
         eu_funded=_eu_funded(funding),
         funding_programme=funding,
-        base_price_eur=amount(rec.get("precoBaseProcedimento")),
-        effective_price_eur=amount(rec.get("PrecoTotalEfetivo")),
+        base_price_eur=_positive(rec.get("precoBaseProcedimento")),
+        effective_price_eur=_positive(rec.get("PrecoTotalEfetivo")),
+        estimated_value_eur=_positive(rec.get("precoEstimadoProc")),
         contract_status=_text(rec.get("estadoContrato")),
         notice_reference=_text(rec.get("nAnuncio")),
         execution_days=int(days.group(0)) if days else None,
-        parties=[builders.contract_party(company_gmr_id=s.gmr_id, name=s.name, role=role)
+        legal_basis=_text(rec.get("fundamentacao")),
+        direct_award_reason=_text(rec.get("fundamentAjusteDireto")),
+        legal_regime=_text(rec.get("regime")),
+        is_centralised=_yes(rec.get("ProcedimentoCentralizado")),
+        is_joint_procurement=_yes(rec.get("compraConjunta")),
+        is_green=_yes(rec.get("ContratEcologico")),
+        closing_date=iso_date(rec.get("dataFechoContrato")),
+        end_reason=_text(rec.get("tipoFimContrato")),
+        price_change_reason=_text(rec.get("CausasAlteraPreco")),
+        duration_change_reason=_text(rec.get("CausasAlteraPrazo")),
+        documents_url=_text(rec.get("linkPecasProc")) or (notice.documents_url if notice else None),
+        **detail,
+        parties=[builders.contract_party(company_gmr_id=s.gmr_id, name=s.name, role=role,
+                                         sme=s.sme if role == "winner" else None)
                  for s, role in found] or None,
     )
 
 
-def events_for(rec: dict, known_authorities: dict[str, str],
-               new_authorities: set[str]) -> list[tuple[str, str, str, dict]]:
+def events_for(rec: dict, known_authorities: dict[str, str], new_authorities: set[str],
+               notices: "dict[str, base_pt_companions.Notice] | None" = None,
+               modifications: "dict[str, list[base_pt_companions.Modification]] | None" = None,
+               ) -> list[tuple[str, str, str, dict]]:
     """Every event one BASE record yields, buyer and suppliers first.
     ``new_authorities`` collects the authorities emitted in this run, so a
-    new buyer is announced once."""
+    new buyer is announced once. ``notices`` / ``modifications`` are the
+    companion indexes (base_pt_companions)."""
     nif, name = buyer(rec)
     aid = authority_id_for(nif, name, known_authorities)
     out: list[tuple[str, str, str, dict]] = []
@@ -320,10 +408,12 @@ def events_for(rec: dict, known_authorities: dict[str, str],
         new_authorities.add(aid)
         out.append(("UpsertAuthority", f"{IRI}Authority/{aid}", "authority",
                     builders.upsert_authority(authority_id=aid, name=name, country="PRT",
-                                              national_id=nif)))
-    found = parties(rec, nif)
+                                              national_id=nif, **buyer_detail(rec))))
+    mods = (modifications or {}).get(str(rec.get("idcontrato") or ""), [])
+    notice = (notices or {}).get(_text(rec.get("nAnuncio")) or "")
+    found = parties(rec, nif, mods)
     out.extend(s.event() for s, _ in found)
-    contract = contract_payload(rec, aid, found)
+    contract = contract_payload(rec, aid, found, notice, mods)
     out.append(("UpsertContract", f"{IRI}Contract/{contract['contract_key']}", "contract",
                 contract))
     return out
@@ -399,6 +489,8 @@ def load_known_authorities(driver) -> dict[str, str]:
 def load_year(  # pylint: disable=too-many-arguments,too-many-locals
     path: Path, year: int, event_log, state: State, known: dict[str, str],
     *, limit: int | None = None, chunk: int = 500, announced: set[str] | None = None,
+    notices: "dict[str, base_pt_companions.Notice] | None" = None,
+    modifications: "dict[str, list[base_pt_companions.Modification]] | None" = None,
 ) -> dict[str, int]:
     """Emit one year's changed records; returns counts. A company or buyer
     is announced once per run (``announced``, shared across years): a
@@ -434,7 +526,7 @@ def load_year(  # pylint: disable=too-many-arguments,too-many-locals
         rid = str(rec.get("idcontrato") or "")
         if not rid:
             continue
-        events = events_for(rec, known, new_authorities)
+        events = events_for(rec, known, new_authorities, notices, modifications)
         if seen.get(rid) == digest(events):
             counts["unchanged"] += 1
             continue
@@ -446,14 +538,51 @@ def load_year(  # pylint: disable=too-many-arguments,too-many-locals
     return counts
 
 
-def _contract_files(dest: Path, years: Iterable[int],
-                    store: fetch_base_pt.RawStore | None) -> list[tuple[int, Path]]:
+def _files(dataset: str, dest: Path, years: Iterable[int],
+           store: fetch_base_pt.RawStore | None) -> list[tuple[int, Path]]:
+    """One dataset's yearly files within ``years``, fetched or from the cache."""
     years = list(years)
     out = []
-    for file in fetch_base_pt.list_files("contratos", years=range(min(years), max(years) + 1)):
+    for file in fetch_base_pt.list_files(dataset, years=range(min(years), max(years) + 1)):
         if file.year is not None:
             out.append((file.year, fetch_base_pt.ensure(file, dest, store)[0]))
     return sorted(out)
+
+
+def _contract_files(dest: Path, years: Iterable[int],
+                    store: fetch_base_pt.RawStore | None) -> list[tuple[int, Path]]:
+    return _files("contratos", dest, years, store)
+
+
+def companions(dest: Path, first: int, last: int, store: fetch_base_pt.RawStore | None,
+               ) -> tuple[dict, dict]:
+    """The notice and modification indexes a run over first..last needs."""
+    notices = base_pt_companions.notice_index(
+        p for _, p in _files("anuncios", dest, range(max(2012, first - 3), last + 1), store))
+    mods = base_pt_companions.modification_index(
+        p for _, p in _files("modificacoes", dest, range(first, 2100), store))
+    log.info("companions: %d notices, modifications of %d contracts", len(notices), len(mods))
+    return notices, mods
+
+
+def _known_authorities_from_env() -> dict[str, str]:  # pragma: no cover - wiring
+    import os  # pylint: disable=import-outside-toplevel
+    from neo4j import GraphDatabase  # pylint: disable=import-outside-toplevel
+    driver = GraphDatabase.driver(os.environ["NEO4J_URI"],
+                                  auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]))
+    try:
+        return load_known_authorities(driver)
+    finally:
+        driver.close()
+
+
+def _output(dry_run: bool, store, cache: Path):  # pragma: no cover - wiring
+    """(event log, emitted-record state): a dry run writes nowhere."""
+    if dry_run:
+        from src.etl.dry_run_log import DryRunEventLog  # pylint: disable=import-outside-toplevel
+        return DryRunEventLog(), State(None, cache / "dry-run-state")
+    from fontem_events import EventLog  # pylint: disable=import-outside-toplevel
+    return EventLog.from_env(), State(store, cache)
 
 
 def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
@@ -466,28 +595,17 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
                         help="records per year (testing)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    import os  # pylint: disable=import-outside-toplevel
-    from neo4j import GraphDatabase  # pylint: disable=import-outside-toplevel
-    from src.etl.dry_run_log import DryRunEventLog  # pylint: disable=import-outside-toplevel
     store = fetch_base_pt.RawStore.from_env()
-    driver = GraphDatabase.driver(os.environ["NEO4J_URI"],
-                                  auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]))
-    try:
-        known = load_known_authorities(driver)
-    finally:
-        driver.close()
-    if args.dry_run:
-        event_log = DryRunEventLog()
-        state = State(None, args.cache / "dry-run-state")
-    else:
-        from fontem_events import EventLog  # pylint: disable=import-outside-toplevel
-        event_log = EventLog.from_env()
-        state = State(store, args.cache)
+    known = _known_authorities_from_env()
+    event_log, state = _output(args.dry_run, store, args.cache)
     log.info("%d Portuguese authorities known by NIF", len(known))
+    contracts = _contract_files(args.cache, range(args.first, args.last + 1), store)
+    notices, mods = companions(args.cache, args.first, max(y for y, _ in contracts), store)
     announced: set[str] = set()
-    for year, path in _contract_files(args.cache, range(args.first, args.last + 1), store):
+    for year, path in contracts:
         log.info("%d: %s", year, load_year(path, year, event_log, state, known,
-                                           limit=args.limit, announced=announced))
+                                           limit=args.limit, announced=announced,
+                                           notices=notices, modifications=mods))
     print(getattr(event_log, "counts", ""), file=sys.stderr)
 
 
