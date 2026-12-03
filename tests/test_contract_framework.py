@@ -18,9 +18,8 @@ session (the wire shape), the router against a mocked ContractDataSource
 # pylint: disable=protected-access
 from unittest.mock import MagicMock
 
-from src.data.graph.graph_contract_source import (
-    FRAMEWORK_SIBLING_LIMIT, GraphContractSource, framework_ted_url,
-)
+from src.data.graph.contract_framework import FRAMEWORK_SIBLING_LIMIT, framework_ted_url
+from src.data.graph.graph_contract_source import GraphContractSource
 from tests.dishka_fixtures import make_test_client, cleanup_dishka
 
 # The grouping key notices 761784-2024 and 3406-2025 both publish, in
@@ -156,7 +155,8 @@ def test_siblings_come_back_newest_first_in_the_order_the_query_gave():
     fw = src.get_contract_detail("n1")["framework"]
     assert [s["ted_notice_id"] for s in fw["siblings"]] == ["s2", "s1"]
     assert fw["siblings"][0] == {
-        "ted_notice_id": "s2", "title": "Call-off", "title_original": None, "country": "POL",
+        "ted_notice_id": "s2", "contract_key": None, "source": None,
+        "title": "Call-off", "title_original": None, "country": "POL",
         "value_eur": 1000.0, "publication_date": "2026-03-01",
         "supplier": "Alfa S.A.",
     }
