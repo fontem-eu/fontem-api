@@ -364,8 +364,11 @@ def test_several_datasets_run_and_one_failure_fails_the_run(monkeypatch):
     assert seen == ["lv_business_register"]
 
 
-def test_the_description_says_people_are_left_out():
-    assert "People who own or direct a company are never loaded" in ftm.DESCRIPTION.coverage
+def test_the_description_says_people_are_left_out_and_latvia_moved():
+    """This importer still drops people; Latvia's register, people included,
+    is its own dataset now (register_lv), and the catalogue says so."""
+    assert "people dropped" in ftm.DESCRIPTION.coverage
+    assert "register_lv" in ftm.DESCRIPTION.coverage
     assert ftm.DESCRIPTION.producer == ftm.PRODUCER
 
 

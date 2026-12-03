@@ -77,29 +77,21 @@ DESCRIPTION = DataDescription(
              "national company registers republished by OpenSanctions."),
     entities=("Company",),
     coverage=(
-        "Company-to-company links only. People who own or direct a company are never "
-        "loaded, and neither are sole traders or family farms, so a company owned by a "
-        "person shows no owner here and a missing owner does not mean the company has "
-        "none. Loaded so far: the Latvian Register of Enterprises (shareholders that are "
-        "companies, and companies on another company's board; about 17,000 links between "
-        "22,500 companies, including foreign parent companies named only by name). "
-        "Ownership carries the share count and value as registered, not a percentage. "
-        "Links are as of the register's last OpenSanctions export, refreshed monthly; "
-        "ended stakes may still show until the register drops them."
+        "The generic FollowTheMoney importer: company-to-company links only, people "
+        "dropped. It loaded Latvia's register once (November 2026: about 17,000 links "
+        "between 22,500 companies); Latvia is now loaded whole, people included, by its "
+        "own monthly job (register_lv, \"Latvian Register of Enterprises\"), which keeps "
+        "those companies and links. Not scheduled for any dataset at present."
     ),
     upstream="OpenSanctions, republishing national company registers",
-    update_freq="monthly",
+    update_freq="on demand",
     answers=(
-        "Which companies own shares in a Latvian company, and how many shares",
-        "Which Latvian companies a company owns, including foreign parents",
-        "Which companies sit on the board of a Latvian company",
-        "Since when a company has held its stake",
-        "The register number of a Latvian company",
+        "Which dataset a company-to-company link from a FollowTheMoney import came from",
     ),
-    use=("Company-to-company ownership and board links: each register's FollowTheMoney "
-         "export from OpenSanctions is read monthly, every person and sole trader is "
-         "removed, and the companies are matched to the ones already in the graph by "
-         "register number, VAT, LEI or exact name."),
+    use=("A FollowTheMoney export is read, people and sole traders are removed, and the "
+         "companies are matched to the ones already in the graph by register number, "
+         "VAT, LEI or exact name. For Latvia's companies, owners and boards, ask the "
+         "Latvian Register of Enterprises dataset instead."),
     references=(
         {
             "name": "Latvian Register of Enterprises, via OpenSanctions (lv_business_register)",
