@@ -278,3 +278,61 @@ def test_the_committer_commits_at_each_checkpoint_and_rolls_back_on_abort():
     committer.abort()
     assert log.committed == [["UpsertPerson", "UpsertCompany"]]
     assert log.rolled_back == 1
+
+
+# ── records with nothing to know them by (prod, 2026-12-03) ─────────────
+
+NAMELESS = {"id": "oc-companies-lv-000327888", "schema": "Company", "properties": {}}
+NOBODY = {"id": "lv-nobody", "schema": "Person", "properties": {"nationality": ["lv"]}}
+
+
+def test_a_record_with_no_name_and_no_number_is_skipped():
+    """/resolve answers 400 to a company with neither name nor identifier
+    (it stopped prod's first load twice), and a nameless person is no
+    UpsertPerson at all: such records are counted and left out."""
+    assert lv.classify(NAMELESS) == (lv.OTHER, False)
+    assert lv.classify(NOBODY) == (lv.OTHER, False)
+
+
+def test_a_skipped_record_is_never_resolved_and_its_links_drop(export):
+    resolver = Resolver()
+    link = {"id": "lv-own-nameless", "schema": "Ownership",
+            "properties": {"owner": [NAMELESS["id"]], "asset": [SIA["id"]]}}
+    summary, events = _run(export(RECORDS + [NAMELESS, NOBODY, link]), MemoryState(), resolver)
+    assert NAMELESS["id"] not in resolver.asked
+    assert not any(NAMELESS["id"] in json.dumps(p) for _, _, p in events)
+    assert summary["skipped_nameless"] == 2
+
+
+class _Flaky:
+    """/resolve that fails once, then answers."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, org, **_kw):
+        self.calls += 1
+        if self.calls == 1:
+            return None          # resolve_entity's answer to a failed call
+        return _NoMatch()
+
+
+class _NoMatch:  # pylint: disable=too-few-public-methods
+    hint, match, candidates = "no_match", None, ()
+
+
+def test_one_failed_resolve_is_retried_before_the_run_gives_up(monkeypatch):
+    monkeypatch.setattr(lv, "RESOLVE_RETRY_SECONDS", 0)
+    flaky = _Flaky()
+    monkeypatch.setattr("src.etl.load_ftm.resolve_entity",
+                        lambda **kw: flaky(kw))
+    resolve = lv.consolidator_resolver(client=None)
+    assert resolve(SIA) is None and flaky.calls >= 2
+
+
+def test_a_resolver_that_keeps_failing_stops_the_run(monkeypatch):
+    monkeypatch.setattr(lv, "RESOLVE_RETRY_SECONDS", 0)
+    monkeypatch.setattr("src.etl.load_ftm.resolve_entity", lambda **kw: None)
+    resolve = lv.consolidator_resolver(client=None)
+    with pytest.raises(lv.ResolverDown):
+        resolve(SIA)

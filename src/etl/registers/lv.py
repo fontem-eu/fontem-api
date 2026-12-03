@@ -128,13 +128,29 @@ def _first(props: dict, key: str) -> str | None:
     return None
 
 
+#: What a record must carry to be known by: a company's name or identifier,
+#: a person's name. /resolve refuses a company with none (400: it stopped
+#: prod's first load twice on 2026-12-03), and a nameless person is no person
+#: anyone can look up. Such records are skipped, and so are their links.
+_COMPANY_KEYS = ("name", "leiCode", "vatCode", "registrationNumber")
+_PERSON_KEYS = ("name", "firstName", "lastName")
+
+
+def _carries(props: dict, keys: tuple[str, ...]) -> bool:
+    return any(_first(props, k) for k in keys)
+
+
 def classify(record: dict) -> tuple[str, bool]:
-    """(kind, sole trader?) of one FtM record."""
+    """(kind, sole trader?) of one FtM record; OTHER for one with nothing to
+    be known by."""
     schema = record.get("schema")
+    props = record.get("properties") or {}
     if schema == "Person":
-        return PERSON, False
+        return (PERSON if _carries(props, _PERSON_KEYS) else OTHER), False
     if schema in _ORG_SCHEMATA:
-        forms = (record.get("properties") or {}).get("legalForm") or ()
+        if not _carries(props, _COMPANY_KEYS):
+            return OTHER, False
+        forms = props.get("legalForm") or ()
         return ORG, any(f in PROFILE.person_forms for f in forms)
     if schema in EDGES:
         return LINK, False
@@ -333,14 +349,19 @@ class _Run:  # pylint: disable=too-few-public-methods
                                               list(todo.new) + list(todo.changed)])
 
 
-def _kinds(path: pathlib.Path) -> dict[str, str]:
-    """Every person and company id in the export, by kind."""
+def _kinds(path: pathlib.Path) -> tuple[dict[str, str], int]:
+    """Every person and company id in the export, by kind, and how many
+    person or company records were skipped for carrying nothing to know
+    them by."""
     kinds: dict[str, str] = {}
+    nameless = 0
     for record in common.read_entities(path):
         kind, _ = classify(record)
         if kind in (PERSON, ORG):
             kinds[record["id"]] = kind
-    return kinds
+        elif record.get("schema") == "Person" or record.get("schema") in _ORG_SCHEMATA:
+            nameless += 1
+    return kinds, nameless
 
 
 def _pass(path: pathlib.Path, run: "_Run", kinds: dict[str, str], keep: set[str] | None,
@@ -368,11 +389,11 @@ def load(  # pylint: disable=too-many-arguments
     if not force and state.last_version(DATASET) == version:
         logger.info("%s %s already loaded here: nothing to do", DATASET, version)
         return {"version": version, "unchanged_version": True}
-    kinds = _kinds(path)
+    kinds, nameless = _kinds(path)
     keep = _slice(path, kinds, slice_companies) if slice_companies else None
     run = _Run(state, resolve, emit, checkpoint or (lambda: None))
     _pass(path, run, kinds, keep, batch)
-    summary = {"version": version, **run.counts}
+    summary = {"version": version, **run.counts, "skipped_nameless": nameless}
     state.set_version(DATASET, version, summary)
     logger.info("%s %s: %s", DATASET, version, summary)
     global LAST_SUMMARY  # pylint: disable=global-statement
@@ -381,6 +402,12 @@ def load(  # pylint: disable=too-many-arguments
 
 
 # ── wiring ───────────────────────────────────────────────────────────
+
+
+#: A failed /resolve is asked again this many times in all, this far apart,
+#: before the run stops (it never mints an id blind).
+RESOLVE_ATTEMPTS = 3
+RESOLVE_RETRY_SECONDS = 2.0
 
 
 class ResolverDown(RuntimeError):
@@ -392,10 +419,13 @@ def consolidator_resolver(client) -> Resolve:
     VAT a register number implies), as the loader's Resolve."""
     def resolve(record: dict):
         org = org_from_entity(record, PROFILE)
-        found = resolve_org(org, client=client, derived_vat=vat_hint(org, PROFILE))
-        if found.tier.endswith("_unresolved"):
-            raise ResolverDown(f"/resolve failed for {record['id']}")
-        return None if found.created else (found.gmr_id, found.tier)
+        for attempt in range(RESOLVE_ATTEMPTS):
+            found = resolve_org(org, client=client, derived_vat=vat_hint(org, PROFILE))
+            if not found.tier.endswith("_unresolved"):
+                return None if found.created else (found.gmr_id, found.tier)
+            if attempt + 1 < RESOLVE_ATTEMPTS:
+                time.sleep(RESOLVE_RETRY_SECONDS)
+        raise ResolverDown(f"/resolve failed for {record['id']}")
     return resolve
 
 
