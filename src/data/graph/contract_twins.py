@@ -127,35 +127,53 @@ def conflicts(ted: dict, bases: list[dict]) -> list[dict]:
     """The fields TED and the register disagree on, each with both readings.
     The register's side of a procedure is all its lots: values summed,
     winners pooled."""
-    out: list[dict] = []
+    checks = (_value_conflict, _winner_conflict, _procedure_conflict, _tenders_conflict)
+    return [c for c in (check(ted, bases) for check in checks) if c]
+
+
+def _value_conflict(ted: dict, bases: list[dict]) -> dict | None:
     tv = ted.get("value_eur")
-    base_values = [b["value_eur"] for b in bases if b.get("value_eur") is not None]
-    if tv and base_values:
-        bv = sum(base_values)
-        if abs(bv - tv) > max(1.0, VALUE_TOLERANCE * max(abs(tv), abs(bv))):
-            out.append({"field": "value_eur", "ted": tv, "base": bv,
-                        "difference_pct": round(100 * (bv - tv) / tv, 1)})
+    values = [b["value_eur"] for b in bases if b.get("value_eur") is not None]
+    if not tv or not values:
+        return None
+    bv = sum(values)
+    if abs(bv - tv) <= max(1.0, VALUE_TOLERANCE * max(abs(tv), abs(bv))):
+        return None
+    return {"field": "value_eur", "ted": tv, "base": bv,
+            "difference_pct": round(100 * (bv - tv) / tv, 1)}
+
+
+def _winner_conflict(ted: dict, bases: list[dict]) -> dict | None:
     tw = ted.get("winners") or []
     bw = [w for b in bases for w in b.get("winners") or []]
-    if tw and bw:
-        lone_ted = [w for w in tw if not any(same_company(w, x) for x in bw)]
-        lone_base = [x for x in bw if not any(same_company(w, x) for w in tw)]
-        if lone_ted or lone_base:
-            out.append({"field": "winners",
-                        "ted": sorted({w.get("name") or "" for w in tw}),
-                        "base": sorted({w.get("name") or "" for w in bw})})
+    if not tw or not bw:
+        return None
+    lone_ted = [w for w in tw if not any(same_company(w, x) for x in bw)]
+    lone_base = [x for x in bw if not any(same_company(w, x) for w in tw)]
+    if not lone_ted and not lone_base:
+        return None
+    return {"field": "winners", "ted": sorted({w.get("name") or "" for w in tw}),
+            "base": sorted({w.get("name") or "" for w in bw})}
+
+
+def _procedure_conflict(ted: dict, bases: list[dict]) -> dict | None:
     tp = ted.get("procedure_type")
     bp = sorted({b["procedure_type"] for b in bases if b.get("procedure_type")})
-    if tp and tp not in _UNCLASSIFIED_PROCEDURES and bp and tp not in bp:
-        out.append({"field": "procedure_type", "ted": tp, "base": bp})
-    # Tenders are per lot on both sides, so they compare only when the
-    # register has the procedure as one contract.
+    if not tp or tp in _UNCLASSIFIED_PROCEDURES or not bp or tp in bp:
+        return None
+    return {"field": "procedure_type", "ted": tp, "base": bp}
+
+
+def _tenders_conflict(ted: dict, bases: list[dict]) -> dict | None:
+    """Tenders are per lot on both sides, so they compare only when the
+    register has the procedure as one contract."""
     tt = ted.get("tenders_received")
-    if len(bases) == 1 and tt is not None and bases[0].get("tenders_received") is not None \
-            and tt != bases[0]["tenders_received"]:
-        out.append({"field": "tenders_received", "ted": tt,
-                    "base": bases[0]["tenders_received"]})
-    return out
+    if len(bases) != 1 or tt is None:
+        return None
+    bt = bases[0].get("tenders_received")
+    if bt is None or bt == tt:
+        return None
+    return {"field": "tenders_received", "ted": tt, "base": bt}
 
 
 def twins_block(rows: Any) -> dict | None:
