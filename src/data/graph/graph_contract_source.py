@@ -17,7 +17,7 @@ from ...api.lang import authority_name_expr, contract_title_expr, title_original
 from ...api.register_texts import goals_in_language, petition_texts
 from ..contract_ids import oj_s_references
 from .contract_framework import framework_block
-from .contract_twins import TWINS_CLAUSE, register_block, twins_block
+from .contract_twins import ANCHOR_CLAUSE, TWINS_CLAUSE, register_block, unify
 from .identity import identity_class
 from ._value_quality import (
     canonical_count,
@@ -84,6 +84,7 @@ _CONTRACT_DETAIL = (
     "  MATCH (ct:Contract) WHERE ct.contract_key IN $nids RETURN ct "
     "} "
     "WITH ct LIMIT 1 "
+    + ANCHOR_CLAUSE +  # a register contract TED also reports: the pair's page
     "MATCH (a:Authority)-[:AWARDED]->(ct) "
     + TWINS_CLAUSE +  # once per contract, before the winner/CPV rows fan out
     "OPTIONAL MATCH (ct)-[:AWARDED_TO]->(c:Company) "
@@ -700,16 +701,15 @@ class GraphContractSource(ContractDataSource):
         #     a future loader version adds it.
         #   - `cpv_main` reads from `cpv`, `award_date` reads from
         #     `publication_date` (no separate award date in the TED XML).
-        return {
+        return unify({
             "ted_notice_id": ct.get("ted_notice_id"),
             # A register's contract (Portugal's BASE) has no TED notice:
             # its page and links use contract_key; `register` is its own
-            # detail; `twins` the other publication of a linked pair and
-            # the fields the two disagree on.
+            # detail. One TED also reports is that TED contract's page,
+            # with the register's reading laid over it (contract_twins).
             "contract_key": ct.get("contract_key"),
             "source": ct.get("source"),
             "register": register_block(ct),
-            "twins": twins_block(row.get("twins")),
             "ted_publication_number": ct.get("ted_publication_number"),
             "ted_url": ct.get("ted_url"),
             "title": title,
@@ -748,7 +748,7 @@ class GraphContractSource(ContractDataSource):
             "integrity": self._integrity_block(ct),
             # Framework agreement: null unless there is something to say.
             "framework": framework,
-        }
+        }, row.get("twins"))
 
     @staticmethod
     def _withheld_suppliers(ct) -> list[dict]:

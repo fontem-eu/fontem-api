@@ -1,23 +1,31 @@
-"""A contract published twice — in TED and in a national register
-(Portugal's BASE) — and where the two publications disagree.
+"""One contract published twice — in TED and in a national register
+(Portugal's BASE) — shown as one, with every field the two disagree on
+marked.
 
 The cover matcher links each BASE contract (a lot) to the TED contract (the
-procedure) that reports it: ``(base)-[:COVERED_BY]->(ted)``. Aggregates count
-the pair once; the contract page shows both and says where they differ, since
-either source can be wrong (TED values have known scale and entry errors).
+procedure) that reports it: ``(base)-[:COVERED_BY]->(ted)``. Such a group is
+one contract with one page, whichever member a link names: ``ANCHOR_CLAUSE``
+moves the detail query to the TED contract, and ``TWINS_CLAUSE`` brings the
+register contracts it covers, each with its buyer and winners and, per party,
+the entities a SAME_AS joins it to (1-2 hops), so one company under two
+records is not reported as a disagreement. Aggregates count the group once
+(``uncovered_predicate``).
 
-``TWINS_CLAUSE`` extends the detail query (one round-trip): from any contract
-of a linked pair it reaches the TED contract and every BASE contract covered by
-it, each with its winners and, per winner, the companies a SAME_AS joins it to
-(1-2 hops) — so one company under two records is not reported as a different
-winner. ``twins_block`` turns that into the API block.
+``unify`` lays the register's reading over the TED detail. Where the two
+disagree the register's value is the one shown, and ``conflicts`` names the
+field with both readings, so the page can mark it and show the other on
+request; either source can be wrong (TED values have known scale and entry
+errors). Where they agree the TED detail stands, and a field only one of them
+states is taken from the one that states it.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Callable
+
+from fontem_event_schemas.integrity import contract_red_flags
 
 #: A value difference smaller than this share of the larger value, or than one
 #: euro, is rounding, not a disagreement.
@@ -27,25 +35,44 @@ VALUE_TOLERANCE = 0.01
 _NAME_NOISE = frozenset("""
     s a sa lda l da unipessoal sgps epe ep ip crl sl slu sas sarl gmbh ag bv nv ltd limited
     plc inc spa srl sp z o oo co e de do da dos das del la le of and the sociedade anonima
-    limitada sucursal em portugal
+    limitada sucursal em portugal companhia cia ca
+""".split())
+
+#: What a buyer's name says about its kind, not about which buyer it is:
+#: "Câmara Municipal de Sintra" is "Município de Sintra".
+_BUYER_NOISE = _NAME_NOISE | frozenset("""
+    camara municipal municipio
 """.split())
 
 #: TED codes that classify nothing (a legacy catch-all): not compared.
 _UNCLASSIFIED_PROCEDURES = frozenset({"oth-single", "oth-mult"})
 
+#: The register's public page for one of its contracts, by its own id.
+SOURCE_URLS = {"base-pt": "https://www.base.gov.pt/Base4/pt/detalhe/?type=contratos&id={id}"}
+
+#: From a register contract to the contract it duplicates, if any: the page
+#: of a linked group is the TED contract's.
+ANCHOR_CLAUSE = (
+    "OPTIONAL MATCH (ct)-[:COVERED_BY]->(up:Contract) "
+    "WITH ct, head(collect(up)) AS up "
+    "WITH coalesce(up, ct) AS ct "
+)
+
+_PARTIES = (
+    "buyers: [(pa:Authority)-[:AWARDED]->(x) | pa {.authority_id, .name, .vat, .country, "
+    "  same_as: [(pa)-[:SAME_AS*1..2]-(o:Authority) | o.authority_id]}], "
+    "winners: [(x)-[:AWARDED_TO]->(w:Company) | w {.gmr_id, .name, .vat, .country, "
+    "  same_as: [(w)-[:SAME_AS*1..2]-(o:Company) | o.gmr_id]}]"
+)
+
 TWINS_CLAUSE = (
     "CALL (ct) { "
-    "  OPTIONAL MATCH (ct)-[:COVERED_BY]->(up:Contract) "
-    "  WITH ct, head(collect(up)) AS up "
-    "  WITH coalesce(up, ct) AS ted "
-    "  OPTIONAL MATCH (ted)<-[:COVERED_BY]-(b:Contract) "
-    "  WITH ted, collect(b) AS bases "
+    "  OPTIONAL MATCH (ct)<-[:COVERED_BY]-(b:Contract) "
+    "  WITH ct, collect(b) AS bases "
     "  RETURN CASE WHEN size(bases) = 0 THEN [] ELSE "
-    "    [x IN [ted] + bases | x {.contract_key, .ted_notice_id, .source, "
-    "      .source_procedure_id, .title, .value_eur, .current_value, .publication_date, "
-    "      .signed_date, .procedure_type, .tenders_received, "
-    "      winners: [(x)-[:AWARDED_TO]->(w:Company) | w {.gmr_id, .name, .vat, "
-    "        same_as: [(w)-[:SAME_AS*1..2]-(o:Company) | o.gmr_id]}]}] "
+    "    [x IN [ct] | x {.contract_key, .ted_notice_id, .value_eur, .procedure_type, "
+    "      .tenders_received, .award_criterion_type, .cpv, " + _PARTIES + "}] + "
+    "    [x IN bases | x {.*, " + _PARTIES + "}] "
     "  END AS twins "
     "} "
 )
@@ -64,14 +91,34 @@ REGISTER_DETAIL_FIELDS: tuple[str, ...] = (
     "modification_values", "modification_grounds", "modified_execution_days",
 )
 
+_LIST_FIELDS = ("modification_dates", "modification_values", "modification_grounds")
+
+
+def source_url(ct: Any) -> str | None:
+    """The register's own page for a contract it publishes."""
+    pattern = SOURCE_URLS.get(ct.get("source") or "")
+    return pattern.format(id=ct["source_id"]) if pattern and ct.get("source_id") else None
+
 
 def register_block(ct: Any) -> dict | None:
     """A register contract's own detail, or None for a TED contract."""
     if not ct.get("source"):
         return None
     out = {k: ct.get(k) for k in REGISTER_DETAIL_FIELDS}
-    for k in ("modification_dates", "modification_values", "modification_grounds"):
+    for k in _LIST_FIELDS:
         out[k] = list(out[k]) if out[k] is not None else None
+    out["source_url"] = source_url(ct)
+    return out
+
+
+def _shared_register(lots: list[dict]) -> dict:
+    """The register detail of several lots of one procedure: what they all
+    state alike (legal basis, regime, notice ...) is the procedure's; what
+    differs per lot is left to the lot list."""
+    blocks = [register_block(b) or {} for b in lots]
+    first = blocks[0]
+    out = {k: (v if all(b.get(k) == v for b in blocks[1:]) else None) for k, v in first.items()}
+    out["source_url"] = None
     return out
 
 
@@ -85,50 +132,152 @@ def _vat(raw: Any) -> str:
     return re.sub(r"\W", "", str(raw or "")).upper()
 
 
-def same_company(a: dict, b: dict) -> bool:
-    """One company under two records: the same node, a SAME_AS between them,
-    the same VAT, or the same name once case, accents and punctuation go."""
-    ga, gb = a.get("gmr_id"), b.get("gmr_id")
-    if ga and gb and (ga == gb or gb in (a.get("same_as") or []) or ga in (b.get("same_as") or [])):
+def _words(name: Any) -> list[tuple[str, bool]]:
+    """Folded words, each with whether it is a run of initials joined
+    ("J.C.N.F" is "jcnf"): a run may name the company or only its legal
+    form ("S.P., R.L."), so it matches when it can and is not required."""
+    out: list[tuple[str, bool]] = []
+    run = ""
+    for word in _fold(name).split() + [""]:
+        if len(word) == 1:
+            run += word
+            continue
+        if len(run) > 1:
+            out.append((run, True))
+        run = ""
+        if word:
+            out.append((word, False))
+    return out
+
+
+def _edits_within(a: str, b: str, limit: int) -> bool:
+    """Levenshtein distance of a and b is at most ``limit``."""
+    if abs(len(a) - len(b)) > limit:
+        return False
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+        if min(row) > limit:
+            return False
+    return row[-1] <= limit
+
+
+def _abbreviates(short: str, long_: str) -> bool:
+    """``short`` is ``long_`` cut short ("dist." for "distribuição") or with
+    letters left out ("sta." for "santa")."""
+    if long_.startswith(short):
+        return True
+    if short[0] != long_[0] or short[-1] != long_[-1]:
+        return False
+    rest = iter(long_)
+    return all(ch in rest for ch in short)
+
+
+def _word_matches(word: str, other: str) -> bool:
+    """The same word, an abbreviation of it, or a variant spelling of it
+    ("projetos" / "projectos", "construção" / "construções", "sofware")."""
+    if word == other:
+        return True
+    short, long_ = sorted((word, other), key=len)
+    if len(short) >= 3 and _abbreviates(short, long_):
+        return True
+    if len(short) < 5:
+        return False
+    return (_common_prefix(short, long_) >= 0.75 * len(short)
+            or _edits_within(word, other, 1 if len(short) < 9 else 2))
+
+
+def _common_prefix(a: str, b: str) -> int:
+    n = 0
+    for ca, cb in zip(a, b):
+        if ca != cb:
+            break
+        n += 1
+    return n
+
+
+def _found_in(word: str, other: list[str]) -> bool:
+    """``word`` is in the other name: as a word or a variant of one, as two
+    of its words run together ("VPDOIS" for "VP Dois"), or as the initials
+    of a run of them ("GE" for "General Electric")."""
+    if any(_word_matches(word, o) for o in other):
+        return True
+    if any(a + b == word for a, b in zip(other, other[1:])):
+        return True
+    return 2 <= len(word) <= 5 and any(
+        "".join(o[0] for o in other[i:i + len(word)]) == word for i in range(len(other)))
+
+
+def _named_within(words: list[tuple[str, bool]], noise: frozenset[str],
+                  other: list[tuple[str, bool]]) -> bool:
+    """Every distinctive word of one name is found in the other. A name must
+    carry a word of three letters or more to say anything."""
+    core = [w for w, initials in words if not initials and w not in noise]
+    if not any(len(w) >= 3 for w in core):
+        return False
+    plain = [w for w, _ in other]
+    return all(_found_in(w, plain) for w in core)
+
+
+def _same_party(a: dict, b: dict, id_key: str, noise: frozenset[str]) -> bool:
+    ia, ib = a.get(id_key), b.get(id_key)
+    if ia and ib and (ia == ib or ib in (a.get("same_as") or []) or ia in (b.get("same_as") or [])):
         return True
     if _vat(a.get("vat")) and _vat(a.get("vat")) == _vat(b.get("vat")):
         return True
-    ta, tb = _name_tokens(a.get("name")), _name_tokens(b.get("name"))
-    if not ta or not tb:
-        return False
     # One name inside the other once legal forms go: "Meo, SA" is "MEO -
-    # Serviços de Comunicações e Multimédia, S.A."; a short name must still
-    # carry a word of three letters or more.
-    small, large = sorted((ta, tb), key=len)
-    return small <= large and any(len(t) >= 3 for t in small)
+    # Serviços de Comunicações e Multimédia, S.A.".
+    wa, wb = _words(a.get("name")), _words(b.get("name"))
+    return _named_within(wa, noise, wb) or _named_within(wb, noise, wa)
 
 
-def _name_tokens(name: Any) -> frozenset[str]:
-    return frozenset(t for t in _fold(name).split() if t not in _NAME_NOISE)
+def same_company(a: dict, b: dict) -> bool:
+    """One company under two records: the same node, a SAME_AS between them,
+    the same VAT, or one name inside the other once case, accents,
+    punctuation and legal forms go."""
+    return _same_party(a, b, "gmr_id", _NAME_NOISE)
 
 
-def _side(row: dict) -> dict:
-    return {
-        "contract_key": row.get("contract_key"),
-        "ted_notice_id": row.get("ted_notice_id"),
-        "source": row.get("source"),
-        "source_procedure_id": row.get("source_procedure_id"),
-        "title": row.get("title"),
-        "value_eur": row.get("value_eur"),
-        "current_value": row.get("current_value"),
-        "date": row.get("signed_date") or row.get("publication_date"),
-        "procedure_type": row.get("procedure_type"),
-        "tenders_received": row.get("tenders_received"),
-        "winners": [w.get("name") for w in row.get("winners") or []],
-    }
+def same_buyer(a: dict, b: dict) -> bool:
+    """One buyer under two records, on the same terms as ``same_company``,
+    with the words that only name a buyer's kind ignored too."""
+    return _same_party(a, b, "authority_id", _BUYER_NOISE)
 
 
-def conflicts(ted: dict, bases: list[dict]) -> list[dict]:
-    """The fields TED and the register disagree on, each with both readings.
-    The register's side of a procedure is all its lots: values summed,
-    winners pooled."""
-    checks = (_value_conflict, _winner_conflict, _procedure_conflict, _tenders_conflict)
-    return [c for c in (check(ted, bases) for check in checks) if c]
+def _cpv_stem(code: Any) -> str:
+    digits = re.sub(r"\D", "", str(code or ""))[:8]
+    while len(digits) > 2 and digits.endswith("0"):
+        digits = digits[:-1]
+    return digits
+
+
+def cpv_related(a: Any, b: Any) -> bool:
+    """Two CPV codes on one branch: the same, or one a broader heading of the
+    other (45000000 holds 45233140). Granularity is not a disagreement."""
+    sa, sb = _cpv_stem(a), _cpv_stem(b)
+    return bool(sa and sb) and (sa.startswith(sb) or sb.startswith(sa))
+
+
+def _pooled(parties: list[dict], same: Callable[[dict, dict], bool]) -> list[dict]:
+    out: list[dict] = []
+    for p in parties:
+        if not any(same(p, q) for q in out):
+            out.append(p)
+    return out
+
+
+def _parties_conflict(field: str, ted: list[dict], base: list[dict],
+                      same: Callable[[dict, dict], bool]) -> dict | None:
+    if not ted or not base:
+        return None
+    lone_ted = [p for p in ted if not any(same(p, q) for q in base)]
+    lone_base = [q for q in base if not any(same(p, q) for p in ted)]
+    if not lone_ted and not lone_base:
+        return None
+    return {"field": field, "ted": sorted({p.get("name") or "" for p in ted}),
+            "base": sorted({p.get("name") or "" for p in base})}
 
 
 def _value_conflict(ted: dict, bases: list[dict]) -> dict | None:
@@ -144,16 +293,13 @@ def _value_conflict(ted: dict, bases: list[dict]) -> dict | None:
 
 
 def _winner_conflict(ted: dict, bases: list[dict]) -> dict | None:
-    tw = ted.get("winners") or []
-    bw = [w for b in bases for w in b.get("winners") or []]
-    if not tw or not bw:
-        return None
-    lone_ted = [w for w in tw if not any(same_company(w, x) for x in bw)]
-    lone_base = [x for x in bw if not any(same_company(w, x) for w in tw)]
-    if not lone_ted and not lone_base:
-        return None
-    return {"field": "winners", "ted": sorted({w.get("name") or "" for w in tw}),
-            "base": sorted({w.get("name") or "" for w in bw})}
+    return _parties_conflict("winners", ted.get("winners") or [],
+                             [w for b in bases for w in b.get("winners") or []], same_company)
+
+
+def _buyer_conflict(ted: dict, bases: list[dict]) -> dict | None:
+    return _parties_conflict("buyer", ted.get("buyers") or [],
+                             [a for b in bases for a in b.get("buyers") or []], same_buyer)
 
 
 def _procedure_conflict(ted: dict, bases: list[dict]) -> dict | None:
@@ -164,25 +310,118 @@ def _procedure_conflict(ted: dict, bases: list[dict]) -> dict | None:
     return {"field": "procedure_type", "ted": tp, "base": bp}
 
 
-def _tenders_conflict(ted: dict, bases: list[dict]) -> dict | None:
-    """Tenders are per lot on both sides, so they compare only when the
-    register has the procedure as one contract."""
-    tt = ted.get("tenders_received")
-    if len(bases) != 1 or tt is None:
-        return None
-    bt = bases[0].get("tenders_received")
-    if bt is None or bt == tt:
-        return None
-    return {"field": "tenders_received", "ted": tt, "base": bt}
+def _single_lot_conflict(field: str, differ: Callable[[Any, Any], bool]):
+    """A field both sides state per lot: compared only when the register
+    has the procedure as one contract."""
+    def check(ted: dict, bases: list[dict]) -> dict | None:
+        tv = ted.get(field)
+        if len(bases) != 1 or tv is None:
+            return None
+        bv = bases[0].get(field)
+        if bv is None or not differ(tv, bv):
+            return None
+        return {"field": field, "ted": tv, "base": bv}
+    return check
 
 
-def twins_block(rows: Any) -> dict | None:
-    """``{ted, base: [...], conflicts: [...]}`` for a contract of a linked
-    pair, None otherwise. ``rows`` is the twins column: the TED contract
-    first, then the register contracts it covers."""
+_CHECKS = (
+    _value_conflict, _buyer_conflict, _winner_conflict, _procedure_conflict,
+    _single_lot_conflict("tenders_received", lambda a, b: a != b),
+    _single_lot_conflict("award_criterion_type", lambda a, b: a != b),
+    _single_lot_conflict("cpv", lambda a, b: not cpv_related(a, b)),
+)
+
+
+def conflicts(ted: dict, bases: list[dict]) -> list[dict]:
+    """The fields TED and the register disagree on, each with both readings.
+    The register's side of a procedure is all its lots: values summed,
+    buyers and winners pooled."""
+    return [c for c in (check(ted, bases) for check in _CHECKS) if c]
+
+
+def _lot(b: dict) -> dict:
+    return {
+        "contract_key": b.get("contract_key"),
+        "source_id": b.get("source_id"),
+        "source_url": source_url(b),
+        "title": b.get("title"),
+        "lot_title": b.get("lot_title"),
+        "value_eur": b.get("value_eur"),
+        "current_value": b.get("current_value"),
+        "modification_count": b.get("modification_count"),
+        "signed_date": b.get("signed_date"),
+        "tenders_received": b.get("tenders_received"),
+        "winners": [{"gmr_id": w.get("gmr_id"), "name": w.get("name")}
+                    for w in b.get("winners") or []],
+    }
+
+
+def _party(p: dict, id_key: str) -> dict:
+    return {id_key: p.get(id_key), "name": p.get("name"), "country": p.get("country")}
+
+
+def _base_reading(field: str, bases: list[dict]) -> Any:
+    """The register's reading of a scalar field, or None when it has none
+    (or its lots state several)."""
+    if field == "value_eur":
+        values = [b["value_eur"] for b in bases if b.get("value_eur") is not None]
+        return sum(values) if values else None
+    readings = {b.get(field) for b in bases if b.get(field) is not None}
+    if field in ("tenders_received", "award_criterion_type", "cpv") and len(bases) != 1:
+        return None
+    return readings.pop() if len(readings) == 1 else None
+
+
+def _shown(field: str, ted_value: Any, bases: list[dict], disputed: set[str]) -> Any:
+    """The value the page shows: the register's where the two disagree, else
+    TED's, else the register's where only it states one."""
+    base = _base_reading(field, bases)
+    if field in disputed and base is not None:
+        return base
+    return ted_value if ted_value is not None else base
+
+
+def unify(detail: dict, rows: Any) -> dict:
+    """Lay the register's reading over a TED contract's ``detail`` (the
+    module doc); ``rows`` is the twins column: the TED contract first, then
+    the register contracts it covers. A contract with no twin is returned
+    with ``sources`` and empty ``conflicts``/``lots``."""
     rows = [dict(r) for r in rows or [] if r]
     if len(rows) < 2:
-        return None
+        detail.setdefault("sources", [detail.get("source") or "ted"])
+        detail.setdefault("winners", None)
+        detail.setdefault("conflicts", [])
+        detail.setdefault("lots", [])
+        return detail
     ted, bases = rows[0], rows[1:]
-    return {"ted": _side(ted), "base": [_side(b) for b in bases],
-            "conflicts": conflicts(ted, bases)}
+    found = conflicts(ted, bases)
+    disputed = {c["field"] for c in found}
+    integrity = dict(detail.get("integrity") or {})
+    for field in ("procedure_type", "tenders_received", "award_criterion_type"):
+        integrity[field] = _shown(field, integrity.get(field), bases, disputed)
+    integrity.update(contract_red_flags(integrity))
+    detail.update({
+        "sources": ["ted", bases[0].get("source") or "base-pt"],
+        "conflicts": found,
+        "lots": [_lot(b) for b in bases],
+        "register": register_block(bases[0]) if len(bases) == 1 else _shared_register(bases),
+        "value_eur": _shown("value_eur", detail.get("value_eur"), bases, disputed),
+        "procedure_type": integrity["procedure_type"],
+        "cpv_main": _shown("cpv", detail.get("cpv_main"), bases, disputed),
+        "integrity": integrity,
+    })
+    _unify_parties(detail, ted, bases, disputed)
+    return detail
+
+
+def _unify_parties(detail: dict, ted: dict, bases: list[dict], disputed: set[str]) -> None:
+    base_buyers = _pooled([a for b in bases for a in b.get("buyers") or []], same_buyer)
+    if base_buyers and ("buyer" in disputed or not detail.get("authority")):
+        detail["authority"] = {**_party(base_buyers[0], "authority_id"), "name_original": None}
+    base_winners = _pooled([w for b in bases for w in b.get("winners") or []], same_company)
+    ted_winners = _pooled(ted.get("winners") or [], same_company)
+    winners = base_winners if ("winners" in disputed or not ted_winners) else ted_winners
+    detail["winners"] = [_party(w, "gmr_id") for w in winners]
+    if winners:
+        detail["contractor"] = detail["winners"][0]
+        detail["supplier_not_disclosed"] = False
