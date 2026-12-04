@@ -65,7 +65,11 @@ CONVENTIONS = (
     "register contract that duplicates a TED one points at it, "
     "(:Contract {source: 'base-pt'})-[:COVERED_BY]->(:Contract), and carries "
     "covered = true. Count or sum contracts once with "
-    "`WHERE ct.is_current = true AND NOT coalesce(ct.covered, false)`.",
+    "`WHERE ct.is_current = true AND NOT coalesce(ct.covered, false)`. Where "
+    "the register states the price, the site shows the register's: the TED "
+    "contract carries it as register_value_eur (signed) and "
+    "register_current_value (after modifications), so sum "
+    "`coalesce(ct.register_current_value, ct.current_value, ct.value_eur)`.",
     "LISTED_AS, REPORTED and CATEGORIZED_AS are internal bookkeeping "
     "edges, not analytical relationships.",
     "SAME_AS joins records the consolidator has confirmed are the same "
@@ -146,7 +150,8 @@ RELATIONSHIP_NOTES: dict[str, str] = {
         "A national register's contract (Portugal's BASE) that is the same contract as "
         "a TED award: (base)-[:COVERED_BY]->(ted). Several BASE contracts (the lots) may "
         "point at one TED contract (the procedure). The BASE contract carries covered = "
-        "true; count the TED one."),
+        "true; count the TED one, which carries the BASE contracts' summed price as "
+        "register_value_eur / register_current_value."),
     "COVERED_BY_CANDIDATE": (
         "A proposed COVERED_BY awaiting review (status 'pending' / 'declined'). Never "
         "treat it as the same contract; until declined, the BASE contract is kept out "

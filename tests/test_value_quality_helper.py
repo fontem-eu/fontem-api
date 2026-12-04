@@ -3,6 +3,7 @@ modification collapse (current_value over canonical nodes only)."""
 from src.data.graph._value_quality import (
     canonical_count,
     canonical_predicate,
+    listed_value,
     trusted_value_sum,
 )
 
@@ -10,8 +11,9 @@ from src.data.graph._value_quality import (
 def test_default_binding_and_no_cast():
     frag = trusted_value_sum()
     assert "ct.value_low_confidence" in frag
-    # sums the collapsed current_value, falling back to the raw value_eur
-    assert "coalesce(ct.current_value, ct.value_eur)" in frag
+    # sums the register's price where one covers the contract, else the
+    # collapsed current_value, falling back to the raw value_eur
+    assert "coalesce(ct.register_current_value, ct.current_value, ct.value_eur)" in frag
     assert frag.startswith("sum(CASE WHEN")
     # only canonical, non-flagged rows contribute their value
     assert "ct.is_current" in frag
@@ -28,8 +30,8 @@ def test_custom_binding():
 
 def test_cast_wraps_in_tofloat():
     frag = trusted_value_sum("ct", cast=True)
-    assert "toFloat(coalesce(ct.current_value, ct.value_eur))" in frag
-    assert "coalesce(coalesce(ct.current_value, ct.value_eur), 0)" not in frag
+    assert "toFloat(coalesce(ct.register_current_value, ct.current_value, ct.value_eur))" in frag
+    assert "coalesce(coalesce(ct.register_current_value" not in frag
 
 
 def test_canonical_predicate_is_current_and_not_covered():
@@ -49,3 +51,16 @@ def test_canonical_count_is_a_sum_over_canonical_nodes():
     assert frag.startswith("sum(CASE WHEN")
     assert canonical_predicate("ct") in frag
     assert "THEN 1 ELSE 0 END)" in frag
+
+
+def test_the_confidence_gate_judges_teds_figure_only():
+    """value_low_confidence flags TED's value; where the register's price
+    stands in for it, the contract's money counts."""
+    frag = trusted_value_sum("ct")
+    assert ("AND (ct.register_current_value IS NOT NULL "
+            "OR NOT coalesce(ct.value_low_confidence, false))") in frag
+
+
+def test_a_list_shows_the_registers_signed_price_first():
+    assert listed_value() == "coalesce(ct.register_value_eur, ct.value_eur)"
+    assert listed_value("s") == "coalesce(s.register_value_eur, s.value_eur)"

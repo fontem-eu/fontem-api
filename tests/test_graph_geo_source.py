@@ -88,7 +88,8 @@ def test_query_changes_shape_by_metric():
     source.aggregate_by_nuts(level=0, metric="contracts_eur")
     eur_query = session.run.call_args.args[0]
     # sums the collapsed current_value (falling back to value_eur)
-    assert "toFloat(coalesce(ct.current_value, ct.value_eur))" in eur_query
+    assert ("toFloat(coalesce(ct.register_current_value, ct.current_value, ct.value_eur))"
+            in eur_query)
     assert "value_low_confidence" in eur_query  # confidence-gated
 
 
@@ -152,7 +153,8 @@ def test_entity_contracts_eur_query():
     source = GraphGeoSource(neo4j_client=client)
     source.aggregate_entity_by_nuts(entity_id="abc-123", level=0, metric="contracts_eur")
     first_query = session.run.call_args_list[0].args[0]
-    assert "toFloat(coalesce(ct.current_value, ct.value_eur))" in first_query
+    assert ("toFloat(coalesce(ct.register_current_value, ct.current_value, ct.value_eur))"
+            in first_query)
     assert "value_low_confidence" in first_query  # confidence-gated
 
 

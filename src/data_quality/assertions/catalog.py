@@ -508,13 +508,29 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "grain.contract_has_notices", GRAIN,
-        "Every :Contract has at least one :Notice", BLOCK, "cypher",
+        "Every TED :Contract has at least one :Notice", BLOCK, "cypher",
         "MATCH (c:Contract) RETURN count(*) AS total, "
-        "count(CASE WHEN NOT (c)<-[:NOTICE_OF]-() THEN 1 END) AS violations",
-        zero_violations("contracts with no notices", "total"),
-        "A :Contract is projected from its notices, so it always has at least "
-        "one. A contract with none means the projection half-ran, or a raw "
-        "notice was mislabelled :Contract — either way totals are wrong.",
+        "count(CASE WHEN c.source IS NULL AND NOT (c)<-[:NOTICE_OF]-() "
+        "THEN 1 END) AS violations",
+        zero_violations("TED contracts with no notices", "total"),
+        "A TED :Contract is projected from its notices, so it always has at "
+        "least one. A contract with none means the projection half-ran, or a raw "
+        "notice was mislabelled :Contract — either way totals are wrong. A "
+        "register's contract (``source`` set, e.g. Portugal's BASE) is the "
+        "register's own record and has no notices.",
+    ),
+    Assertion(
+        "grain.register_contract_is_current", GRAIN,
+        "Every register :Contract is counted (is_current)", BLOCK, "cypher",
+        "MATCH (c:Contract) WHERE c.source IS NOT NULL "
+        "RETURN count(*) AS total, "
+        "count(CASE WHEN c.is_current IS NULL THEN 1 END) AS violations",
+        zero_violations("register contracts without is_current", "total"),
+        "A register's contract is one entity with no modification chain, so "
+        "the sink stamps it is_current on every write. Every aggregate reads "
+        "is_current: a register contract without it is in the lists but in no "
+        "total. Until neo4j-sink#320 the sink dropped the stamp, and no "
+        "Portuguese BASE contract was counted.",
     ),
     Assertion(
         "keys.company_gmr_id_unique", KEYS,
@@ -2551,6 +2567,7 @@ ASSERTIONS: list[Assertion] = [
         "values.no_implausible_trusted_pt_contract", VALUES,
         "No trusted Portuguese contract exceeds EUR 1B", BLOCK, "cypher",
         "MATCH (c:Contract) WHERE c.country = 'PRT' "
+        "  AND c.source IS NULL AND c.register_current_value IS NULL "
         "  AND coalesce(c.is_current, (c.notice_type IS NULL "
         "      OR c.notice_type <> 'can-modif')) "
         "  AND NOT coalesce(c.value_low_confidence, false) "
@@ -2563,7 +2580,33 @@ ASSERTIONS: list[Assertion] = [
         "uncorrected milli-euro (x1000) leak the scale normaliser missed. "
         "PT-scoped on purpose: an absolute bar catches real framework "
         "ceilings in larger member states (SWE/GBR/FIN), which are not this "
-        "bug. See the ted-milli-euro-leak investigation.",
+        "bug. See the ted-milli-euro-leak investigation. TED's own figures "
+        "only: the leak is TED's scale, and where Portugal's register (BASE) "
+        "states the price, totals read the register's, in euros as published "
+        "(the Porto (Campanhã)-Oiã high-speed rail concession, base-pt:11724697, "
+        "is a real EUR 1.66B).",
+    ),
+    Assertion(
+        "values.register_price_matches_covering", VALUES,
+        "A covered contract carries its register contracts' summed price",
+        BLOCK, "cypher",
+        "MATCH (s:Contract)-[:COVERED_BY]->(t:Contract) "
+        "WITH t, s.value_eur AS v, coalesce(s.current_value, s.value_eur) AS c "
+        "WITH t, CASE WHEN count(v) > 0 THEN sum(v) END AS signed, "
+        "  CASE WHEN count(c) > 0 THEN sum(c) END AS latest "
+        "WHERE (signed IS NULL) <> (t.register_value_eur IS NULL) "
+        "   OR abs(t.register_value_eur - signed) > 0.01 "
+        "   OR (latest IS NULL) <> (t.register_current_value IS NULL) "
+        "   OR abs(t.register_current_value - latest) > 0.01 "
+        "RETURN count(*) AS violations, "
+        "  toString(collect(t.contract_key)[0]) AS detail",
+        zero_with_detail("covered contracts whose register price is stale"),
+        "Lists and totals show the register's price for a contract it covers "
+        "(_value_quality, point 4), read from register_value_eur / "
+        "register_current_value, which the neo4j sink restates when a "
+        "COVERED_BY is written or a covering contract is re-published. A "
+        "mismatch means a list shows a price the register no longer states; "
+        "python -m neo4j_sink.register_values --apply restates them.",
     ),
     Assertion(
         "coverage.contract_nuts_2026", COVERAGE,

@@ -1,6 +1,6 @@
 """Shared Cypher fragments for contract value aggregation.
 
-Two concerns are folded in here so every value aggregate across the API
+Several concerns are folded in here so every value aggregate across the API
 handles them identically:
 
 1. **Confidence gate.** The TED loader's confidence scorer marks
@@ -31,6 +31,16 @@ handles them identically:
    out: the TED contract is counted, an uncertain link never counts
    twice. A property, not an edge test: an EXISTS subquery per contract
    cost ~70% on a 45k-contract aggregate, the property nothing measurable.
+
+4. **The register's price.** Where the two state the contract's price,
+   the register's is the one shown, on the contract page and in every
+   list and total. The sink stamps it on the TED contract a COVERED_BY
+   points at, summed over every register contract covering it:
+   ``register_value_eur`` (the signed price) and
+   ``register_current_value`` (after the last modification). Both are
+   absent unless a register contract states a price, so a contract
+   without one keeps its own value. TED's confidence gate does not apply
+   to the register's figure: it judged TED's.
 
 Both flags are absent on rows written before their producers shipped, so they
 coalesce safely: ``value_low_confidence`` → false (trust old rows), and a node
@@ -64,16 +74,26 @@ def canonical_predicate(binding: str = "ct") -> str:
     return f"{binding}.is_current = true AND {uncovered_predicate(binding)}"
 
 
+def listed_value(binding: str = "ct") -> str:
+    """Cypher: the value a list row shows for one contract -- the
+    register's signed price when one covers it (module doc, point 4), else
+    the contract's own ``value_eur``."""
+    return f"coalesce({binding}.register_value_eur, {binding}.value_eur)"
+
+
 def _current_value(binding: str, *, cast: bool) -> str:
-    """The value to sum for a canonical contract: the collapsed
-    ``current_value`` when present, else the raw ``value_eur``."""
-    inner = f"coalesce({binding}.current_value, {binding}.value_eur)"
+    """The value to sum for a canonical contract: the register's price
+    after its last modification when one covers it (point 4), else the
+    collapsed ``current_value``, else the raw ``value_eur``."""
+    inner = (f"coalesce({binding}.register_current_value, "
+             f"{binding}.current_value, {binding}.value_eur)")
     return f"toFloat({inner})" if cast else f"coalesce({inner}, 0)"
 
 
 def trusted_value_sum(binding: str = "ct", *, cast: bool = False) -> str:
     """A Cypher ``sum()`` over contract values that (a) contributes 0 for
-    confidence-flagged rows and (b) counts each underlying contract once by
+    confidence-flagged rows, unless the register's price stands in for
+    TED's (point 4), and (b) counts each underlying contract once by
     summing ``current_value`` over canonical nodes only (superseded
     modification restatements contribute 0).
 
@@ -83,7 +103,8 @@ def trusted_value_sum(binding: str = "ct", *, cast: bool = False) -> str:
     """
     return (
         f"sum(CASE WHEN {canonical_predicate(binding)} "
-        f"AND NOT coalesce({binding}.value_low_confidence, false) "
+        f"AND ({binding}.register_current_value IS NOT NULL "
+        f"OR NOT coalesce({binding}.value_low_confidence, false)) "
         f"THEN {_current_value(binding, cast=cast)} ELSE 0 END)"
     )
 

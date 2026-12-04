@@ -16,7 +16,14 @@ disagree the register's value is the one shown, and ``conflicts`` names the
 field with both readings, so the page can mark it and show the other on
 request; either source can be wrong (TED values have known scale and entry
 errors). Where they agree the TED detail stands, and a field only one of them
-states is taken from the one that states it.
+states is taken from the one that states it. The price is the exception: the
+register's is shown whenever it states one, as in every list and total
+(``_value_quality``, point 4), so the page and the lists name one figure.
+
+``register_priced`` does the same for a list row: the register's price in
+place of TED's, and TED's marks about its own value (currency, confidence,
+quarantine, a modification's before-value) cleared, since they describe a
+figure the row no longer shows.
 """
 
 from __future__ import annotations
@@ -374,11 +381,34 @@ def _base_reading(field: str, bases: list[dict]) -> Any:
 
 def _shown(field: str, ted_value: Any, bases: list[dict], disputed: set[str]) -> Any:
     """The value the page shows: the register's where the two disagree, else
-    TED's, else the register's where only it states one."""
+    TED's, else the register's where only it states one. Not the price:
+    ``register_priced`` (module doc)."""
     base = _base_reading(field, bases)
     if field in disputed and base is not None:
         return base
     return ted_value if ted_value is not None else base
+
+
+#: What a row or page says about TED's own value. None of it describes the
+#: register's price, so it is cleared where that price is shown.
+TED_VALUE_MARKS = (
+    "value_currency", "value_original", "value_before_eur", "value_before_original",
+    "value_confidence", "value_quarantined", "value_quarantine_reason",
+    "value_low_confidence", "value_quality_flag", "value_payable_discrepancy",
+)
+
+
+def register_priced(row: dict, register_value: Any) -> dict:
+    """``row`` with the register's price (``register_value``, None when no
+    register contract covering it states one) in place of TED's, and TED's
+    value marks it carries cleared. Returns ``row``."""
+    if register_value is None:
+        return row
+    row["value_eur"] = register_value
+    for mark in TED_VALUE_MARKS:
+        if mark in row:
+            row[mark] = None
+    return row
 
 
 def unify(detail: dict, rows: Any) -> dict:
@@ -405,11 +435,11 @@ def unify(detail: dict, rows: Any) -> dict:
         "conflicts": found,
         "lots": [_lot(b) for b in bases],
         "register": register_block(bases[0]) if len(bases) == 1 else _shared_register(bases),
-        "value_eur": _shown("value_eur", detail.get("value_eur"), bases, disputed),
         "procedure_type": integrity["procedure_type"],
         "cpv_main": _shown("cpv", detail.get("cpv_main"), bases, disputed),
         "integrity": integrity,
     })
+    register_priced(detail, _base_reading("value_eur", bases))
     _unify_parties(detail, ted, bases, disputed)
     return detail
 
