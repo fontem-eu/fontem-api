@@ -24,7 +24,8 @@ modification restates the whole value, so a sum would double-count. Only TED
 contracts count here (``source`` unset); a national register's contracts
 (Portugal's BASE) are not TED notices.
 
-Amounts are what the 100 largest recipients received, not the whole plan:
+Amounts are what the 100 largest recipients of the newest export received,
+not the whole plan, and an older export's recipients are not listed:
 ``plan_total_eur`` is the export's own total for those rows, which the
 data-quality checks hold the graph to. The list changes when a member state
 updates it, about twice a year; answers are cached for hours.
@@ -91,8 +92,28 @@ def _bucket(rows: list[dict], test) -> dict[str, Any]:
     return {"recipients": len(picked), "eur": round(sum(r["eur"] for r in picked), 2)}
 
 
+def newest_export(rows: list[dict]) -> list[dict]:
+    """The rows of the member state's newest export, one per disclosure.
+
+    The loader never retires a recipient that fell out of a later top 100:
+    it keeps its older snapshot date, so the newest export is the unit here,
+    as in the data-quality checks. And a disclosure filed by two companies
+    (a body renamed between exports) comes back once per company; the first
+    row, the one the query ranks first, stands for it."""
+    latest = max((r["snapshot_date"] for r in rows if r["snapshot_date"]), default=None)
+    seen: set[str] = set()
+    newest = []
+    for row in rows:
+        if row["snapshot_date"] != latest or row["disclosure_id"] in seen:
+            continue
+        seen.add(row["disclosure_id"])
+        newest.append(row)
+    return newest
+
+
 def summarise(code: str, rows: list[dict]) -> dict[str, Any]:
     """The recipients of one member state, largest first, and what they share."""
+    rows = newest_export(rows)
     total = sum(r["eur"] or 0 for r in rows)
     recipients = []
     for rank, row in enumerate(rows, start=1):

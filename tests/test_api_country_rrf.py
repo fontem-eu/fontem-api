@@ -24,7 +24,7 @@ def _row(name, eur, **kw):
 ROWS = [
     _row("Satiksmes ministrija", 600.0, authority_id="a-1", ted_notices=4, cohesion=2),
     _row("Latvijas Banka", 300.0, ted_awards_won=7),
-    _row("SIA Small", 100.0, snapshot_date="2026-05-01"),
+    _row("SIA Small", 100.0),
 ]
 
 
@@ -80,9 +80,30 @@ def test_recipients_are_ranked_with_their_share_of_the_listed_total():
     assert [r["rank"] for r in out["recipients"]] == [1, 2, 3]
     assert out["total_eur"] == 1000.0
     assert [r["share"] for r in out["recipients"]] == [0.6, 0.3, 0.1]
-    # The newest export a recipient comes from dates the list.
     assert out["snapshot_date"] == "2026-11-22"
     assert out["plan_total_eur"] == 1000.0
+
+
+def test_only_the_newest_export_is_listed():
+    # The loader never retires a recipient that fell out of a later top 100:
+    # it keeps its older snapshot date. Listing it inflated Latvia to 113
+    # rows and its total past the export's own (2026-12-04).
+    rows = [*ROWS, _row("SIA Gone", 900.0, snapshot_date="2026-05-01")]
+    out = rrf.summarise("LVA", rows)
+    assert [r["name"] for r in out["recipients"]] == [
+        "Satiksmes ministrija", "Latvijas Banka", "SIA Small"]
+    assert out["total_eur"] == 1000.0 == out["plan_total_eur"]
+    assert out["snapshot_date"] == "2026-11-22"
+
+
+def test_a_disclosure_filed_by_two_companies_is_listed_once():
+    # A body renamed between exports ("Iekšlietu ministrijas Informācijas
+    # centrs" -> "Iekšlietu digitālais centrs") can be FILED_BY both nodes.
+    twin = {**ROWS[0], "gmr_id": "g-other", "name": "Old name"}
+    out = rrf.summarise("LVA", [ROWS[0], twin, *ROWS[1:]])
+    assert out["recipients_count"] == 3
+    assert out["recipients"][0]["gmr_id"] == "g-Satiksmes ministrija"
+    assert out["total_eur"] == 1000.0
 
 
 def test_a_recipient_whose_class_holds_an_authority_is_a_public_body():
