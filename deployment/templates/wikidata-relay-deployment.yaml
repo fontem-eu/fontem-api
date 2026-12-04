@@ -42,6 +42,17 @@ spec:
         prometheus.io/port: "9100"
         prometheus.io/path: "/metrics"
     spec:
+      # Same placement as the api (prod: the production nodes). Without it
+      # these two landed on whatever non-prod node had room, and sat Pending
+      # for 8 h once cluster-node-6 died (2026-12-03).
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       imagePullSecrets:
         - name: regcred
       containers:
