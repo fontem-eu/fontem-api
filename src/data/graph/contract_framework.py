@@ -11,6 +11,7 @@ import re
 
 from ...api.lang import contract_title_expr, title_original_expr
 from ...services.ted_lookup import detail_url_for
+from ._value_quality import listed_value
 
 #: How many of a framework's other award notices the detail page carries.
 #: Of 176 real frameworks sampled, 121 (68.8%) have a single award notice
@@ -118,7 +119,7 @@ def framework_siblings(
         "  s.source AS source, "
         f"  {title_expr} AS title, {title_original_expr('s', lang)} AS title_original, "
         "  s.country AS country, "
-        "  s.value_eur AS value_eur, "
+        f"  {listed_value('s')} AS value_eur, "
         "  s.publication_date AS publication_date, supplier "
         "ORDER BY publication_date IS NULL, publication_date DESC, "
         "  ted_notice_id",

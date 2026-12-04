@@ -4,7 +4,7 @@ shown where the two disagree, and every such field named with both readings."""
 from unittest.mock import MagicMock
 
 from src.data.graph.contract_twins import (conflicts, cpv_related, register_block,
-                                           same_buyer, same_company, unify)
+                                           register_priced, same_buyer, same_company, unify)
 from src.data.graph.graph_contract_source import GraphContractSource
 
 
@@ -90,6 +90,32 @@ def test_a_disputed_value_shows_the_registers_and_keeps_teds_beside_it():
 def test_a_value_only_the_register_states_fills_the_gap():
     out = unify(_detail(value_eur=None), [{**TED, "value_eur": None}, _lot()])
     assert out["value_eur"] == 1000.0 and out["conflicts"] == []
+
+
+def test_the_registers_price_is_shown_even_where_the_two_agree():
+    """Lists and totals read the register's price (_value_quality, point 4);
+    the page names the same figure, flagged or not."""
+    out = unify(_detail(), [TED, _lot(value_eur=1005.0)])
+    assert out["value_eur"] == 1005.0 and out["conflicts"] == []
+
+
+def test_teds_marks_about_its_own_value_go_with_it():
+    out = unify(_detail(value_quarantine_reason="scale: x1000"), [TED, _lot()])
+    assert out["value_quarantine_reason"] is None
+    kept = unify(_detail(value_quarantine_reason="scale: x1000"), [TED])
+    assert kept["value_quarantine_reason"] == "scale: x1000"
+
+
+def test_a_list_row_takes_the_registers_price_and_drops_teds_marks():
+    row = {"value_eur": 1_000_000.0, "value_low_confidence": True, "value_currency": "EUR",
+           "value_quarantined": False, "estimated_value_eur": 900.0, "title": "x"}
+    out = register_priced(dict(row), 1000.0)
+    assert out["value_eur"] == 1000.0
+    assert out["value_low_confidence"] is None and out["value_currency"] is None
+    assert out["value_quarantined"] is None
+    # Not a mark about TED's award value: the estimate stays, labelled as one.
+    assert out["estimated_value_eur"] == 900.0 and out["title"] == "x"
+    assert register_priced(dict(row), None) == row
 
 
 def test_one_company_under_two_records_is_one_winner():

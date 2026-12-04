@@ -17,11 +17,14 @@ from ...api.lang import authority_name_expr, contract_title_expr, title_original
 from ...api.register_texts import goals_in_language, petition_texts
 from ..contract_ids import oj_s_references
 from .contract_framework import framework_block
-from .contract_twins import ANCHOR_CLAUSE, TWINS_CLAUSE, register_block, unify
+from .contract_twins import (
+    ANCHOR_CLAUSE, TWINS_CLAUSE, register_block, register_priced, unify,
+)
 from .identity import identity_class
 from ._value_quality import (
     canonical_count,
     canonical_predicate,
+    listed_value,
     uncovered_predicate,
     trusted_value_sum,
 )
@@ -167,7 +170,8 @@ class GraphContractSource(ContractDataSource):
                 "  ct.ted_publication_number AS publication_number, "
                 f"  {title_expr} AS title, "
                 f"  {title_original_expr('ct', lang)} AS title_original, "
-                "  ct.value_eur AS value_eur, "
+                f"  {listed_value('ct')} AS value_eur, "
+                "  ct.register_value_eur AS register_value_eur, "
                 "  ct.publication_date AS award_date, ct.cpv AS cpv, "
                 "  ct.value_low_confidence AS value_low_confidence, "
                 "  ct.value_quality_flag AS value_quality_flag, "
@@ -225,7 +229,7 @@ class GraphContractSource(ContractDataSource):
             cpv_label = r["cpv"] or ""
             if r.get("cpv_description"):
                 cpv_label = f"{r['cpv']} - {r['cpv_description']}"
-            contracts.append({
+            contracts.append(register_priced({
                 "ted_notice_id": r["notice_id"], **(r.get("reg") or {}),
                 "ted_publication_number": r.get("publication_number"),
                 "title": r["title"],
@@ -260,7 +264,7 @@ class GraphContractSource(ContractDataSource):
                 # Joint procurement: the row names one buyer of several.
                 "buyer_count": r.get("buyer_count") or 0,
                 "is_framework": r.get("is_framework"),
-            })
+            }, r.get("register_value_eur")))
 
         return {
             "gmr_id": gmr_id,
@@ -331,7 +335,8 @@ class GraphContractSource(ContractDataSource):
                 "  ct.ted_publication_number AS publication_number, "
                 f"  {title_expr} AS title, "
                 f"  {title_original_expr('ct', lang)} AS title_original, "
-                "  ct.value_eur AS value_eur, "
+                f"  {listed_value('ct')} AS value_eur, "
+                "  ct.register_value_eur AS register_value_eur, "
                 "  ct.publication_date AS award_date, ct.cpv AS cpv, "
                 "  ct.value_low_confidence AS value_low_confidence, "
                 "  ct.value_quality_flag AS value_quality_flag, "
@@ -384,7 +389,7 @@ class GraphContractSource(ContractDataSource):
             cpv_label = r["cpv"] or ""
             if r.get("cpv_description"):
                 cpv_label = f"{r['cpv']} - {r['cpv_description']}"
-            contracts.append({
+            contracts.append(register_priced({
                 "ted_notice_id": r["notice_id"], **(r.get("reg") or {}),
                 "ted_publication_number": r.get("publication_number"),
                 "title": r["title"],
@@ -425,7 +430,7 @@ class GraphContractSource(ContractDataSource):
                 # carries no count at all, which reads as zero.
                 "supplier_withheld_count": r.get("supplier_withheld_count") or 0,
                 "is_framework": r.get("is_framework"),
-            })
+            }, r.get("register_value_eur")))
 
         return {
             "authority_id": authority_id,

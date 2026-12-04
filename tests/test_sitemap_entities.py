@@ -131,7 +131,7 @@ def test_queries_filter_to_current_valued_contracts_and_active_listings():
     """Superseded notices would double-count spend, and a delisted shell
     is not something to invite a crawler to index."""
     assert "c.is_current" in se._TOP_AUTHORITIES
-    assert "c.value_eur IS NOT NULL" in se._TOP_AUTHORITIES
+    assert "coalesce(c.register_value_eur, c.value_eur) IS NOT NULL" in se._TOP_AUTHORITIES
     assert "l.active" in se._LISTED_COMPANIES
 
 
