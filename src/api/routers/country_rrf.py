@@ -24,6 +24,9 @@ modification restates the whole value, so a sum would double-count. Only TED
 contracts count here (``source`` unset); a national register's contracts
 (Portugal's BASE) are not TED notices.
 
+Only the member state's newest export is read; a recipient that has since
+dropped out of the top 100 is not listed.
+
 Amounts are what the 100 largest recipients received, not the whole plan:
 ``plan_total_eur`` is the export's own total for those rows, which the
 data-quality checks hold the graph to. The list changes when a member state
@@ -50,11 +53,26 @@ PRODUCERS = ("load_rrf_recipients", "load_ted_contracts")
 #: How many recipients the headline share is about.
 TOP_SHARE = 10
 
+#: The member state's newest export only: a recipient that drops out of a
+#: later top 100 keeps its disclosure with the older snapshot date
+#: (load_rrf_recipients), and counting it would grow the list past 100, as
+#: the data-quality checks already know. One row per disclosure: a body
+#: renamed between exports can be filed by its old and its new company; the
+#: one under the name the export gives is shown, both classes counted.
 _RECIPIENTS = """
+MATCH (x:Disclosure {system: 'eu-rrf'})
+WHERE x.detail_country = $code
+WITH max(x.detail_snapshot_date) AS latest
 MATCH (d:Disclosure {system: 'eu-rrf'})
 WHERE d.detail_country = $code
-MATCH (d)-[:FILED_BY]->(c:Company)
-CALL apoc.path.subgraphNodes(c, {relationshipFilter: 'SAME_AS', maxLevel: -1})
+  AND coalesce(d.detail_snapshot_date, '') = coalesce(latest, '')
+MATCH (d)-[:FILED_BY]->(f:Company)
+WITH d, collect(f) AS filers
+WITH d, filers,
+     coalesce(head([f IN filers WHERE f.name IN coalesce(d.detail_recipient_names, [])]),
+              head(filers)) AS c
+UNWIND filers AS f
+CALL apoc.path.subgraphNodes(f, {relationshipFilter: 'SAME_AS', maxLevel: -1})
   YIELD node AS m
 WITH d, c, collect(DISTINCT m) AS cls
 WITH d, c, cls, [x IN cls WHERE x:Authority] AS auths,
