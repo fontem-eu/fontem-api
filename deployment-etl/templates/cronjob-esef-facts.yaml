@@ -1,0 +1,26 @@
+{{- if .Values.esefFacts.enabled }}
+{{- /*
+src/etl/load_esef_facts.py: every fact of every ESEF report into the stats
+store's `esef` schema, from esef-data-fetcher's facts/ tree on the esef-data
+share. Weekly, the day after the fetcher (Saturdays) and after
+etl-eu-listings; a report already loaded is skipped, so a run takes only the
+new ones. Writes only the stats store, like etl-osm-places. `args` takes a
+slice: fontem-shared loads the French filers only (--country FR).
+*/}}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"            "etl-esef-facts"
+      "schedule"        .Values.esefFacts.schedule
+      "suspend"         (.Values.esefFacts.suspended | default false)
+      "module"          "src.etl.load_esef_facts"
+      "args"            .Values.esefFacts.args
+      "deadlineSeconds" .Values.esefFacts.deadlineSeconds
+      "cpuRequest"      "250m"
+      "cpuLimit"        "1"
+      "memRequest"      "512Mi"
+      "memLimit"        "1Gi"
+      "extraEnv"        $statsEnv
+      "needsEsefData"   true
+      "Values"          .Values
+      "Release"         .Release) -}}
+{{- end }}

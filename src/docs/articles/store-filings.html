@@ -1,0 +1,85 @@
+<h1>Company filings, every fact (ESEF, SQL)</h1>
+<p>Every figure, text and note that EU listed companies tag in their annual
+financial reports, in the statistics warehouse, read with SQL (the
+<code>sql</code> language). Write the <code>esef.</code> prefix. A query has 8
+seconds and returns 1000 rows. Credit "filings.xbrl.org (XBRL International)".
+The graph's <code>FinancialYear</code> holds a summary of the same reports;
+come here for anything it lacks.</p>
+<h2>Tables</h2>
+<ul>
+  <li><code>esef.report</code> — <code>report_id</code>, <code>url</code>,
+  <code>lei</code>, <code>period_end</code>, <code>country</code> (where it was
+  filed: FR, DE…), <code>seq</code> (a later number is a later filing for the
+  same period), <code>currency</code>, <code>facts</code>,
+  <code>namespaces</code> (prefix → taxonomy URI), <code>is_primary</code></li>
+  <li><code>esef.fact</code> — <code>report_id</code>, <code>lei</code>,
+  <code>concept</code>, <code>kind</code> (<code>n</code> number,
+  <code>t</code> text, <code>b</code> text block), <code>value</code> (as
+  reported), <code>value_num</code> (numbers), <code>unit</code>
+  (<code>iso4217:EUR</code>, <code>xbrli:shares</code>),
+  <code>decimals</code>, <code>period_start</code> (NULL for a balance at a
+  date), <code>period_end</code>, <code>dims</code> jsonb (axis → member),
+  <code>lang</code></li>
+  <li><code>esef.primary_fact</code> — the same columns, primary reports only.
+  <strong>Use this one</strong>: a filer can have two filings for a year (a
+  correction, a second language), and both are kept.</li>
+</ul>
+<p>Find a company by its LEI (the graph's <code>Company.lei</code>).
+Concepts are IFRS names (<code>ifrs-full:Revenue</code>); a filer's own
+carry its prefix. A report gives the previous year too: filter on
+<code>period_end</code>.</p>
+<h2>Plain figures: no dimensions</h2>
+<p>A total is the fact with <code>dims IS NULL</code>. The same concept on an
+axis is a breakdown (a segment, a column of the equity statement).</p>
+<pre><code>SELECT period_end, value_num
+FROM esef.primary_fact
+WHERE lei = 'IOG4E947OATN0KJYSD45'
+  AND concept = 'ifrs-full:IncomeTaxesPaidRefundClassifiedAsOperatingActivities'
+  AND dims IS NULL
+ORDER BY period_end</code></pre>
+<h2>Dividends: who they went to</h2>
+<p>Most reports tag dividends only in the statement of changes in equity, one
+column per holder: <code>EquityAttributableToOwnersOfParentMember</code> (the
+company's own shareholders) and <code>NoncontrollingInterestsMember</code>
+(minority shareholders of its subsidiaries). The sign may be negative (a
+reduction of equity).</p>
+<pre><code>SELECT period_end, dims->>'ifrs-full:ComponentsOfEquityAxis' AS paid_to,
+       abs(value_num) AS amount
+FROM esef.primary_fact
+WHERE lei = 'IOG4E947OATN0KJYSD45' AND concept = 'ifrs-full:DividendsPaid'
+  AND dims ? 'ifrs-full:ComponentsOfEquityAxis'
+ORDER BY period_end, paid_to</code></pre>
+<h2>Who the report says is above it</h2>
+<pre><code>SELECT r.lei, r.period_end, f.concept, f.value
+FROM esef.primary_fact f JOIN esef.report r USING (report_id)
+WHERE f.concept IN ('ifrs-full:NameOfParentEntity',
+                    'ifrs-full:NameOfUltimateParentOfGroup')
+  AND f.value ILIKE '%agache%'
+ORDER BY r.period_end DESC</code></pre>
+<h2>Notes: subsidiaries, related parties, tax</h2>
+<p>Notes are text blocks, HTML as the report gives them, often tens of
+thousands of characters: select a part, or search inside.</p>
+<pre><code>SELECT concept, length(value) AS chars, left(value, 500) AS start
+FROM esef.primary_fact
+WHERE lei = 'IOG4E947OATN0KJYSD45' AND kind = 'b'
+  AND concept IN ('ifrs-full:DisclosureOfSignificantInvestmentsInSubsidiariesExplanatory',
+                  'ifrs-full:DisclosureOfRelatedPartyExplanatory')</code></pre>
+<h2>Across companies</h2>
+<p>Filter on <code>concept</code> first (it is indexed with
+<code>period_end</code>), and keep one currency: amounts are in each report's
+own.</p>
+<pre><code>SELECT r.lei, f.value_num AS profit_before_tax
+FROM esef.primary_fact f JOIN esef.report r USING (report_id)
+WHERE f.concept = 'ifrs-full:ProfitLossBeforeTax' AND f.dims IS NULL
+  AND f.period_end = '2024-12-31' AND f.unit = 'iso4217:EUR' AND r.country = 'FR'
+ORDER BY f.value_num DESC LIMIT 20</code></pre>
+<h2>What the numbers mean</h2>
+<ul>
+  <li>Covered: the reports filings.xbrl.org holds, up to five years per filer:
+  EU and EEA issuers filing under ESEF, and Ukrainian IFRS filers. Not every
+  issuer's report reaches filings.xbrl.org.</li>
+  <li>Figures are group accounts as tagged, in the report's currency.
+  <code>decimals</code> -6 means "to the million".</li>
+  <li>The equity statement repeats a figure across columns: sum one column,
+  never all of them.</li>
+</ul>

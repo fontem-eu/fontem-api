@@ -96,7 +96,7 @@ categories:
 loaded:
   load_ted_contracts: {source_id: eu-ted, scope: eu, cronjobs: [etl-ted-contracts]}
   load_cpv: {source_id: eu-cpv, scope: eu, status: loaded}
-  load_eu_listings: {source_id: eu-esef, scope: eu, cronjobs: [etl-eu-listings, esef-data-fetcher]}
+  load_eu_listings: {source_id: eu-esef, scope: eu, cronjobs: [etl-eu-listings, esef-data-fetcher, etl-esef-facts]}
   load_gleif: {source_id: gleif-entities, scope: worldwide, cronjobs: [etl-gleif]}
   load_gleif_relationships: {source_id: gleif-relationships, scope: worldwide, cronjobs: [etl-gleif-relationships]}
   load_cdp: {source_id: cdp-climate, scope: worldwide, cronjobs: [etl-cdp]}
@@ -160,6 +160,9 @@ not_sources:
   - load_ftm
   # This catalogue itself.
   - load_source_catalogue
+  # Every fact of the ESEF reports, in the stats store: the same source as
+  # load_eu_listings (eu-esef), whose entry lists its CronJob.
+  - load_esef_facts
 
 sources:
   # ---- EU-wide and worldwide, not (yet) loaded -----------------------------
