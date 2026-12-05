@@ -116,3 +116,12 @@ def test_a_relationship_event_has_its_own_subject(built):
     iris = [iri for t, iri, _p in job.events(built) if t == "UpsertRelationship"]
     assert all(iri.endswith(("/category", "/country")) for iri in iris)
     assert len(iris) == len(set(iris))
+
+
+def test_no_public_text_names_the_private_tracker(built):
+    # The issue field stays internal (the API drops it); every other field
+    # is served as is, so none may name the tracker.
+    for e in built.sources:
+        for k, v in e.items():
+            if k != "issue":
+                assert "gitops#" not in str(v), (e["source_id"], k)
