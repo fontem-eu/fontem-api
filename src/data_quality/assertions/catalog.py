@@ -50,6 +50,11 @@ STATS = "stats"              # country datasets in the stats store (fontem_stats
 Evaluator = Callable[[Mapping[str, Any]], "tuple[bool, str]"]
 
 
+#: One "<source>:" per register whose contracts the graph holds (contract_twins.
+#: SOURCE_URLS names the same sources; a test keeps the two in step).
+REGISTER_KEY_PREFIXES = "['base-pt:']"
+
+
 @dataclass(frozen=True)
 class Assertion:  # pylint: disable=too-many-instance-attributes
     id: str
@@ -542,14 +547,20 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "keys.contract_id_present", KEYS,
-        "Every Contract has a ted_notice_id", BLOCK, "cypher",
-        # Count store + contract_ted_notice_id: 8 s instead of 44 s.
+        "Every Contract has a ted_notice_id, or is a register's", BLOCK, "cypher",
+        # Count store + contract_ted_notice_id: 8 s instead of 44 s. A
+        # register's contract (Portugal's BASE) has no notice: it is keyed
+        # "<source>:<id>", counted by prefix on the contract_key index.
         "CALL () { MATCH (c:Contract) RETURN count(c) AS total } "
         "CALL () { MATCH (c:Contract) WHERE c.ted_notice_id IS NOT NULL "
-        "RETURN count(c) AS have } RETURN total, total - have AS violations",
+        "RETURN count(c) AS have } "
+        f"CALL () {{ UNWIND {REGISTER_KEY_PREFIXES} AS p MATCH (c:Contract) "
+        "WHERE c.contract_key STARTS WITH p RETURN count(c) AS registered } "
+        "RETURN total, total - have - registered AS violations",
         zero_violations("contracts missing ted_notice_id", "total"),
         "ted_notice_id is the merge key; a contract without one can never be updated and "
-        "duplicates on re-ingest.",
+        "duplicates on re-ingest. A register's contract is keyed by its contract_key, "
+        "which the store holds unique.",
     ),
     Assertion(
         "keys.contract_id_unique", KEYS,
