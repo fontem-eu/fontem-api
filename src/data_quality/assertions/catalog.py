@@ -71,6 +71,16 @@ class Assertion:  # pylint: disable=too-many-instance-attributes
 # Evaluator factories — keep the catalog terse and the logic testable.
 # Every query aliases its offending-row count to `violations` unless noted.
 # --------------------------------------------------------------------------
+def _esef_guarded(column: str, inner: str) -> str:
+    """A one-column query of the stats store's esef schema that reads 0 where
+    the schema does not exist yet: load_esef_facts creates it on its first
+    run, and an environment it has not run in would otherwise error.
+    query_to_xml runs ``inner`` only when esef.report exists."""
+    return (f"SELECT CASE WHEN to_regclass('esef.report') IS NULL THEN 0 ELSE "
+            f"(xpath('/row/{column}/text()', query_to_xml($q${inner}$q$, false, true, '')))"
+            f"[1]::text::bigint END AS {column}")
+
+
 def zero_violations(label: str = "violations", total_key: str | None = None) -> Evaluator:
     """OK when row['violations'] == 0."""
     def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
@@ -361,6 +371,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # monthly, OpenSanctions re-exports it about weekly.
     "etl-register-lv": 912,
     "etl-source-catalogue": 30,
+    "etl-esef-facts": 192,            # weekly, the day after the fetcher
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -915,6 +926,44 @@ ASSERTIONS: list[Assertion] = [
         zero_violations("loaded sources with CronJobs but no last load", "total"),
         "Loaded is decided by a successful run, which dates it; loaded without a date "
         "means the catalogue job did not read events.etl_run.",
+    ),
+
+    # ---- ESEF facts in the stats store (load_esef_facts; 2026-12-05) --------
+    Assertion(
+        "stats.esef_one_primary_report", STATS,
+        "Each filer's period has exactly one primary ESEF report", BLOCK, "stats",
+        _esef_guarded("violations",
+                      "SELECT count(*) AS violations FROM (SELECT lei, period_end "
+                      "FROM esef.report GROUP BY lei, period_end "
+                      "HAVING count(*) FILTER (WHERE is_primary) <> 1) x"),
+        zero_violations("filer-periods without exactly one primary report"),
+        "esef.primary_fact reads the primary report only: none hides the period, two "
+        "count it twice. The loader recomputes the flag at the end of every run; a "
+        "violation means a run died between loading and marking.",
+    ),
+    Assertion(
+        "stats.esef_numbers_parse", STATS,
+        "Every numeric ESEF fact loaded this week has its number", BLOCK, "stats",
+        _esef_guarded("violations",
+                      "SELECT count(*) AS violations FROM esef.fact f "
+                      "WHERE f.report_id IN (SELECT report_id FROM esef.report "
+                      "WHERE loaded_at > now() - interval '8 days') "
+                      "AND f.kind = 'n' AND f.value IS NOT NULL AND f.value_num IS NULL"),
+        zero_violations("numeric facts whose value did not parse"),
+        "value_num is what sums and comparisons read; a number kept only as text is "
+        "invisible to them. Nil facts (no value) are fine. Only the last week's loads are "
+        "checked, as reports never change once loaded.",
+    ),
+    Assertion(
+        "stats.esef_french_reports_in_band", STATS,
+        "The French ESEF reports are held", WARN, "stats",
+        _esef_guarded("reports",
+                      "SELECT count(*) AS reports FROM esef.report "
+                      "WHERE country = 'FR' AND is_primary"),
+        in_band_once_loaded("reports", 800, 3000, "primary French ESEF reports"),
+        "France is the slice every environment loads (fontem-shared holds only it). "
+        "The kept reports held 1,091 French ones when this was added (2026-12-05), about "
+        "five years of ~250 filers. Far below: files not written or not loaded.",
     ),
 
     Assertion(

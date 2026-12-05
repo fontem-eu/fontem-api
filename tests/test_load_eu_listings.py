@@ -321,3 +321,28 @@ def test_the_newest_summary_of_a_filer_wins(tmp_path: Path):
     years = _filings_emitted(emit)
     assert (years[2022]["revenue"], years[2022]["currency"]) == (3_804_258_000.0, "EUR")
     assert years[2021]["revenue"] == 2_591_776_000.0
+
+
+def test_a_filing_carries_dividends_by_recipient_and_the_tagged_parent(tmp_path: Path):
+    """The fetcher's wider summary reaches the event (event-schemas 0.33.0):
+    LVMH 2024's dividends to owners and to minorities, and the chain its
+    report names. A field the summary has but the Filing does not is left
+    out, and the payload validates."""
+    from fontem_event_schemas import validate  # pylint: disable=import-outside-toplevel
+    summaries = tmp_path / "summaries"
+    summaries.mkdir()
+    _summary(summaries / "MC.PA.json", "2026-12-06T08:00:00+00:00",
+             [{"year": 2024, "currency": "EUR", "revenue": 84_683_000_000.0,
+               "dividends_paid_owners": 6_492_000_000.0, "dividends_paid_nci": 556_000_000.0,
+               "income_taxes_paid": 5_531_000_000.0, "parent_name": "Christian Dior",
+               "ultimate_parent_name": "Agache SCA", "legal_form": None,
+               "a_field_the_filing_lacks": 1.0}])
+    _log, emit = _mock_log()
+    emit_financials(emit, summaries)
+    payload = _filings_emitted(emit)[2024]
+    assert (payload["dividends_paid_owners"], payload["dividends_paid_nci"]) == (
+        6_492_000_000.0, 556_000_000.0)
+    assert (payload["parent_name"], payload["ultimate_parent_name"]) == (
+        "Christian Dior", "Agache SCA")
+    assert "legal_form" not in payload and "a_field_the_filing_lacks" not in payload
+    validate("UpsertFiling", 1, payload)

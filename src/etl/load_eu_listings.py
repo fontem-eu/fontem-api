@@ -54,11 +54,19 @@ DESCRIPTION = DataDescription(
         "Listing",
         "FinancialYear",
     ),
-    coverage="Issuers filing under the EU single electronic format. Private companies are absent.",
+    coverage=("Issuers filing under the EU single electronic format. Private companies are "
+              "absent. Each FinancialYear carries a summary of the report: the main figures, "
+              "dividends to the parent's owners and to non-controlling interests, tax paid, "
+              "and the parent and ultimate parent the report names (as tagged text, not "
+              "yet linked). Every other fact of the report is in the statistics warehouse "
+              "(load_esef_facts, article store-filings)."),
     upstream="ESEF filings",
     update_freq="weekly",
     answers=(
         "Financials for an EU listed company",
+        "How much did a listed group pay its own shareholders and its minority "
+        "shareholders in dividends?",
+        "Which parent does a listed company's report name?",
     ),
     use=("EU listed companies and the financials in their annual reports, for company profiles. "
          "ESEF filings are fetched from filings.xbrl.org to storage and loaded weekly into the "
@@ -104,6 +112,25 @@ _FILING_FIELDS = (
     "shares_outstanding", "long_term_debt",
     "interest_expense", "income_tax_expense",
     "depreciation_amortization",
+    # The wider set (esef-data-fetcher #25, event-schemas 0.33.0): dividends
+    # by recipient, tax paid, NCI, the balance sheet's main lines, and the
+    # identity the report tags (its parent and ultimate parent included).
+    "profit_before_tax", "profit_loss", "net_income_nci", "comprehensive_income",
+    "eps_diluted", "income_taxes_paid", "current_tax_expense", "deferred_tax_expense",
+    "dividends_paid_owners", "dividends_paid_nci", "dividends_paid_cash",
+    "dividends_received", "employee_benefits_expense", "research_development_expense",
+    "share_buybacks", "interest_paid", "finance_income", "cost_of_sales",
+    "share_of_associates_profit", "proceeds_from_share_issue", "proceeds_from_borrowings",
+    "acquisitions_of_subsidiaries", "disposals_of_subsidiaries",
+    "equity_total", "noncontrolling_interests", "treasury_shares", "issued_capital",
+    "retained_earnings", "goodwill", "intangible_assets", "property_plant_equipment",
+    "noncurrent_assets", "noncurrent_liabilities", "short_term_borrowings",
+    "lease_liabilities_noncurrent", "lease_liabilities_current",
+    "deferred_tax_assets", "deferred_tax_liabilities", "shares_issued",
+    "shares_outstanding_end",
+    "reporting_entity_name", "parent_name", "ultimate_parent_name", "legal_form",
+    "domicile", "country_of_incorporation", "registered_office",
+    "principal_place_of_business",
 )
 
 

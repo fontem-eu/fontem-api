@@ -100,6 +100,22 @@
       ]
     },
     {
+      "id": "store-filings",
+      "section": "Data stores",
+      "title": "Company filings, every fact (ESEF, SQL)",
+      "summary": "Every figure, text and note in EU listed companies' annual reports: the esef tables, dividends by who received them, the parent a report names, notes such as subsidiaries, and ready queries.",
+      "tags": [
+        "esef",
+        "xbrl",
+        "filings",
+        "annual reports",
+        "dividends",
+        "subsidiaries",
+        "ifrs",
+        "sql"
+      ]
+    },
+    {
       "id": "store-rdf",
       "section": "Data stores",
       "title": "The RDF store (SPARQL)",
