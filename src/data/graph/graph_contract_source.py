@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date, timedelta
 from itertools import zip_longest
 
 from fontem_event_schemas.integrity import contract_red_flags
@@ -26,11 +27,17 @@ from ._value_quality import (
     canonical_predicate,
     listed_value,
     uncovered_predicate,
+    trusted_value,
     trusted_value_sum,
 )
 from .neo4j_client import Neo4jClient
 
 logger = logging.getLogger(__name__)
+
+
+def _next_day(iso_date: str) -> str:
+    """'2026-12-05' -> '2026-12-06': the exclusive end of one day's range."""
+    return (date.fromisoformat(iso_date) + timedelta(days=1)).isoformat()
 
 #: How a contract list may be ordered, as ORDER BY clauses over the
 #: projected aliases (ordering by an alias is always legal after
@@ -838,6 +845,50 @@ class GraphContractSource(ContractDataSource):
                 "ORDER BY single_bidder_rate DESC LIMIT $limit",
                 min_sample=min_sample, limit=limit,
             ).data()
+
+    def get_daily_figures(
+        self, since: str, until: str, lang: str | None = None,
+    ) -> dict:
+        """Contracts published per day, and the newest day's biggest.
+
+        Both reads seek the range index on ``publication_date`` (an ISO
+        string, so a lexical range is a date range), bounded to the window:
+        a week is a few thousand contracts, not a label scan.
+        """
+        with self._neo4j.session() as session:
+            days = session.run(
+                "MATCH (ct:Contract) "
+                "WHERE ct.publication_date >= $since AND ct.publication_date < $until "
+                "WITH left(ct.publication_date, 10) AS date, ct "
+                "WITH date, "
+                f"  {canonical_count('ct')} AS contracts, "
+                f"  {trusted_value_sum('ct')} AS value_eur, "
+                "  count(DISTINCT CASE WHEN "
+                f"{canonical_predicate('ct')} THEN ct.country END) AS countries "
+                "WHERE contracts > 0 "
+                "RETURN date, contracts, value_eur, countries "
+                "ORDER BY date DESC",
+                since=since, until=until,
+            ).data()
+            if not days:
+                return {"days": [], "biggest": None}
+            newest = days[0]["date"]
+            rows = session.run(
+                "MATCH (ct:Contract) "
+                "WHERE ct.publication_date >= $day AND ct.publication_date < $next "
+                f"WITH ct, {trusted_value('ct')} AS v "
+                "WHERE v IS NOT NULL AND v > 0 "
+                "WITH ct, v ORDER BY v DESC, ct.ted_notice_id LIMIT 1 "
+                "OPTIONAL MATCH (a:Authority)-[:AWARDED]->(ct) "
+                "WITH ct, v, a ORDER BY a.name LIMIT 1 "
+                "RETURN ct.ted_notice_id AS ted_notice_id, ct.contract_key AS contract_key, "
+                f"  {contract_title_expr('ct', lang)} AS title, "
+                f"  {title_original_expr('ct', lang)} AS title_original, "
+                "  v AS value_eur, ct.country AS country, "
+                f"  {authority_name_expr('a', lang)} AS authority",
+                day=newest, next=_next_day(newest),
+            ).data()
+        return {"days": days, "biggest": rows[0] if rows else None}
 
     def get_sector_summary(
         self, country: str | None = None, year: int | None = None,

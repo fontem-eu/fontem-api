@@ -101,12 +101,26 @@ def trusted_value_sum(binding: str = "ct", *, cast: bool = False) -> str:
     wraps the value in ``toFloat`` for graphs where value_eur is stored as a
     string.
     """
+    return (f"sum(CASE WHEN {_trusted(binding)} "
+            f"THEN {_current_value(binding, cast=cast)} ELSE 0 END)")
+
+
+def _trusted(binding: str) -> str:
+    """Boolean Cypher: a canonical contract whose value may be summed or
+    ranked -- not confidence-flagged, unless the register's price stands
+    in for TED's (module doc, point 4)."""
     return (
-        f"sum(CASE WHEN {canonical_predicate(binding)} "
+        f"{canonical_predicate(binding)} "
         f"AND ({binding}.register_current_value IS NOT NULL "
-        f"OR NOT coalesce({binding}.value_low_confidence, false)) "
-        f"THEN {_current_value(binding, cast=cast)} ELSE 0 END)"
+        f"OR NOT coalesce({binding}.value_low_confidence, false))"
     )
+
+
+def trusted_value(binding: str = "ct") -> str:
+    """Cypher: one contract's value as ``trusted_value_sum`` counts it, or
+    null where the sum would count 0 for it (not canonical, or flagged).
+    For ranking single contracts by the same rule the totals use."""
+    return f"CASE WHEN {_trusted(binding)} THEN {_current_value(binding, cast=False)} END"
 
 
 def canonical_count(binding: str = "ct") -> str:
