@@ -287,6 +287,18 @@ registerLv:
   # At most this many events a second (null: as fast as the sinks take them).
   pace: null
 
+# The source catalogue (src/etl/load_source_catalogue.py): every dataset and
+# data source the platform uses or has assessed, into the graph. Off by
+# default: an environment opts in once its neo4j-sink renders the catalogue
+# and the constraint migration has run.
+sourceCatalogue:
+  enabled: false
+  schedule: "50 5 * * *"
+  # Runs even where cronjobsSuspended pauses the loaders.
+  suspended: false
+  # The image this job runs, when it should not follow `version`. Empty: `version`.
+  version: ""
+
 # Search ranks + the thin search table (src/etl/search_rank.py). Off by
 # default; needs fontem-api's searchMigrate.lex on in the same database.
 searchRank:

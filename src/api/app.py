@@ -27,6 +27,7 @@ from src.data.graph.neo4j_client import Neo4jClient
 from src.api import graph_schema
 from src.api.listed_companies import ListedCompanies
 from src.api.routers.catalogue import router as catalogue_router
+from src.api.routers.source_catalogue import router as source_catalogue_router
 from src.api.routers.docs import router as docs_router
 from src.api.routers.fundamentals import router as fundamentals_router
 from src.api.routers.gmr import router
@@ -156,6 +157,7 @@ app.include_router(docs_router)
 app.include_router(contracts_router)
 app.include_router(data_quality_router)
 app.include_router(catalogue_router)
+app.include_router(source_catalogue_router)
 app.include_router(legislative_dq_router)
 app.include_router(petitions_router)
 app.include_router(dq_assertions_router)
