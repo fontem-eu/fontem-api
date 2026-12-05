@@ -14,6 +14,7 @@ from datetime import date
 
 import pytest
 
+from src.data.graph.contract_twins import SOURCE_URLS
 from src.data_quality.assertions import catalog
 from src.data_quality.assertions.catalog import (
     ASSERTIONS, BLOCK, WARN, KEYS, REFS, VALUES, PIPELINE, FRESHNESS, GOLDEN,
@@ -984,3 +985,12 @@ def test_hard_flag_and_confidence_checks_seek_their_indexes():
         "values.hard_flags_are_quarantined"].query
     assert "USING INDEX c:Contract(value_confidence)" in by_id()[
         "values.confidence_formula"].query
+
+
+def test_a_registers_contracts_are_keyed_without_a_notice():
+    """Portugal's BASE contracts have no ted_notice_id: all 474,867 on shared
+    failed keys.contract_id_present. They are counted by their key's prefix,
+    one per register the contract page knows."""
+    assert catalog.REGISTER_KEY_PREFIXES == repr([f"{s}:" for s in sorted(SOURCE_URLS)])
+    q = by_id()["keys.contract_id_present"].query
+    assert "c.contract_key STARTS WITH p" in q and "total - have - registered" in q
