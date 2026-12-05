@@ -32,7 +32,8 @@ files, cached by SHA-1; 2012 onwards) and emits, per contract:
   the framework's procedure id); the procedure notice (base_pt_companions:
   publication, tender deadline and period, links); and the execution and
   modification history, ``current_value`` being the price after the last
-  modification.
+  modification. A price that is not one is withheld as TED's is
+  (value_marks): negative or 0, or a record that names no winner.
 
 A record whose events are unchanged since the last run is not emitted
 again (the SHA-1 of its payloads, kept per year beside the raw files), so
@@ -127,6 +128,9 @@ _DIRECT = ("ajuste direto", "ajuste direto simplificado", "consulta prévia")
 _FRAMEWORK_CALL_OFF = "ao abrigo de acordo-quadro"
 # NIF first digits of natural persons (1-3) and non-resident persons (45).
 _PERSON_NIF = re.compile(r"^(?:[123]|45)")
+# BASE's own page furniture left in a party's name: "PEDRO ... https://www.base.gov.pt
+# /base2-backoffice/images/icons/cross.png".
+_URL = re.compile(r"https?://\S+")
 
 
 @dataclass(frozen=True)
@@ -181,7 +185,7 @@ def supplier(raw_nif: Any, name: str, buyer_nif: str | None,  # pylint: disable=
     country = (country or "").strip().upper() or None
     if country is not None and not re.fullmatch(r"[A-Z]{3}", country):
         country = None
-    name = re.sub(r"\s+", " ", html.unescape(str(name or ""))).strip()
+    name = re.sub(r"\s+", " ", _URL.sub(" ", html.unescape(str(name or "")))).strip()
     raw = re.sub(r"[\s.\-/]", "", str(raw_nif or "")).upper()
     digits = raw[2:] if raw.startswith("PT") else raw
     if nif_valid(digits):
@@ -324,6 +328,24 @@ def _modifications(mods: "list[base_pt_companions.Modification]") -> dict[str, A
             "modified_execution_days": days, "current_value": last_price}
 
 
+def value_marks(price: float | None, current: float | None, has_winner: bool) -> dict[str, Any]:
+    """The contract's price as the graph counts it, held to the rules a TED
+    award value is (contract_confidence): a record that names no winner
+    awarded nothing (no_awarded_value; its bidders are kept); a price of 0 is
+    non-disclosure (zero_value) and a negative one is a concession fee paid to
+    the buyer or a sign error (concession_negative) -- both withheld, the
+    estimate and base price kept. A restated value that is not positive is
+    not one: the award value stands."""
+    if not has_winner:
+        return {"value_quality_flag": "no_awarded_value"}
+    if price is not None and price <= 0:
+        reason = "zero_value" if price == 0 else "concession_negative"
+        return {"value_quality_flag": reason, "value_quarantined": True,
+                "value_quarantine_reason": reason}
+    return {"value_eur": price, "value_currency": "EUR" if price is not None else None,
+            "current_value": current if current is not None and current > 0 else None}
+
+
 def _notice(notice: "base_pt_companions.Notice | None") -> dict[str, Any]:
     if notice is None:
         return {}
@@ -347,13 +369,15 @@ def contract_payload(rec: dict, authority_id: str | None,  # pylint: disable=too
     tenders, criterion, lot_title = _lots(rec)
     framework = _text(rec.get("numAcordoQuadro"))
     detail = {**_notice(notice), **_modifications(mods or [])}
+    marks = value_marks(amount(rec.get("precoContratual")), detail.pop("current_value", None),
+                        bool(winners))
     return builders.upsert_contract(
         source=SOURCE, source_id=rid, contract_key=f"{SOURCE}:{rid}",
         source_procedure_id=_text(rec.get("idprocedimento")),
         title=_text(rec.get("objectoContrato")) or _text(rec.get("descContrato")),
         title_lang="pt", authority_id=authority_id,
         company_gmr_id=winners[0].gmr_id if winners else None,
-        value_eur=amount(rec.get("precoContratual")), value_currency="EUR",
+        **marks,
         publication_date=iso_date(rec.get("dataPublicacao")),
         signed_date=iso_date(rec.get("dataCelebracaoContrato")),
         decision_date=iso_date(rec.get("dataDecisaoAdjudicacao")),

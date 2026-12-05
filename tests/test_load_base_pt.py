@@ -164,3 +164,43 @@ def test_html_entities_in_the_bulk_files_are_decoded():
     assert company["name"] == "Pedro Falcão & Associados, Lda"
     assert company["gmr_id"] == gmr_id.from_name("PRT", "Pedro Falcão & Associados, Lda")
     assert contract["title"] == 'Fornecimento de "kits" de diagnóstico'
+
+
+def _contract(rec):
+    events = b.events_for(rec, {}, set())
+    validate("UpsertContract", 1, events[-1][3])
+    return events[-1][3]
+
+
+@pytest.mark.parametrize("price, reason", [("-207000,00", "concession_negative"),
+                                           ("0", "zero_value")])
+def test_a_price_that_is_not_one_is_withheld_and_the_estimate_kept(price, reason):
+    """A negative price is a concession fee paid to the buyer (a bar, a sale
+    of scrap) or a sign error; a 0 discloses nothing. TED withholds both."""
+    contract = _contract(_rec(precoContratual=price))
+    assert "value_eur" not in contract and "current_value" not in contract
+    assert (contract["value_quality_flag"], contract["value_quarantined"],
+            contract["value_quarantine_reason"]) == (reason, True, reason)
+    assert contract["base_price_eur"] == 250000.0
+
+
+def test_a_record_naming_no_winner_awarded_nothing():
+    contract = _contract(_rec(adjudicatarios=[]))
+    assert "value_eur" not in contract and "value_quarantined" not in contract
+    assert contract["value_quality_flag"] == "no_awarded_value"
+    assert {p["role"] for p in contract["parties"]} == {"named_tenderer"}
+
+
+def test_a_healthy_price_carries_no_mark_and_a_negative_restatement_is_ignored():
+    contract = _contract(_rec())
+    assert contract["value_eur"] == 236343.29 and contract["value_currency"] == "EUR"
+    assert "value_quality_flag" not in contract
+    assert b.value_marks(100.0, -5.0, True)["current_value"] is None
+    assert b.value_marks(100.0, 130.0, True)["current_value"] == 130.0
+
+
+def test_a_url_in_a_party_name_is_page_furniture_not_name():
+    rec = _rec(adjudicatarios=[{"nifEntContrato": "-", "descEntContrato":
+                                "PEDRO MIGUEL DE AZEVEDO PINTO https://www.base.gov.pt/"
+                                "base2-backoffice/images/icons/cross.png"}], concorrentes=[])
+    assert [p["name"] for p in _contract(rec)["parties"]] == ["PEDRO MIGUEL DE AZEVEDO PINTO"]
