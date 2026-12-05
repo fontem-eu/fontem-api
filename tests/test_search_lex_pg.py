@@ -22,6 +22,7 @@ import psycopg
 import pytest
 
 from src.api import search_lex
+from src.api.routers import search as search_router
 from src.etl import search_rank as sr
 
 DSN = os.environ.get("SEARCH_PG_TEST_DSN")
@@ -519,3 +520,49 @@ def test_a_build_past_the_budget_waits_and_an_invalid_index_is_built_again(db):
     assert [b["type"] for b in sr.ensure_type_indexes(db)["built"]] == ["sanction"]
     with psycopg.connect(db) as conn:
         assert _search_indexes(conn)["entity_embeddings_hnsw_sanction"] is True
+
+
+_HOOK = Path(__file__).resolve().parents[1] / "deployment" / "templates" / "search-migrate-job.yaml"
+
+
+def _allow_vectorless(conn):
+    """The search-migrate hook's DROP NOT NULLs, run as the hook writes them."""
+    statements = [line.strip() for line in _HOOK.read_text(encoding="utf-8").splitlines()
+                  if "ALTER COLUMN" in line and "DROP NOT NULL" in line]
+    assert len(statements) == 2
+    for stmt in statements:
+        conn.execute(stmt)
+
+
+def test_a_register_contract_without_a_vector_is_found_by_its_words(db):
+    """Portugal's BASE contracts carry no vector (fontem-embedding-sink
+    words_only). The lexical branch finds them; the vector branch, which
+    filters on the query's encoder, never returns them; the big-table query
+    the router falls back to takes them; a vector index still builds."""
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        _allow_vectorless(conn)
+        _allow_vectorless(conn)  # a no-op once done
+        _put(conn, "contract", "ted-1", "Construção de escola", country="PRT", vec=(0, 1, 0))
+        conn.execute(
+            "INSERT INTO search.entity_embeddings (entity_type, entity_id, encoder_id, "
+            "embed_text, embedding, name_lex, country, meta) VALUES ('contract', 'base-pt:1', "
+            "NULL, 'Construção de pavilhão — PRT', NULL, "
+            "to_tsvector('simple', 'Construção de pavilhão — PRT'), 'PRT', %s)",
+            (json.dumps({"value_eur": 73000}),))
+        conn.execute("CREATE INDEX ON search.entity_embeddings USING hnsw "
+                     "(embedding vector_cosine_ops) WHERE entity_type = 'contract'")
+    sr.backfill(db, chunk_blocks=100, max_minutes=5)
+    assert _search(db, search_lex.SQL_LEXICAL_ONLY, q="pavilhão") == [("contract", "base-pt:1")]
+    assert _search(db, search_lex.SQL_HYBRID, q="pavilhão")[0] == ("contract", "base-pt:1")
+    # The big-table query (before the thin table is ready) fuses unweighted:
+    # the word match and the nearest vector tie, and both are shown.
+    assert ("contract", "base-pt:1") in _search(db, search_router._SQL_HYBRID, q="pavilhão")
+    with psycopg.connect(db) as conn:
+        row = conn.execute(search_lex.SQL_HYBRID, _params("pavilhão")).fetchone()
+    assert (row[1], row[8] is not None, row[9]) == ("base-pt:1", True, None)  # lex, no vec
+    # A query no name matches reaches only the vector branch: the row with
+    # a vector, never the one without.
+    assert _search(db, search_lex.SQL_HYBRID, q="zzzz", qvec="[0,1,0]") == [("contract", "ted-1")]
+    both = _search(db, search_lex.SQL_HYBRID, q="construção")
+    assert sorted(i for _, i in both) == ["base-pt:1", "ted-1"]

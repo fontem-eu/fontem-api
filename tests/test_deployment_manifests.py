@@ -82,6 +82,11 @@ def test_the_search_migration_carries_every_column_the_sink_writes():
     for column in ("name_lex_i18n tsvector", "parts jsonb"):
         assert f"ADD COLUMN IF NOT EXISTS {column}" in hook, \
             f"search-migrate does not add {column}"
+    # ...and a register's contract with no vector (words only): a NOT NULL
+    # left in place fails that insert, and the sink skips its events.
+    for column in ("embedding", "encoder_id"):
+        assert f"ALTER COLUMN {column} DROP NOT NULL" in hook, \
+            f"search-migrate leaves {column} NOT NULL"
 
 
 #: Registries a Pod may pull from: our own, and the Nexus pull-through
