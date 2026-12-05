@@ -99,8 +99,9 @@ spec:
                       -- event on. See fontem-embedding-sink migrations/002.
                       ALTER TABLE search.entity_embeddings
                           ADD COLUMN IF NOT EXISTS parts jsonb;
-                      -- A national register's contracts (Portugal's BASE)
-                      -- are searched by their words alone: no vector, no
+                      -- A national register's records (Portugal's BASE:
+                      -- its contracts, and the companies only it knows) are
+                      -- searched by their words alone: no vector, no
                       -- encoder. The vector branch filters on the query's
                       -- encoder and HNSW indexes no NULL, so they reach
                       -- only the lexical branch. Reads no rows; a no-op
