@@ -80,6 +80,9 @@ spec:
               # the usual quoting fixes do nothing. A tag contains no $$
               # sequence and passes through untouched.
               psql "$DSN" -v ON_ERROR_STOP=1 <<'SQL'
+              -- ALTER takes an exclusive lock; give up rather than queue
+              -- every search behind a long-running statement.
+              SET lock_timeout = '30s';
               DO $mig$
               BEGIN
                   IF to_regclass('search.entity_embeddings') IS NOT NULL THEN
@@ -96,6 +99,15 @@ spec:
                       -- event on. See fontem-embedding-sink migrations/002.
                       ALTER TABLE search.entity_embeddings
                           ADD COLUMN IF NOT EXISTS parts jsonb;
+                      -- A national register's records (Portugal's BASE:
+                      -- its contracts, and the companies only it knows) are
+                      -- searched by their words alone: no vector, no
+                      -- encoder. The vector branch filters on the query's
+                      -- encoder and HNSW indexes no NULL, so they reach
+                      -- only the lexical branch. Reads no rows; a no-op
+                      -- once done. See fontem-embedding-sink migrations/004.
+                      ALTER TABLE search.entity_embeddings ALTER COLUMN embedding DROP NOT NULL;
+                      ALTER TABLE search.entity_embeddings ALTER COLUMN encoder_id DROP NOT NULL;
                   ELSE
                       RAISE NOTICE 'search.entity_embeddings absent - the embedding sink has not created it yet; nothing to migrate';
                   END IF;
