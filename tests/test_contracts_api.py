@@ -290,6 +290,69 @@ class TestUnifiedSearch:
         assert "rank" not in company
 
 
+class TestDailyFigures:
+    """GET /contracts/daily: the home page's figures strip."""
+
+    FIGURES = {
+        "days": [
+            {"date": "2026-12-04", "contracts": 1657, "value_eur": 7.63e9, "countries": 31},
+            {"date": "2026-12-03", "contracts": 1787, "value_eur": 5.34e9, "countries": 29},
+        ],
+        "biggest": {
+            "ted_notice_id": "9a381e41", "contract_key": "fd70b466", "title": "Cable link",
+            "title_original": None, "value_eur": 1.483e9, "country": "GRC", "authority": "ADMIE",
+        },
+    }
+
+    def _client(self):
+        # pylint: disable-next=import-outside-toplevel
+        from src.api.routers import contracts as router_mod
+        router_mod._DAILY_CACHE = router_mod.KeyedStore(maxsize=16)
+        mock = _mock_contract_source()
+        mock.get_daily_figures.return_value = self.FIGURES
+        return make_test_client(contract_source=mock), mock
+
+    def test_answers_the_last_week_by_default_in_the_readers_language(self):
+        """Seven days ending today (UTC), today included; lang whitelisted."""
+        # pylint: disable-next=import-outside-toplevel
+        from datetime import datetime, timedelta, timezone
+        client, mock = self._client()
+        resp = client.get("/contracts/daily?lang=pt")
+        cleanup_dishka()
+        assert resp.status_code == 200
+        assert resp.json() == self.FIGURES
+        until = datetime.now(timezone.utc).date() + timedelta(days=1)
+        mock.get_daily_figures.assert_called_once_with(
+            (until - timedelta(days=7)).isoformat(), until.isoformat(), lang="pt")
+        assert resp.headers["cache-control"] == "public, max-age=300"
+
+    def test_a_second_ask_is_answered_from_the_cache(self):
+        client, mock = self._client()
+        assert client.get("/contracts/daily?days=3").status_code == 200
+        assert client.get("/contracts/daily?days=3").status_code == 200
+        cleanup_dishka()
+        assert mock.get_daily_figures.call_count == 1
+
+    def test_an_unknown_language_reads_the_originals(self):
+        client, mock = self._client()
+        client.get("/contracts/daily?lang=xx-evil")
+        cleanup_dishka()
+        assert mock.get_daily_figures.call_args.kwargs["lang"] is None
+
+    def test_the_window_is_one_to_fourteen_days(self):
+        client, _ = self._client()
+        bad = [client.get(f"/contracts/daily?days={d}").status_code for d in (0, 15)]
+        cleanup_dishka()
+        assert bad == [422, 422]
+
+    def test_is_not_taken_for_a_notice_id(self):
+        """Declared before /contracts/{notice_id}: 'daily' is not a notice."""
+        client, mock = self._client()
+        client.get("/contracts/daily")
+        cleanup_dishka()
+        mock.get_contract_detail.assert_not_called()
+
+
 class TestSectorSummary:
     """Tests for GET /contracts/sectors."""
 

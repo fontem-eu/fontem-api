@@ -46,6 +46,21 @@ class ContractDataSource(ABC):
         """Return aggregated contract values by CPV division."""
 
     @abstractmethod
+    def get_daily_figures(
+        self, since: str, until: str, lang: str | None = None,
+    ) -> dict:
+        """Contracts published per day in [since, until) (ISO dates).
+
+        ``{"days": [{date, contracts, value_eur, countries}], "biggest":
+        {...} | None}``: days newest first, a day with none left out;
+        biggest is the largest contract of the newest day, by the value the
+        totals count, as ``{ted_notice_id, contract_key, title,
+        title_original, value_eur, country, authority}`` (a national
+        register's contract has no TED notice id; it is reached by its
+        contract_key). Counted once per underlying contract, summed over
+        trusted values only, as every other total on the site."""
+
+    @abstractmethod
     def get_company_cohesion_grants(
         self, gmr_id: str, limit: int = 50, lang: str | None = None,
     ) -> dict:

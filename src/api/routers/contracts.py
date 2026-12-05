@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 
@@ -365,6 +366,44 @@ def single_bidder_by_country(
     """Single-bidder rate per authority country (>= min_sample contracts),
     highest first — the cross-country benchmark."""
     return source.get_single_bidder_by_country(min_sample=min_sample, limit=limit)
+
+
+#: The figures strip's answers, per (window, language, day): a day's
+#: totals only grow as the sink catches up, and a quarter of an hour
+#: behind is still today's news.
+_DAILY_CACHE = KeyedStore(maxsize=256)
+_DAILY_CACHE_SECONDS = 900
+
+
+@router.get("/contracts/daily")
+@inject
+def daily_figures(
+    response: Response,
+    days: Annotated[int, Query(ge=1, le=14)] = 7,
+    lang: Annotated[str | None, Query()] = None,
+    *,
+    source: FromDishka[ContractDataSource],
+):
+    """Contracts published per day over the last ``days`` days (UTC,
+    today included), newest first, and the newest day's biggest contract.
+
+    For the home page's figures strip: how many contracts, how much, from
+    how many countries, and the largest one. Counted once per contract and
+    summed over trusted values, like every other total on the site. A day
+    with no publication (TED has none at weekends) is left out rather than
+    shown as zero.
+    """
+    until = datetime.now(timezone.utc).date() + timedelta(days=1)
+    since = until - timedelta(days=days)
+    language = safe_lang(lang)
+    key = (since.isoformat(), until.isoformat(), language)
+
+    def compute():
+        return source.get_daily_figures(since.isoformat(), until.isoformat(), lang=language)
+
+    found = _DAILY_CACHE.get_or_compute(key, _DAILY_CACHE_SECONDS, compute)
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return found
 
 
 @router.get("/contracts/{notice_id}")
