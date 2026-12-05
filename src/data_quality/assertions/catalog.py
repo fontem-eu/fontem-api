@@ -360,6 +360,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # Latvia's register, whole (src/etl/registers/lv.py, Zucman Z2):
     # monthly, OpenSanctions re-exports it about weekly.
     "etl-register-lv": 912,
+    "etl-source-catalogue": 30,
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -876,6 +877,46 @@ ASSERTIONS: list[Assertion] = [
         "(2026-11-24 profile) has 17,682 company-to-company links. People's links "
         "are not counted here. Far below: a silent drop; far above: duplicates.",
     ),
+    Assertion(
+        "coverage.lv_register_people_in_band", COVERAGE,
+        "Latvian register: people within the measured band", WARN, "cypher",
+        "MATCH (p:Person {source_dataset: 'lv_business_register'}) RETURN count(p) AS people",
+        in_band_once_loaded("people", 300000, 460000, "Latvian register people"),
+        "The first prod load (2026-12-05, export 20261128180736-lce) gave 379,250 people, "
+        "as the register profile predicted (379k). Far below: a dropped kind of record; "
+        "far above: one person minted twice.",
+    ),
+
+    # ---- Source catalogue (load_source_catalogue; owner, 2026-12-05) -------
+    Assertion(
+        "refs.catalogue_national_source_linked", REFS,
+        "Every national source is in a category and covers a country", BLOCK, "cypher",
+        "MATCH (s:DataSource {scope: 'national'}) "
+        "RETURN count(s) AS total, count(CASE WHEN NOT (s)-[:IN_CATEGORY]->(:SourceCategory) "
+        "OR NOT (s)-[:COVERS]->(:Country) THEN 1 END) AS violations",
+        zero_violations("national sources without a category or a country", "total"),
+        "The Catalogue page groups national sources by kind and country; one without "
+        "either link is invisible there. The country must exist as a :Country node.",
+    ),
+    Assertion(
+        "coverage.catalogue_sources_in_band", COVERAGE,
+        "The source catalogue holds the sources it lists", WARN, "cypher",
+        "MATCH (s:DataSource) RETURN count(s) AS sources",
+        in_band_once_loaded("sources", 100, 400, "catalogue sources"),
+        "src/catalogue/sources.yaml listed 121 sources when it was introduced (2026-12-05). "
+        "Far below: the catalogue job emitted part of it; it only grows by hand.",
+    ),
+    Assertion(
+        "coverage.catalogue_loaded_source_dated", COVERAGE,
+        "A source a loader keeps fresh says when it last loaded", WARN, "cypher",
+        "MATCH (s:DataSource {status: 'loaded'}) WHERE size(coalesce(s.cronjobs, [])) > 0 "
+        "RETURN count(s) AS total, count(CASE WHEN s.last_loaded_at IS NULL THEN 1 END) "
+        "AS violations",
+        zero_violations("loaded sources with CronJobs but no last load", "total"),
+        "Loaded is decided by a successful run, which dates it; loaded without a date "
+        "means the catalogue job did not read events.etl_run.",
+    ),
+
     Assertion(
         "refs.sameas_confidence_range", REFS,
         "SAME_AS.confidence is within [0,1]", BLOCK, "cypher",

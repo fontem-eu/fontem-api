@@ -1,0 +1,351 @@
+# The platform's source catalogue (owner's decision, 2026-12-05).
+#
+# Every dataset and data source the platform loads, plans to load, or has
+# assessed. load_source_catalogue merges this file with each loader's own
+# DataDescription (src/etl/registry.py) and src/etl/other_sources.py, and
+# emits it to the graph: :DataSource, :SourceCategory, IN_CATEGORY, COVERS.
+#
+# Three parts:
+#   categories  kinds of NATIONAL source; each country may have instances.
+#   loaded      one entry per producer the platform runs. Name, summary,
+#               theme, publisher, url and licence come from the producer's
+#               DataDescription; this adds what it does not say: the source
+#               id, its scope, category and country, the CronJobs that
+#               refresh it, and the source_dataset values its data carries.
+#               A loader with a successful run in the environment is
+#               "loaded"; one that has never run there is "planned".
+#               status: loaded forces it for sources no CronJob refreshes.
+#   sources     everything else: known, not (yet) taken in. Status:
+#               planned (on the backlog: issue), not_loaded, restricted.
+#   not_sources producers that are tools, not sources.
+#
+# Research: /config/repos/research_notes/European ownership datasets/ and the
+# Zucman backlog (fontem/gitops epic #779). "Not yet assessed" means nobody
+# has checked the source's access and licence yet; nothing here is a guess
+# about them.
+
+categories:
+  - id: company_register
+    name: National company register
+    theme: corporate
+    description: >-
+      The official register of a country's companies: their identity, legal
+      form and officers, and in some countries their shareholders. The
+      backbone for following who owns and runs what.
+  - id: beneficial_ownership_register
+    name: Beneficial ownership register
+    theme: corporate
+    description: >-
+      Who ultimately owns or controls a company, as the EU's anti-money-
+      laundering directives require. Public access ended in most countries
+      after the EU Court of Justice ruling of 22 November 2022; many now open
+      it only to those with a legitimate interest.
+  - id: statistical_business_register
+    name: Statistical business register
+    theme: corporate
+    description: >-
+      The national statistics office's register of businesses: identity,
+      activity and status for every business, without officers or owners.
+  - id: annual_accounts
+    name: Filed annual accounts
+    theme: corporate
+    description: >-
+      Companies' financial statements as filed with the register: assets,
+      equity, profit, tax and, in the notes, their subsidiaries. EU law on
+      high-value datasets (Regulation 2023/138) makes basic company data and
+      accounts free in bulk.
+  - id: major_holdings
+    name: Major holdings in listed companies
+    theme: securities
+    description: >-
+      Notifications by shareholders crossing voting-rights thresholds in
+      listed companies (the Transparency Directive), published by each
+      country's market authority.
+  - id: procurement_portal
+    name: National procurement portal
+    theme: procurement
+    description: >-
+      Contracts a country's public buyers publish nationally, including the
+      ones below the EU thresholds that the EU's own journal (TED) does not
+      cover.
+  - id: farm_subsidies
+    name: Farm subsidy beneficiaries (CAP)
+    theme: influence
+    description: >-
+      Recipients of EU Common Agricultural Policy payments, published by each
+      country's paying agency for the last two years.
+  - id: state_aid_register
+    name: National state-aid register
+    theme: influence
+    description: >-
+      Individual state-aid awards a country records, including small ones
+      below the threshold of the EU's Transparency Award Module.
+  - id: lobbying_register
+    name: National lobbying register
+    theme: influence
+    description: >-
+      Who lobbies a country's government and parliament, on what and with
+      what means, as declared in the national register.
+  - id: securities_filings
+    name: Securities regulator filings
+    theme: corporate
+    description: >-
+      What listed companies file with a country's securities regulator:
+      identity, ownership and financial statements.
+
+loaded:
+  load_ted_contracts: {source_id: eu-ted, scope: eu, cronjobs: [etl-ted-contracts]}
+  load_cpv: {source_id: eu-cpv, scope: eu, status: loaded}
+  load_eu_listings: {source_id: eu-esef, scope: eu, cronjobs: [etl-eu-listings, esef-data-fetcher]}
+  load_gleif: {source_id: gleif-entities, scope: worldwide, cronjobs: [etl-gleif]}
+  load_gleif_relationships: {source_id: gleif-relationships, scope: worldwide, cronjobs: [etl-gleif-relationships]}
+  load_cdp: {source_id: cdp-climate, scope: worldwide, cronjobs: [etl-cdp]}
+  load_conflicts: {source_id: ucdp-cow-conflicts, scope: worldwide, cronjobs: [etl-ucdp-conflicts, etl-cow-territorial-changes]}
+  load_nuts: {source_id: eu-nuts, scope: eu, cronjobs: [etl-nuts, etl-link-entities-to-nuts]}
+  load_osm_places: {source_id: osm-places, scope: worldwide, cronjobs: [etl-osm-places]}
+  load_eu_knowledge_graph: {source_id: eu-kohesio, scope: eu, cronjobs: [etl-eu-knowledge-graph]}
+  mirror_cellar: {source_id: eu-cellar, scope: eu, cronjobs: [etl-cellar-mirror]}
+  load_eu_lobbying: {source_id: eu-transparency-register, scope: eu, cronjobs: [etl-eu-lobbying]}
+  load_rrf_recipients: {source_id: eu-rrf-recipients, scope: eu, cronjobs: [etl-rrf-recipients]}
+  load_eu_sanctions: {source_id: eu-sanctions, scope: eu, cronjobs: [etl-eu-sanctions]}
+  sanctions_regimes: {source_id: eu-sanctions-regimes, scope: eu, cronjobs: [etl-sanctions-regimes]}
+  load_eu_petitions: {source_id: eu-citizens-initiatives, scope: eu, cronjobs: [etl-eci-petitions]}
+  load_firds: {source_id: eu-firds, scope: eu, cronjobs: [etl-firds]}
+  load_openfigi: {source_id: openfigi, scope: worldwide, cronjobs: [etl-openfigi]}
+  load_venues: {source_id: iso-10383-venues, scope: worldwide, cronjobs: [etl-venues]}
+  map_venues: {source_id: venue-code-mappings, scope: worldwide, cronjobs: [etl-map-venues]}
+  load_eu_trade: {source_id: eu-comext-trade, scope: eu, cronjobs: [etl-eu-trade]}
+  register_lv:
+    source_id: lv-company-register
+    scope: national
+    category: company_register
+    country: LVA
+    cronjobs: [etl-register-lv]
+    dataset_keys: [lv_business_register]
+  load_base_pt:
+    source_id: pt-base-procurement
+    scope: national
+    category: procurement_portal
+    country: PRT
+    cronjobs: [etl-base-pt]
+  load_us_companies:
+    source_id: us-edgar-companies
+    scope: national
+    category: securities_filings
+    country: USA
+    cronjobs: [etl-us-companies]
+  load_us_financials:
+    source_id: us-edgar-financials
+    scope: national
+    category: securities_filings
+    country: USA
+    cronjobs: [etl-us-financials]
+  # Sources used outside the loaders (src/etl/other_sources.py).
+  stats_eurostat: {source_id: eu-eurostat, scope: eu, status: loaded, cronjobs: [fontem-stats-sync-daily, fontem-stats-sync-weekly]}
+  stats_gisco_nuts: {source_id: eu-gisco-boundaries, scope: eu, status: loaded}
+  stats_wid: {source_id: wid-world, scope: worldwide, status: loaded}
+  ecb: {source_id: ecb, scope: eu, status: loaded}
+  stats_oecd: {source_id: oecd-tax-revenue, scope: worldwide, cronjobs: [etl-oecd-tax-revenue]}
+  stats_taxobs: {source_id: eu-tax-observatory, scope: worldwide, cronjobs: [etl-tax-observatory]}
+  frankfurter: {source_id: frankfurter-rates, scope: worldwide, status: loaded}
+  share_prices: {source_id: share-prices, scope: worldwide, cronjobs: [usa-stock-price-fetcher, etl-price-universe]}
+  wikidata: {source_id: wikidata, scope: worldwide, status: loaded}
+  geoip: {source_id: db-ip-geolocation, scope: worldwide, status: loaded}
+  iso_codes: {source_id: iso-3166-countries, scope: worldwide, status: loaded}
+  crawler_ranges: {source_id: crawler-ip-ranges, scope: worldwide, status: loaded}
+
+not_sources:
+  # The generic FollowTheMoney importer: a tool that reads sources listed
+  # here (Latvia's register), not a source of its own.
+  - load_ftm
+  # This catalogue itself.
+  - load_source_catalogue
+
+sources:
+  # ---- EU-wide and worldwide, not (yet) loaded -----------------------------
+  - source_id: eu-fts
+    name: EU Financial Transparency System
+    scope: eu
+    theme: influence
+    status: planned
+    issue: fontem/gitops#770
+    summary: Beneficiaries of the EU budget the Commission manages directly, 2007 to 2025.
+    publisher: European Commission
+    url: https://ec.europa.eu/budget/financial-transparency-system/
+    licence: CC BY 4.0
+    access: Annual CSV/XLSX per year
+  - source_id: eu-tam
+    name: State aid Transparency Award Module (TAM)
+    scope: eu
+    theme: influence
+    status: planned
+    issue: fontem/gitops#772
+    summary: Individual state-aid awards above 100,000 euros (10,000 in farming and fishing).
+    publisher: European Commission
+    url: https://webgate.ec.europa.eu/competition/transparency/public
+    access: CSV/XLSX export per query
+  - source_id: opensanctions-sanctions-debarment
+    name: Sanctions and debarment lists beyond the EU's (OpenSanctions)
+    scope: worldwide
+    theme: influence
+    status: planned
+    issue: fontem/gitops#768
+    summary: National and international sanctions and debarment lists, gathered by OpenSanctions.
+    publisher: OpenSanctions
+    url: https://www.opensanctions.org/datasets/
+    licence: CC BY-NC 4.0
+    access: Open bulk (FollowTheMoney)
+  - source_id: icij-offshore-leaks
+    name: ICIJ Offshore Leaks Database
+    scope: worldwide
+    theme: corporate
+    status: planned
+    issue: fontem/gitops#769
+    summary: Offshore companies, foundations and trusts from the Panama, Paradise, Pandora, Bahamas and Offshore leaks.
+    publisher: International Consortium of Investigative Journalists
+    url: https://offshoreleaks.icij.org/
+    licence: ODbL 1.0 (database), CC BY-SA (content)
+    access: Open bulk CSV
+  - source_id: eu-tax-observatory-taxplorer
+    name: Taxplorer (EU Tax Observatory)
+    scope: worldwide
+    theme: statistics
+    status: planned
+    status_note: Its licence (CC BY-NC-ND 4.0) needs the EU Tax Observatory's permission to republish.
+    issue: fontem/gitops#774
+    summary: Tax paid, profit and employees per country from multinationals' public country-by-country reports.
+    publisher: EU Tax Observatory
+    url: https://www.taxobservatory.eu/
+    licence: CC BY-NC-ND 4.0
+    access: CSV/XLSX
+  - source_id: oecd-cbcr-aggregates
+    name: OECD aggregated country-by-country reporting
+    scope: worldwide
+    theme: statistics
+    status: planned
+    issue: fontem/gitops#775
+    summary: Multinationals' profit, tax and employees by parent country and location, 2016 onwards.
+    publisher: OECD
+    url: https://www.oecd.org/en/data/datasets/corporate-tax-statistics-database.html
+    licence: CC BY 4.0
+    access: SDMX API
+  - source_id: ecb-distributional-wealth-accounts
+    name: ECB Distributional Wealth Accounts
+    scope: eu
+    theme: statistics
+    status: planned
+    issue: fontem/gitops#775
+    summary: Quarterly wealth shares of the richest households in the euro area, business wealth included.
+    publisher: European Central Bank
+    url: https://data.ecb.europa.eu/
+    access: SDMX API
+  - source_id: euto-offshore-wealth
+    name: Offshore wealth estimates 2001-2023 (EU Tax Observatory)
+    scope: worldwide
+    theme: statistics
+    status: planned
+    status_note: The repository states no licence.
+    issue: fontem/gitops#775
+    summary: Household wealth held offshore, by country, from the Atlas of the Offshore World.
+    publisher: EU Tax Observatory
+    url: https://atlas-offshore-world.org/
+  - source_id: eu-public-cbcr
+    name: EU public country-by-country reports and ESAP
+    scope: eu
+    theme: corporate
+    status: not_loaded
+    status_note: The first EU-wide reports are due by 31 December 2026; the ESAP access point collects them from 10 July 2027.
+    summary: Tax paid per country by groups above 750 million euros of turnover, published under Directive 2021/2101.
+    publisher: European Securities and Markets Authority (ESAP)
+    access: PDF and iXBRL on company sites until ESAP opens
+  - source_id: eu-boris
+    name: BORIS, the EU's interconnection of beneficial-ownership registers
+    scope: eu
+    theme: corporate
+    status: restricted
+    status_note: Limited to authorities and to those with a legitimate interest.
+    summary: One search across the member states' beneficial-ownership registers.
+    publisher: European Commission (e-Justice)
+    url: https://e-justice.europa.eu/topics/registers-business-insolvency-land/beneficial-ownership-registers-interconnection-system-boris/general-information-finding-beneficial-owners_en
+
+  # ---- National company registers ------------------------------------------
+  - {source_id: fr-company-register, name: Registre national des entreprises (RNE), scope: national, category: company_register, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INPI, url: "https://data.inpi.fr/", licence: "INPI RNE licence (free, commercial use allowed)", access: "API or SFTP with an INPI account; officers and a sole-shareholder flag, no shareholders"}
+  - {source_id: pl-company-register, name: National Court Register (KRS), scope: national, category: company_register, country: POL, status: planned, status_note: Paused for the France validation (fontem/gitops#817)., issue: fontem/gitops#767, publisher: Ministry of Justice, url: "https://ekrs.ms.gov.pl/", licence: CC0 1.0, access: "Free per-company API and daily change bulletins; no bulk download; natural persons masked"}
+  - {source_id: ee-company-register, name: e-Business Register (äriregister), scope: national, category: company_register, country: EST, status: planned, status_note: Paused for the France validation (fontem/gitops#817)., issue: fontem/gitops#767, publisher: Centre of Registers and Information Systems (RIK), url: "https://ariregister.rik.ee/", licence: CC BY 4.0, access: "Daily open data (JSON/XML), shareholders included"}
+  - {source_id: cz-company-register, name: Public register (veřejný rejstřík), scope: national, category: company_register, country: CZE, status: planned, status_note: Paused for the France validation (fontem/gitops#817)., issue: "fontem/gitops#767, fontem/gitops#799", publisher: Ministry of Justice, url: "https://dataor.justice.cz/", access: "Daily open data (XML/CSV), s.r.o. shareholders included"}
+  - {source_id: sk-company-register, name: Register of Legal Entities (RPO), scope: national, category: company_register, country: SVK, status: planned, status_note: Paused for the France validation (fontem/gitops#817)., issue: fontem/gitops#767, publisher: Statistical Office of the Slovak Republic, url: "https://rpo.statistics.sk/"}
+  - {source_id: cy-company-register, name: Registrar of Companies, scope: national, category: company_register, country: CYP, status: planned, status_note: Paused for the France validation (fontem/gitops#817)., issue: fontem/gitops#767, publisher: Department of Registrar of Companies and Intellectual Property, url: "https://www.companies.gov.cy/"}
+  - {source_id: de-company-register, name: Commercial register (Handelsregister), scope: national, category: company_register, country: DEU, status: not_loaded, publisher: The Länder judicial administrations, url: "https://www.handelsregister.de/", access: "Free documents per company (PDF shareholder lists); no bulk"}
+  - {source_id: nl-company-register, name: Business Register (Handelsregister), scope: national, category: company_register, country: NLD, status: not_loaded, publisher: Kamer van Koophandel (KvK), url: "https://www.kvk.nl/", access: "The free high-value dataset is anonymised; full data is paid"}
+  - {source_id: be-company-register, name: Crossroads Bank for Enterprises (KBO/BCE), scope: national, category: company_register, country: BEL, status: not_loaded, publisher: FPS Economy, url: "https://kbopub.economie.fgov.be/", access: "Open bulk identity data; no shareholders"}
+  - {source_id: fi-company-register, name: Trade Register, scope: national, category: company_register, country: FIN, status: not_loaded, publisher: Finnish Patent and Registration Office (PRH), url: "https://www.prh.fi/", access: "Open identity data; no shareholders"}
+  - {source_id: se-company-register, name: Companies Register, scope: national, category: company_register, country: SWE, status: not_loaded, publisher: Bolagsverket, url: "https://bolagsverket.se/", access: "Identity data; no shareholders"}
+  - {source_id: dk-company-register, name: Central Business Register (CVR), scope: national, category: company_register, country: DNK, status: planned, issue: fontem/gitops#777, publisher: Danish Business Authority, url: "https://datacvr.virk.dk/", access: "Free with credentials; legal owners from 5%"}
+  - {source_id: no-company-register, name: Register of Business Enterprises, scope: national, category: company_register, country: NOR, status: not_loaded, publisher: Brønnøysund Register Centre, url: "https://www.brreg.no/"}
+  - {source_id: no-shareholder-register, name: Shareholder register (aksjonærregisteret), scope: national, category: company_register, country: NOR, status: planned, issue: fontem/gitops#777, publisher: Norwegian Tax Administration (Skatteetaten), access: "Every shareholder of every AS/ASA, yearly snapshots since 2005, on order"}
+  - {source_id: at-company-register, name: Company register (Firmenbuch), scope: national, category: company_register, country: AUT, status: not_loaded, publisher: Federal Ministry of Justice, access: Not yet assessed}
+  - {source_id: it-company-register, name: Register of Companies (Registro delle imprese), scope: national, category: company_register, country: ITA, status: not_loaded, publisher: Chambers of Commerce (InfoCamere), access: Not yet assessed}
+  - {source_id: es-company-register, name: Mercantile Registry (Registro Mercantil), scope: national, category: company_register, country: ESP, status: not_loaded, publisher: Colegio de Registradores, access: Not yet assessed}
+  - {source_id: pt-company-register, name: Commercial Registry (Registo Comercial), scope: national, category: company_register, country: PRT, status: not_loaded, publisher: Instituto dos Registos e do Notariado (IRN), access: Not yet assessed}
+  - {source_id: ie-company-register, name: Companies Registration Office (CRO), scope: national, category: company_register, country: IRL, status: not_loaded, publisher: Companies Registration Office, access: Not yet assessed}
+  - {source_id: lu-company-register, name: Trade and Companies Register (RCS), scope: national, category: company_register, country: LUX, status: not_loaded, publisher: Luxembourg Business Registers, access: Not yet assessed}
+  - {source_id: lt-company-register, name: Register of Legal Entities, scope: national, category: company_register, country: LTU, status: not_loaded, publisher: State Enterprise Centre of Registers (Registrų centras), access: Not yet assessed}
+  - {source_id: si-company-register, name: Business Register of Slovenia, scope: national, category: company_register, country: SVN, status: not_loaded, publisher: AJPES, access: Not yet assessed}
+  - {source_id: hr-company-register, name: Court Register (sudski registar), scope: national, category: company_register, country: HRV, status: not_loaded, publisher: Ministry of Justice, access: Not yet assessed}
+  - {source_id: bg-company-register, name: Commercial Register, scope: national, category: company_register, country: BGR, status: not_loaded, publisher: Registry Agency, access: Not yet assessed}
+  - {source_id: ro-company-register, name: National Trade Register (ONRC), scope: national, category: company_register, country: ROU, status: not_loaded, publisher: National Trade Register Office, access: Not yet assessed}
+  - {source_id: gr-company-register, name: General Commercial Registry (GEMI), scope: national, category: company_register, country: GRC, status: not_loaded, access: Not yet assessed}
+  - {source_id: hu-company-register, name: Company register (cégjegyzék), scope: national, category: company_register, country: HUN, status: not_loaded, publisher: Ministry of Justice, access: Not yet assessed}
+  - {source_id: mt-company-register, name: Malta Business Registry, scope: national, category: company_register, country: MLT, status: not_loaded, publisher: Malta Business Registry, access: Not yet assessed}
+
+  # ---- Beneficial ownership registers (access after the CJEU ruling of 22 Nov 2022) --
+  - {source_id: lv-beneficial-owners, name: Beneficial owners (patiesie labuma guvēji), scope: national, category: beneficial_ownership_register, country: LVA, status: not_loaded, status_note: Open; it names natural persons only., publisher: Register of Enterprises, url: "https://data.gov.lv/dati/dataset/patiesie-labuma-guveji", licence: CC0 1.0, access: Daily CSV}
+  - {source_id: ee-beneficial-owners, name: Beneficial owners (tegelikud kasusaajad), scope: national, category: beneficial_ownership_register, country: EST, status: not_loaded, status_note: Open; a move to a restricted API was announced and then postponed with no new date., publisher: Centre of Registers and Information Systems (RIK), licence: CC BY 4.0, access: JSON/XML open data}
+  - {source_id: sk-public-sector-partners, name: Register of Public Sector Partners (RPVS), scope: national, category: beneficial_ownership_register, country: SVK, status: not_loaded, status_note: Open; covers companies that deal with the public sector, with a flag for politically exposed owners., publisher: Ministry of Justice, access: OData API}
+  - {source_id: pl-beneficial-owners, name: Central Register of Beneficial Owners (CRBR), scope: national, category: beneficial_ownership_register, country: POL, status: not_loaded, status_note: Public search with no bulk download., publisher: Ministry of Finance}
+  - {source_id: hr-beneficial-owners, name: Register of Beneficial Owners, scope: national, category: beneficial_ownership_register, country: HRV, status: not_loaded, status_note: Search behind a login; no bulk download.}
+  - {source_id: bg-beneficial-owners, name: Register of Beneficial Owners, scope: national, category: beneficial_ownership_register, country: BGR, status: not_loaded, status_note: Reported open in 2023; its 2026 status is unverified.}
+  - {source_id: fr-beneficial-owners, name: Registre des bénéficiaires effectifs (RBE), scope: national, category: beneficial_ownership_register, country: FRA, status: restricted, status_note: Legitimate interest only since 31 July 2024.}
+  - {source_id: dk-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: DNK, status: restricted, status_note: Closed on 1 September 2025; legal owners stay public in CVR.}
+  - {source_id: cz-beneficial-owners, name: Register of beneficial owners (evidence skutečných majitelů), scope: national, category: beneficial_ownership_register, country: CZE, status: restricted, status_note: Closed on 17 December 2025.}
+  - {source_id: nl-beneficial-owners, name: UBO register, scope: national, category: beneficial_ownership_register, country: NLD, status: restricted, status_note: Closed on 22 November 2022; a legitimate-interest decree is still in draft.}
+  - {source_id: ie-beneficial-owners, name: Register of Beneficial Ownership (RBO), scope: national, category: beneficial_ownership_register, country: IRL, status: restricted, status_note: Legitimate-interest portal since 10 November 2026.}
+  - {source_id: si-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: SVN, status: restricted, status_note: Legitimate interest; journalists, academics and civil society are presumed to have it since 7 August 2026.}
+  - {source_id: pt-beneficial-owners, name: Registo Central do Beneficiário Efetivo (RCBE), scope: national, category: beneficial_ownership_register, country: PRT, status: restricted, status_note: Legitimate interest only.}
+  - {source_id: ro-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: ROU, status: restricted, status_note: Legitimate interest only.}
+  - {source_id: it-beneficial-owners, name: Register of beneficial owners (titolare effettivo), scope: national, category: beneficial_ownership_register, country: ITA, status: restricted, status_note: Suspended; litigation over the legitimate-interest model is pending.}
+  - {source_id: cy-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: CYP, status: restricted, status_note: Closed after the ruling.}
+  - {source_id: gr-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: GRC, status: restricted, status_note: Closed after the ruling.}
+  - {source_id: at-beneficial-owners, name: Register of beneficial owners (WiEReG), scope: national, category: beneficial_ownership_register, country: AUT, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: be-beneficial-owners, name: UBO register, scope: national, category: beneficial_ownership_register, country: BEL, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: de-beneficial-owners, name: Transparency register (Transparenzregister), scope: national, category: beneficial_ownership_register, country: DEU, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: fi-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: FIN, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: hu-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: HUN, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: lt-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: LTU, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: lu-beneficial-owners, name: Register of beneficial owners (RBE), scope: national, category: beneficial_ownership_register, country: LUX, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: mt-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: MLT, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: es-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: ESP, status: restricted, status_note: Legitimate interest, case by case.}
+  - {source_id: se-beneficial-owners, name: Register of beneficial owners, scope: national, category: beneficial_ownership_register, country: SWE, status: restricted, status_note: Legitimate interest, case by case.}
+
+  # ---- Statistical business registers, filed accounts, major holdings ------
+  - {source_id: fr-sirene, name: SIRENE, scope: national, category: statistical_business_register, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INSEE, url: "https://www.sirene.fr/", licence: Licence Ouverte 2.0, access: "Monthly bulk files and an API"}
+  - {source_id: fr-annual-accounts, name: Comptes annuels (INPI), scope: national, category: annual_accounts, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INPI, url: "https://data.inpi.fr/", licence: Licence Ouverte 2.0, access: "API or SFTP with an INPI account; structured where keyed in, otherwise PDF; confidential filers missing"}
+  - {source_id: ee-annual-accounts, name: Annual report figures (e-Business Register), scope: national, category: annual_accounts, country: EST, status: not_loaded, publisher: Centre of Registers and Information Systems (RIK), licence: CC BY 4.0, access: "Revenue, profit and employees, 2019 onwards"}
+  - {source_id: fr-major-holdings, name: Threshold-crossing declarations (AMF), scope: national, category: major_holdings, country: FRA, status: planned, issue: fontem/gitops#817, publisher: Autorité des marchés financiers, url: "https://bdif.amf-france.org/", access: Published notices (PDF)}
+  - {source_id: nl-major-holdings, name: Substantial holdings register (AFM), scope: national, category: major_holdings, country: NLD, status: planned, issue: fontem/gitops#773, publisher: Autoriteit Financiële Markten, url: "https://www.afm.nl/en/sector/registers/meldingenregisters/substantiele-deelnemingen", access: "Full CSV/XML export, every 3%+ notification since 2006"}
+  - {source_id: de-major-holdings, name: Voting rights notifications (BaFin), scope: national, category: major_holdings, country: DEU, status: planned, issue: fontem/gitops#773, publisher: BaFin, access: "CSV export of current holdings"}
+  - {source_id: it-major-holdings, name: Major shareholdings (CONSOB), scope: national, category: major_holdings, country: ITA, status: not_loaded, publisher: CONSOB, access: Published notices (PDF)}
+  - {source_id: es-major-holdings, name: Significant holdings (CNMV), scope: national, category: major_holdings, country: ESP, status: not_loaded, publisher: CNMV, access: Published notices (PDF)}
+
+  # ---- Procurement, farm subsidies, state aid, lobbying --------------------
+  - {source_id: fr-decp, name: Données essentielles de la commande publique (DECP), scope: national, category: procurement_portal, country: FRA, status: not_loaded, publisher: Ministère de l'Économie, url: "https://www.data.gouv.fr/", access: Not yet assessed}
+  - {source_id: es-placsp, name: Plataforma de Contratación del Sector Público, scope: national, category: procurement_portal, country: ESP, status: not_loaded, publisher: Ministerio de Hacienda, access: Not yet assessed}
+  - {source_id: it-bdncp, name: Banca Dati Nazionale dei Contratti Pubblici, scope: national, category: procurement_portal, country: ITA, status: not_loaded, publisher: ANAC, access: Not yet assessed}
+  - {source_id: de-cap-beneficiaries, name: Agrarzahlungen (CAP beneficiaries), scope: national, category: farm_subsidies, country: DEU, status: planned, issue: fontem/gitops#771, access: Bulk CSV}
+  - {source_id: es-cap-beneficiaries, name: CAP beneficiaries (FEGA), scope: national, category: farm_subsidies, country: ESP, status: planned, issue: fontem/gitops#771, access: Bulk CSV}
+  - {source_id: fr-cap-beneficiaries, name: Bénéficiaires des aides PAC, scope: national, category: farm_subsidies, country: FRA, status: planned, issue: fontem/gitops#771, access: Bulk CSV}
+  - {source_id: cz-cap-beneficiaries, name: CAP beneficiaries (SZIF), scope: national, category: farm_subsidies, country: CZE, status: planned, issue: fontem/gitops#771, access: Bulk CSV}
+  - {source_id: it-state-aid-register, name: Registro Nazionale degli Aiuti di Stato (RNA), scope: national, category: state_aid_register, country: ITA, status: planned, issue: fontem/gitops#772, access: "Monthly XML, all aid including de minimis"}
+  - {source_id: fr-lobbying-register, name: Répertoire des représentants d'intérêts (HATVP), scope: national, category: lobbying_register, country: FRA, status: not_loaded, publisher: Haute Autorité pour la transparence de la vie publique, access: Not yet assessed}
+  - {source_id: de-lobbying-register, name: Lobbyregister, scope: national, category: lobbying_register, country: DEU, status: not_loaded, publisher: Deutscher Bundestag, access: Not yet assessed}
+  - {source_id: ie-lobbying-register, name: Register of Lobbying, scope: national, category: lobbying_register, country: IRL, status: not_loaded, publisher: Standards in Public Office Commission, access: Not yet assessed}

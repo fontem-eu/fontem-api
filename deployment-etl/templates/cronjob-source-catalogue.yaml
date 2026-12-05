@@ -1,0 +1,27 @@
+{{- if .Values.sourceCatalogue.enabled }}
+{{- /*
+src/etl/load_source_catalogue.py: the platform's source catalogue into the
+graph (the owner's decision of 2026-12-05) -- every dataset and data source
+the platform uses, plans to use or has assessed, as :DataSource and
+:SourceCategory nodes, national ones linked to their category and country.
+
+Daily and small (a few hundred events). It reads events.etl_run for when each
+loader last succeeded in this environment, so a source counts as loaded where
+it has actually loaded. Needs the neo4j-sink with the catalogue renderers
+(fontem-neo4j-sink#324) and its constraint migration run first.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-source-catalogue"
+      "schedule"         .Values.sourceCatalogue.schedule
+      "suspend"          (.Values.sourceCatalogue.suspended | default false)
+      "version"          .Values.sourceCatalogue.version
+      "module"           "src.etl.load_source_catalogue"
+      "args"             (list)
+      "deadlineSeconds"  900
+      "cpuRequest"       "50m"
+      "cpuLimit"         "500m"
+      "memRequest"       "128Mi"
+      "memLimit"         "512Mi"
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
