@@ -81,6 +81,20 @@ BEGIN
         value      jsonb       NOT NULL,
         updated_at timestamptz NOT NULL DEFAULT now()
     );
+
+    -- What a company's or a public body's result card says in figures:
+    -- the contracts it won (a company) or awarded (a public body) and
+    -- their value, counted the way its page counts them — every record
+    -- SAME_AS joins, each contract once, the trusted value. Written by the
+    -- rank job (search_rank.figures); the router reads the rows a page
+    -- shows by key. Absent where an entity has no contracts.
+    CREATE TABLE IF NOT EXISTS search.entity_figures (
+        entity_type text             NOT NULL,
+        entity_id   text             NOT NULL,
+        contracts   integer          NOT NULL,
+        value_eur   double precision NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+    );
 END $lex$;
 
 -- pg_prewarm, for the rank job to pull the thin table and its indexes into

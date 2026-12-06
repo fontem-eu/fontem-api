@@ -216,6 +216,47 @@ def _shape_row(row: dict) -> dict:
     }
 
 
+#: Result types whose card shows the contracts it won (a company) or
+#: awarded (a public body), and their value: search.entity_figures, which
+#: the rank job's figures step writes, counted as each page counts them.
+_FIGURE_TYPES = ("company", "authority")
+
+
+def _figure_keys(cols: list[str], rows: list) -> list[tuple[str, str]]:
+    """The (type, id) of the rows a page shows that can carry figures."""
+    i_type, i_id = cols.index("entity_type"), cols.index("entity_id")
+    return [(r[i_type], r[i_id]) for r in rows if r[i_type] in _FIGURE_TYPES]
+
+
+def _figures_for(conn, cur, keys: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    """These results' figures, by key. None where the table is not there
+    yet (the search-migrate hook creates it): a card without figures, not a
+    failed search — a savepoint keeps the search's own transaction whole."""
+    if not keys:
+        return {}
+    try:
+        with conn.transaction():
+            cur.execute(
+                "SELECT entity_type, entity_id, contracts, value_eur FROM search.entity_figures"
+                " WHERE entity_type = ANY(%(figure_types)s) AND entity_id = ANY(%(figure_ids)s)",
+                {"figure_types": sorted({t for t, _ in keys}),
+                 "figure_ids": [i for _, i in keys]},
+            )
+            rows = cur.fetchall()
+    except psycopg.errors.UndefinedTable:
+        return {}
+    wanted = set(keys)
+    return {(t, i): {"contracts": int(n), "value_eur": float(v)}
+            for t, i, n, v in rows if (t, i) in wanted}
+
+
+def _attach_figures(results: list[dict], figures: dict[tuple[str, str], dict]) -> None:
+    """Each card its figures, where it has some."""
+    for r in results:
+        if (r["type"], r["id"]) in figures:
+            r["figures"] = figures[(r["type"], r["id"])]
+
+
 def _shape_indexed_from_graph(results: list[dict], lang: str | None) -> None:
     """Cards for the kinds src/etl/search_graph_index.py indexes, in place.
 
@@ -435,6 +476,8 @@ def search_results(
                 if ranked:
                     cur.execute(search_lex.SQL_COUNTS, params)
                     type_counts = {t: int(n) for t, n in cur.fetchall()}
+                figures = _figures_for(
+                    conn, cur, _figure_keys(cols, raw_rows[offset:offset + limit]))
     except psycopg.errors.QueryCanceled as exc:
         raise HTTPException(status_code=504, detail="search timeout") from exc
     except psycopg.Error as exc:
@@ -454,6 +497,7 @@ def search_results(
     counts = type_counts if type_counts is not None else _page_counts(dict_rows)
 
     results = [_shape_row(r) for r in dict_rows]
+    _attach_figures(results, figures)
     _shape_indexed_from_graph(results, safe_lang(lang))
     _localise_titles(results, safe_lang(lang), contracts)
     _register_cards(results, safe_lang(lang), contracts)
