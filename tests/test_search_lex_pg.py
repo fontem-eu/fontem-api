@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import json
 import os
+import textwrap
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
 from src.api import search_lex
 from src.api.routers import search as search_router
@@ -666,3 +669,76 @@ def test_a_register_contract_without_a_vector_is_found_by_its_words(db):
     assert _search(db, search_lex.SQL_HYBRID, q="zzzz", qvec="[0,1,0]") == [("contract", "ted-1")]
     both = _search(db, search_lex.SQL_HYBRID, q="construção")
     assert sorted(i for _, i in both) == ["base-pt:1", "ted-1"]
+
+
+# ── Locks an autovacuum would lose to ────────────────────────────────────
+#
+# Postgres cancels an autovacuum as soon as another session waits for a lock
+# that conflicts with it. The schema steps below run on every release (the
+# hook, search_lex.sql) and every night (the rank job); vacuuming the big
+# table takes hours. On fontem-shared, 2026-12-05/06, every autovacuum of
+# search.entity_embeddings was cancelled by them, 1.72M dead rows stayed,
+# and cold searches ran into the 5 s timeout (staging attests failed on
+# SEARCH-NEAR-02). A run with nothing to do must ask for no such lock.
+
+def _hook_sql(lock_timeout: str | None = None) -> str:
+    """The SQL the search-migrate hook pipes to psql, as the hook holds it."""
+    lines = _HOOK.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if "<<'SQL'" in line) + 1
+    end = next(i for i in range(start, len(lines)) if lines[i].strip() == "SQL")
+    text = textwrap.dedent("\n".join(lines[start:end]))
+    return _with_lock_timeout(text, "30s", lock_timeout)
+
+
+def _with_lock_timeout(text: str, written: str, wanted: str | None) -> str:
+    stmt = f"SET lock_timeout = '{written}';"
+    assert stmt in text
+    return text if wanted is None else text.replace(stmt, f"SET lock_timeout = '{wanted}';")
+
+
+@contextmanager
+def _vacuum_running_on(dsn, *tables):
+    """Hold the lock an autovacuum holds on the table it is vacuuming."""
+    with psycopg.connect(dsn) as conn:
+        for table in tables:
+            conn.execute(f"LOCK TABLE {table} IN SHARE UPDATE EXCLUSIVE MODE")
+        yield
+        conn.rollback()
+
+
+def test_the_hook_makes_what_is_missing_then_never_waits_on_a_vacuum(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        # The table as the sink's migration 001 makes it.
+        conn.execute("ALTER TABLE search.entity_embeddings DROP COLUMN name_lex_i18n, DROP COLUMN parts")
+        conn.execute(_hook_sql())
+        cols = dict(conn.execute(
+            "SELECT attname, attnotnull FROM pg_attribute WHERE attrelid = "
+            "'search.entity_embeddings'::regclass AND attnum > 0 AND NOT attisdropped").fetchall())
+        assert "name_lex_i18n" in cols and "parts" in cols
+        assert (cols["embedding"], cols["encoder_id"]) == (False, False)
+        assert conn.execute("SELECT to_regclass('search.entity_embeddings_lex_i18n')").fetchone()[0]
+    # Done once: run again while a vacuum holds the table. Asking for a lock
+    # that conflicts with it fails after 1 s here; in production it would
+    # cancel the vacuum.
+    with _vacuum_running_on(db, "search.entity_embeddings"), \
+            psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(_hook_sql(lock_timeout="1s"))
+
+
+def test_the_lex_migration_run_again_never_waits_on_a_vacuum(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+    with _vacuum_running_on(db, "search.entity_embeddings", "search.entity_lex"), \
+            psycopg.connect(db, autocommit=True) as conn:
+        conn.execute(_with_lock_timeout(MIGRATION.read_text(), "60s", "1s"))
+        opts = conn.execute("SELECT reloptions FROM pg_class WHERE oid = 'search.entity_lex'::regclass").fetchone()[0]
+        assert "fillfactor=70" in opts
+
+
+def test_the_rank_jobs_statistics_never_wait_on_a_vacuum(db):
+    """Skipped, the statistics come from the vacuum when it also analyzes,
+    or from the next run."""
+    _typed_db(db, {"company": 50})
+    with _vacuum_running_on(db, "search.entity_embeddings", "search.entity_lex"):
+        state = sr.ensure_type_indexes(make_conninfo(db, options="-c lock_timeout=1000"))
+    assert state["types"] == [] and not state["built"]
