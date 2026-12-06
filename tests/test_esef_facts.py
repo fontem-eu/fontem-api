@@ -139,7 +139,7 @@ def test_the_esef_assertions_read_zero_where_the_schema_is_absent():
     """An environment the loader has not run in reads 0, not an error."""
     ids = {a.id for a in ASSERTIONS if a.engine == "stats" and "esef." in a.query}
     assert ids == {"stats.esef_one_primary_report", "stats.esef_numbers_parse",
-                   "stats.esef_french_reports_in_band"}
+                   "stats.esef_french_reports_in_band", "stats.esef_currency_mistags_few"}
     for assertion in ASSERTIONS:
         if assertion.id in ids:
             assert assertion.query.startswith("SELECT CASE WHEN to_regclass('esef.report')")
