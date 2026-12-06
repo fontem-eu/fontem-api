@@ -39,7 +39,7 @@ DESCRIPTION = DataDescription(
         "(dividends to owners and to minority shareholders), segments, tax, related "
         "parties and the lists of subsidiaries."
     ),
-    entities=("esef.report", "esef.fact", "esef.primary_fact"),
+    entities=("esef.report", "esef.fact", "esef.primary_fact", "esef.latest_fact"),
     coverage=(
         "Held in the statistics warehouse, not the knowledge graph: read the "
         "documentation article store-filings, then query it with SQL. The reports "
