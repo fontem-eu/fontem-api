@@ -958,6 +958,27 @@ ASSERTIONS: list[Assertion] = [
         "once loaded.",
     ),
     Assertion(
+        "stats.esef_currency_mistags_few", STATS,
+        "Few filers restate a figure under another currency", WARN, "stats",
+        _esef_guarded("filers",
+                      "WITH pbt AS (SELECT f.lei, r.period_end AS report_end, f.period_end, "
+                      "f.unit, f.value_num FROM esef.primary_fact f JOIN esef.report r "
+                      "USING (report_id) WHERE f.concept = 'ifrs-full:ProfitLossBeforeTax' "
+                      "AND f.dims IS NULL AND f.unit LIKE 'iso4217:%') "
+                      "SELECT count(DISTINCT a.lei) AS filers FROM pbt a JOIN pbt b "
+                      "ON a.lei = b.lei AND a.period_end = b.period_end "
+                      "AND a.report_end < b.report_end WHERE a.unit <> b.unit "
+                      "AND a.value_num = b.value_num AND a.value_num <> 0"),
+        in_band_once_loaded("filers", 0, 40,
+                            "filers whose newer report gives the same figure in another currency"),
+        "A newer report that gives the year before's figure with the same number in another "
+        "currency is the filer's tagging error, not a change of presentation currency (that "
+        "would translate the number). esef.latest_fact takes the newer report, so the wrong "
+        "unit reaches the earlier year too. 17 filers on prod at the first load (2026-12-06), "
+        "e.g. Reitir fasteignafélag's 2025 report in EUR for ISK figures. Far more would mean "
+        "our unit handling broke.",
+    ),
+    Assertion(
         "stats.esef_french_reports_in_band", STATS,
         "The French ESEF reports are held", WARN, "stats",
         _esef_guarded("reports",

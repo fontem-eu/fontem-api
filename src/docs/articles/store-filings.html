@@ -8,9 +8,9 @@ The graph's <code>FinancialYear</code> holds only a summary.</p>
 <ul>
   <li><code>esef.report</code> — <code>report_id</code>, <code>url</code>,
   <code>lei</code>, <code>period_end</code>, <code>country</code> (where it was
-  filed: FR, DE…), <code>seq</code> (a later number is a later filing for the
-  same period), <code>currency</code>, <code>facts</code>,
-  <code>namespaces</code> (prefix → taxonomy URI), <code>is_primary</code></li>
+  filed: FR, DE…), <code>seq</code> (higher is a later filing),
+  <code>currency</code>, <code>facts</code>, <code>namespaces</code>,
+  <code>is_primary</code></li>
   <li><code>esef.fact</code> — <code>report_id</code>, <code>lei</code>,
   <code>concept</code>, <code>kind</code> (<code>n</code> number,
   <code>t</code> text, <code>b</code> text block), <code>value</code> (as
@@ -42,8 +42,7 @@ ORDER BY period_end</code></pre>
 <p>Most reports tag dividends only in the statement of changes in equity, one
 column per holder: <code>EquityAttributableToOwnersOfParentMember</code> (the
 company's own shareholders) and <code>NoncontrollingInterestsMember</code>
-(minority shareholders of its subsidiaries). The sign may be negative (a
-reduction of equity).</p>
+(minority shareholders of its subsidiaries). The sign may be negative.</p>
 <pre><code>SELECT period_end, dims->>'ifrs-full:ComponentsOfEquityAxis' AS paid_to,
        abs(value_num) AS amount
 FROM esef.latest_fact
@@ -58,29 +57,31 @@ WHERE f.concept IN ('ifrs-full:NameOfParentEntity',
   AND f.value ILIKE '%agache%'
 ORDER BY r.period_end DESC</code></pre>
 <h2>Notes: subsidiaries, related parties, tax</h2>
-<p>Notes are HTML text blocks, often tens of thousands of characters:
-select a part, or search inside.</p>
+<p>Notes are HTML text blocks, often very long: select a part, or search
+inside.</p>
 <pre><code>SELECT concept, length(value) AS chars, left(value, 500) AS start
 FROM esef.latest_fact
 WHERE lei = 'IOG4E947OATN0KJYSD45' AND kind = 'b'
   AND concept IN ('ifrs-full:DisclosureOfSignificantInvestmentsInSubsidiariesExplanatory',
                   'ifrs-full:DisclosureOfRelatedPartyExplanatory')</code></pre>
 <h2>Across companies</h2>
-<p>Filter on <code>concept</code> first (it is indexed with
+<p>Filter on <code>concept</code> first (indexed with
 <code>period_end</code>), and keep one currency: amounts are in each report's
 own.</p>
 <pre><code>SELECT r.lei, f.value_num AS profit_before_tax
 FROM esef.latest_fact f JOIN esef.report r USING (report_id)
 WHERE f.concept = 'ifrs-full:ProfitLossBeforeTax' AND f.dims IS NULL
   AND f.period_end = '2024-12-31' AND f.unit = 'iso4217:EUR' AND r.country = 'FR'
-ORDER BY f.value_num DESC LIMIT 20</code></pre>
+ORDER BY f.value_num DESC NULLS LAST LIMIT 20</code></pre>
 <h2>What the numbers mean</h2>
 <ul>
   <li>Covered: what filings.xbrl.org holds, up to five years per filer (EU
   and EEA issuers under ESEF, Ukrainian IFRS filers); not every issuer's
   report reaches it.</li>
-  <li>Figures are group accounts as tagged, in the report's currency.
+  <li>Figures are group accounts, in the report's currency.
   <code>decimals</code> -6 means "to the million".</li>
   <li>The equity statement repeats a figure across columns: sum one column,
   never all of them.</li>
+  <li>A few filers tag a report in the wrong currency (last year's
+  numbers, another <code>unit</code>): compare their earlier reports.</li>
 </ul>
