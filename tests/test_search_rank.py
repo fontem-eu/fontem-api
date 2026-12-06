@@ -11,6 +11,8 @@ import math
 import psycopg
 import pytest
 
+from neo4j.exceptions import Neo4jError
+
 from src.etl import search_rank as sr
 
 
@@ -161,9 +163,13 @@ def test_main_picks_the_sitemap_lists_after_the_ranks(monkeypatch):
         "entries": {"company": 2, "contract": 3}, "duration_s": 1})
     monkeypatch.setattr(sr, "ensure_type_indexes", lambda *a: order.append("type_indexes") or {
         "built": [{"type": "legislation", "seconds": 1}], "waiting": []})
+    monkeypatch.setattr(sr, "figures", lambda *a: order.append("figures") or {
+        "entities": 7, "rows_changed": 2, "duration_s": 1})
     assert sr.main([]) == 0
-    # The index builds read the whole big table: before the prewarm.
-    assert order == ["ranks", "type_indexes", "prewarm", "sitemaps"]
+    # The figures sum over the clusters the ranks wrote; the index builds
+    # read the whole big table: before the prewarm.
+    assert order == ["ranks", "figures", "type_indexes", "prewarm", "sitemaps"]
+    assert "figures: 7 entities, 2 rows changed" in sr.LAST_SUMMARY
     assert "sitemaps: 5 pages" in sr.LAST_SUMMARY
     assert "type indexes: built 1, waiting 0" in sr.LAST_SUMMARY
 
@@ -181,6 +187,7 @@ def test_a_failed_index_build_fails_the_run_after_the_prewarm_and_sitemaps(monke
     def broken(*_):
         raise psycopg.OperationalError("canceling statement due to lock timeout")
     monkeypatch.setattr(sr, "ensure_type_indexes", broken)
+    monkeypatch.setattr(sr, "figures", lambda *a: None)
     assert sr.main([]) == 1
     assert order == ["prewarm", "sitemaps"]
     assert "type indexes FAILED: canceling statement" in sr.LAST_SUMMARY
@@ -227,3 +234,34 @@ def test_sitemap_limits_cover_every_ranked_kind():
 def test_sitemap_lists_skip_contract_ids_the_page_route_cannot_address():
     from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
     assert "strpos(entity_id, '/') = 0" in sitemap_lists._REBUILD  # pylint: disable=protected-access
+
+
+def test_a_failed_figures_step_fails_the_run_and_the_rest_still_lands(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    order = []
+    monkeypatch.setattr(sr, "backfill", lambda *a: True)
+    monkeypatch.setattr(sr, "prewarm", lambda *a: order.append("prewarm") or 0)
+    monkeypatch.setattr(sr, "ranks", lambda *a: {
+        "entities_with_links": 1, "clusters": 1, "rows_changed": 1, "duration_s": 1})
+    monkeypatch.setattr(sr, "ensure_type_indexes", lambda *a: {"built": [], "waiting": []})
+    monkeypatch.setattr(sr, "sitemaps", lambda *a: order.append("sitemaps") or {
+        "entries": {"company": 2}, "duration_s": 1})
+
+    def broken(*_):
+        raise Neo4jError("transaction timeout")
+    monkeypatch.setattr(sr, "figures", broken)
+    assert sr.main([]) == 1
+    assert order == ["prewarm", "sitemaps"]
+    assert "figures FAILED" in sr.LAST_SUMMARY
+
+
+def test_figures_only_counts_and_nothing_else(monkeypatch):
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    monkeypatch.setattr(sr, "backfill", lambda *a: pytest.fail("backfill ran"))
+    monkeypatch.setattr(sr, "ranks", lambda *a: pytest.fail("ranks ran"))
+    pages = []
+    monkeypatch.setattr(sr, "figures", lambda dsn, page: pages.append(page) or None)
+    assert sr.main(["--figures-only", "--figures-page", "1000"]) == 0
+    assert pages == [1000]
+    # Before the search-migrate hook made the table: skipped, said so.
+    assert sr.LAST_SUMMARY == "figures: skipped (no search.entity_figures yet)"

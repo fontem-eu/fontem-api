@@ -9,6 +9,7 @@ covered by integration tests that run against a real Postgres.
 # pylint: disable=redefined-outer-name,unused-argument
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import psycopg
@@ -22,6 +23,7 @@ class _FakeCursor:
     def __init__(self, rows, description):
         self._rows = rows
         self.description = description
+        self._figures = False
 
     def __enter__(self):
         return self
@@ -30,14 +32,18 @@ class _FakeCursor:
         return None
 
     def execute(self, *a, **k):
-        return None
+        # The cards' figures are their own query; none in these tests.
+        self._figures = "entity_figures" in str(a[0] if a else "")
 
     def fetchall(self):
-        return self._rows
+        return [] if self._figures else self._rows
 
 
 class _FakeConn:
     read_only = False
+
+    def transaction(self):
+        return nullcontext()
 
     def __init__(self, rows, cols):
         self._rows = rows
