@@ -937,8 +937,8 @@ ASSERTIONS: list[Assertion] = [
                       "FROM esef.report GROUP BY lei, period_end "
                       "HAVING count(*) FILTER (WHERE is_primary) <> 1) x"),
         zero_violations("filer-periods without exactly one primary report"),
-        "esef.primary_fact reads the primary report only: none hides the period, two "
-        "count it twice. The loader recomputes the flag at the end of every run; a "
+        "esef.latest_fact and esef.primary_fact read primary reports only: none hides "
+        "the period, two count it twice. The loader recomputes the flag at the end of every run; a "
         "violation means a run died between loading and marking.",
     ),
     Assertion(
@@ -948,11 +948,14 @@ ASSERTIONS: list[Assertion] = [
                       "SELECT count(*) AS violations FROM esef.fact f "
                       "WHERE f.report_id IN (SELECT report_id FROM esef.report "
                       "WHERE loaded_at > now() - interval '8 days') "
-                      "AND f.kind = 'n' AND f.value IS NOT NULL AND f.value_num IS NULL"),
+                      "AND f.kind = 'n' AND f.value IS NOT NULL AND f.value_num IS NULL "
+                      "AND f.value !~ '^[(]ix[A-Za-z]+Error[)]$'"),
         zero_violations("numeric facts whose value did not parse"),
         "value_num is what sums and comparisons read; a number kept only as text is "
-        "invisible to them. Nil facts (no value) are fine. Only the last week's loads are "
-        "checked, as reports never change once loaded.",
+        "invisible to them. Nil facts (no value) are fine, and so are the source's "
+        "markers for a filer's broken tag, e.g. (ixTransformValueError): there was no "
+        "number to read. Only the last week's loads are checked, as reports never change "
+        "once loaded.",
     ),
     Assertion(
         "stats.esef_french_reports_in_band", STATS,

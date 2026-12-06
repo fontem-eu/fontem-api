@@ -24,8 +24,13 @@ Tables:
                  (NULL when not given or INF), ``period_start`` (NULL for an
                  instant) and ``period_end`` (the last day covered), ``dims``
                  (the other dimensions, e.g. ComponentsOfEquityAxis), ``lang``.
-``esef.primary_fact``  a view: the facts of primary reports only. Read this
-                 one unless you need every filing.
+``esef.primary_fact``  a view: the facts of primary reports only, as each
+                 report gives them. A report repeats the year before (its
+                 comparatives, sometimes restated) and may tag a figure
+                 twice, so a figure can appear here more than once.
+``esef.latest_fact``   a view: each figure once (filer, concept, period,
+                 dimensions, unit, language), as the latest primary report
+                 gives it. Read this one.
 
 Files come from esef-data-fetcher's ``facts/`` tree (one gzipped JSON-lines
 file per report, header first). A report never changes once published, so
@@ -85,6 +90,15 @@ CREATE INDEX IF NOT EXISTS fact_lei_concept_idx ON esef.fact (lei, concept, peri
 CREATE INDEX IF NOT EXISTS fact_concept_period_idx ON esef.fact (concept, period_end);
 CREATE OR REPLACE VIEW esef.primary_fact AS
     SELECT f.* FROM esef.fact f JOIN esef.report r USING (report_id) WHERE r.is_primary;
+-- Each figure once. The latest report wins (it restates the comparatives it
+-- repeats); within a report, the more precise copy (decimals; NULL is exact).
+-- A filter on these key columns reaches the fact indexes through DISTINCT ON.
+CREATE OR REPLACE VIEW esef.latest_fact AS
+    SELECT DISTINCT ON (f.lei, f.concept, f.kind, f.period_start, f.period_end, f.dims,
+                        f.unit, f.lang) f.*
+    FROM esef.fact f JOIN esef.report r USING (report_id) WHERE r.is_primary
+    ORDER BY f.lei, f.concept, f.kind, f.period_start, f.period_end, f.dims, f.unit, f.lang,
+             r.period_end DESC, f.decimals DESC NULLS FIRST, f.value;
 COMMENT ON TABLE esef.report IS
     'ESEF annual financial reports, from filings.xbrl.org (XBRL International).';
 COMMENT ON TABLE esef.fact IS

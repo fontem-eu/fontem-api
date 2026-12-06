@@ -210,6 +210,28 @@ def test_the_later_filing_of_a_period_is_primary(db, tmp_path):
 
 
 @needs_db
+def test_each_figure_once_as_the_latest_report_gives_it(db, tmp_path):
+    """The 2024 report restates 2023's tax paid and tags 2024's twice:
+    latest_fact gives each year once, 2023 as restated, 2024's finer copy."""
+    tax = "ifrs-full:IncomeTaxesPaidRefundClassifiedAsOperatingActivities"
+
+    def paid(value: str, year: int, decimals: int = -6) -> dict:
+        return {"c": tax, "v": value, "k": "n", "u": "iso4217:EUR", "d": decimals,
+                "s": f"{year}-01-01", "e": f"{year}-12-31"}
+
+    store.load_file(db, write_file(tmp_path, [paid("5000000000.0", 2023)], end="2023-12-31"))
+    store.load_file(db, write_file(tmp_path, [paid("5531000000.0", 2024),
+                                              paid("5531000000", 2024, decimals=-3),
+                                              paid("5730000000.0", 2023)]))
+    store.mark_primary(db)
+    latest = db.execute("SELECT period_end::text, value FROM esef.latest_fact "
+                        "WHERE concept = %s ORDER BY 1", (tax,)).fetchall()
+    assert latest == [("2023-12-31", "5730000000.0"), ("2024-12-31", "5531000000")]
+    assert db.execute("SELECT count(*) FROM esef.primary_fact WHERE concept = %s",
+                      (tax,)).fetchone()[0] == 4
+
+
+@needs_db
 def test_the_article_queries_answer(db, tmp_path):
     """Each example runs and the dividends one gives LVMH's split."""
     store.load_file(db, write_file(tmp_path, LVMH_FACTS))
@@ -225,8 +247,12 @@ def test_the_article_queries_answer(db, tmp_path):
 
 @needs_db
 def test_the_esef_assertions_hold_on_a_load(db, tmp_path):
-    """The guarded queries read the real tables once they exist."""
+    """The guarded queries read the real tables once they exist; a filer's
+    broken tag (the source's error marker in place of a number) is no failure."""
     store.load_file(db, write_file(tmp_path, LVMH_FACTS))
+    broken = {"c": "ifrs-full:Revenue", "v": "(ixTransformValueError)", "k": "n",
+              "u": "iso4217:EUR", **YEAR}
+    store.load_file(db, write_file(tmp_path, [broken], lei="529900S21EQ1BO4ESM68", country="DE"))
     store.mark_primary(db)
     for assertion in ASSERTIONS:
         if assertion.engine == "stats" and "esef." in assertion.query:
