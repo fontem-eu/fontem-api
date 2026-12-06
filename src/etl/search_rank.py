@@ -29,7 +29,11 @@ Nightly, in two steps (deployment-etl/templates/cronjob-search-rank.yaml):
    only the rows whose rank changed. ``lex_state['ranks']`` records when;
    /search/health reports its age and Uptime Kuma alerts past 30 hours.
 
-3. **Sitemaps.** With the ranks fresh, the entity pages each sitemap shard
+3. **Figures.** The contracts each company won and each public body
+   awarded, and their value, for the result cards: src/etl/search_figures.py,
+   over the clusters the ranks just wrote.
+
+4. **Sitemaps.** With the ranks fresh, the entity pages each sitemap shard
    advertises are picked in one pass into ``search.sitemap_entry``
    (src/data/sitemap_lists.py); ``lex_state['sitemaps']`` records when.
 
@@ -41,11 +45,11 @@ Usage:
     python -m src.etl.search_rank --backfill-only
     python -m src.etl.search_rank --ranks-only
     python -m src.etl.search_rank --sitemaps-only
+    python -m src.etl.search_rank --figures-only
 """
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import math
 import os
@@ -53,14 +57,19 @@ import re
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Iterable, Iterator
 
 import psycopg
 from neo4j import GraphDatabase, READ_ACCESS
+from neo4j.exceptions import DriverError, Neo4jError
 from psycopg import sql
 
 from src.data import sitemap_lists
+from src.etl.search_figures import FIGURES_PAGE, figures, figures_summary
+from src.etl.search_store import copy_rows as _copy
+from src.etl.search_store import get_state as _get_state
+from src.etl.search_store import now_iso as _now_iso
+from src.etl.search_store import set_state as _set_state
 
 logger = logging.getLogger(__name__)
 
@@ -220,27 +229,6 @@ def _dsn() -> str:
         raise SystemExit("SEARCH_DATABASE_URL / EVENTS_DATABASE_URL is not set")
     return (dsn.replace("postgresql+asyncpg://", "postgresql://")
                .replace("postgresql+psycopg://", "postgresql://"))
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _get_state(conn: psycopg.Connection, key: str) -> dict | None:
-    with conn.cursor() as cur:
-        cur.execute("SELECT value FROM search.lex_state WHERE key = %s", (key,))
-        row = cur.fetchone()
-    return row[0] if row else None
-
-
-def _set_state(conn: psycopg.Connection, key: str, value: dict) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """INSERT INTO search.lex_state (key, value, updated_at)
-               VALUES (%s, %s::jsonb, now())
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
-            (key, json.dumps(value)),
-        )
 
 
 def _require_schema(conn: psycopg.Connection) -> None:
@@ -477,16 +465,6 @@ def _stage_ddl() -> list[str]:
     ]
 
 
-def _copy(conn: psycopg.Connection, table: str, columns: list[str],
-          rows: list[tuple]) -> None:
-    if not rows:
-        return
-    with conn.cursor() as cur:
-        with cur.copy(f"COPY {table} ({', '.join(columns)}) FROM STDIN") as cp:
-            for row in rows:
-                cp.write_row(row)
-
-
 # One parameter per thing a page of nodes feeds: the staging connection, the
 # SAME_AS components, and the Wikidata links joined after every type is read.
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -686,8 +664,7 @@ def sitemaps(dsn: str) -> dict:
     return state
 
 
-def main(argv: list[str] | None = None) -> int:
-    global LAST_SUMMARY  # pylint: disable=global-statement
+def _args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--backfill-only", action="store_true")
     parser.add_argument("--type-indexes-only", action="store_true",
@@ -695,27 +672,70 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ranks-only", action="store_true")
     parser.add_argument("--sitemaps-only", action="store_true",
                         help="re-pick the sitemap lists from the ranks already stored")
+    parser.add_argument("--figures-only", action="store_true",
+                        help="recount the result cards' contract figures and nothing else")
+    parser.add_argument("--figures-page", type=int, default=FIGURES_PAGE,
+                        help="graph nodes read per figures transaction")
     parser.add_argument("--chunk-blocks", type=int, default=20_000,
                         help="big-table blocks copied per backfill transaction")
     parser.add_argument("--max-backfill-minutes", type=float, default=120.0,
                         help="stop the backfill here and resume on the next run")
     parser.add_argument("--page", type=int, default=20_000,
                         help="graph nodes read per transaction")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def _single_step(args: argparse.Namespace, dsn: str) -> str | None:
+    """The one step an ``--*-only`` flag asks for, run; its summary, or
+    None when no such flag was given."""
+    if args.sitemaps_only:
+        state = sitemaps(dsn)
+        return f"sitemaps: {state['entries']} in {state['duration_s']} s"
+    if args.figures_only:
+        return figures_summary(figures(dsn, args.figures_page))
+    if args.type_indexes_only:
+        built = ensure_type_indexes(dsn)
+        return f"type indexes: built {len(built['built'])}, waiting {len(built['waiting'])}"
+    return None
+
+
+def _after_ranks(dsn: str, args: argparse.Namespace) -> tuple[str, list[str]]:
+    """Everything a run does once the ranks are in: what it did, and what
+    failed. A failed step fails the run at the end; the steps after it
+    still run."""
+    done, failed = "", []
+    # The figures sum over the clusters the ranks just wrote.
+    try:
+        done += "; " + figures_summary(figures(dsn, args.figures_page))
+    except (psycopg.Error, Neo4jError, DriverError) as exc:
+        failed.append(f"figures FAILED: {str(exc)[:200]}")
+        logger.error("figures: %s", exc)
+    # Before the prewarm: a build reads the whole big table, which pushes
+    # the thin table out of the page cache the prewarm fills.
+    try:
+        built = ensure_type_indexes(dsn)
+        done += f"; type indexes: built {len(built['built'])}, waiting {len(built['waiting'])}"
+    except psycopg.Error as exc:
+        failed.append(f"type indexes FAILED: {str(exc)[:200]}")
+        logger.error("type indexes: %s", exc)
+    prewarm(dsn)
+    # After the prewarm: the one pass reads the whole thin table, which is
+    # cheap only while it is cached.
+    picked = sitemaps(dsn)
+    done += f"; sitemaps: {sum(picked['entries'].values())} pages"
+    return done, failed
+
+
+def main(argv: list[str] | None = None) -> int:
+    global LAST_SUMMARY  # pylint: disable=global-statement
+    args = _args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(message)s")
     dsn = _dsn()
 
-    if args.sitemaps_only:
-        state = sitemaps(dsn)
-        LAST_SUMMARY = f"sitemaps: {state['entries']} in {state['duration_s']} s"
-        logger.info(LAST_SUMMARY)
-        return 0
-
-    if args.type_indexes_only:
-        built = ensure_type_indexes(dsn)
-        LAST_SUMMARY = (f"type indexes: built {len(built['built'])}, "
-                        f"waiting {len(built['waiting'])}")
+    single = _single_step(args, dsn)
+    if single is not None:
+        LAST_SUMMARY = single
         logger.info(LAST_SUMMARY)
         return 0
 
@@ -733,28 +753,13 @@ def main(argv: list[str] | None = None) -> int:
         LAST_SUMMARY = "backfill in progress; ranks wait for it"
         return 0
     state = ranks(dsn, args.page)
+    rest, failed = _after_ranks(dsn, args)
     LAST_SUMMARY = (f"ranks: {state['entities_with_links']} linked entities, "
                     f"{state['clusters']} clusters, {state['rows_changed']} rows changed "
-                    f"in {state['duration_s']} s")
-    # Before the prewarm: a build reads the whole big table, which pushes
-    # the thin table out of the page cache the prewarm fills. A failed build
-    # fails the run, after the prewarm and the sitemaps have been done.
-    failed = None
-    try:
-        built = ensure_type_indexes(dsn)
-        LAST_SUMMARY += (f"; type indexes: built {len(built['built'])}, "
-                         f"waiting {len(built['waiting'])}")
-    except psycopg.Error as exc:
-        failed = exc
-        logger.error("type indexes: %s", exc)
-    prewarm(dsn)
-    # After the prewarm: the one pass reads the whole thin table, which is
-    # cheap only while it is cached.
-    picked = sitemaps(dsn)
-    LAST_SUMMARY += f"; sitemaps: {sum(picked['entries'].values())} pages"
+                    f"in {state['duration_s']} s") + rest
     logger.info(LAST_SUMMARY)
-    if failed is not None:
-        LAST_SUMMARY += f"; type indexes FAILED: {str(failed)[:200]}"
+    if failed:
+        LAST_SUMMARY += "; " + "; ".join(failed)
         return 1
     return 0
 

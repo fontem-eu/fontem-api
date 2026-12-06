@@ -6,6 +6,8 @@ router picks, what it does with the answers, and the health envelope.
 # pylint: disable=redefined-outer-name,unused-argument
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -55,6 +57,9 @@ class _Conn:
     def __init__(self, script, log):
         self._script, self._log = script, log
 
+    def transaction(self):
+        return nullcontext()
+
     def __enter__(self):
         return self
 
@@ -103,6 +108,54 @@ def test_ranked_path_when_the_thin_table_is_ready(client, monkeypatch):
     assert body["counts"] == {"company": 812, "authority": 40}
     ran = "\n".join(log)
     assert "FROM search.entity_lex l" in ran and "one_per_cluster" in ran
+
+
+def test_a_company_and_a_public_body_carry_their_contract_figures(client, monkeypatch):
+    monkeypatch.setattr(search_lex, "ready", lambda dsn: True)
+    log = _script(monkeypatch, {
+        "search.entity_lex l\n  WHERE": (ROW_COLS, [
+            _row("company", "c1", "Siemens AG", 0.07, 10.6),
+            _row("authority", "a1", "DB Netz AG", 0.05, 8.0),
+            _row("contract", "k1", "Cable link", 0.04, 6.9),
+            _row("company", "c2", "Siemens Ltd", 0.02, 0.0),
+        ]),
+        "FROM search.entity_figures": (["entity_type", "entity_id", "contracts", "value_eur"], [
+            ("company", "c1", 34, 12_300_000.0),
+            ("authority", "a1", 8350, 7.56e10),
+        ]),
+    })
+    results = client.get("/search/results?q=siemens").json()["results"]
+    by_id = {r["id"]: r for r in results}
+    assert by_id["c1"]["figures"] == {"contracts": 34, "value_eur": 12_300_000.0}
+    assert by_id["a1"]["figures"] == {"contracts": 8350, "value_eur": 7.56e10}
+    # A company with no contracts has no figures; a contract has its value.
+    assert "figures" not in by_id["c2"] and "figures" not in by_id["k1"]
+    asked = next(s for s in log if "search.entity_figures" in s)
+    assert "ANY(%(figure_ids)s)" in asked
+
+
+def test_no_figures_table_is_cards_without_figures_not_a_failed_search(client, monkeypatch):
+    monkeypatch.setattr(search_lex, "ready", lambda dsn: True)
+    script = {"search.entity_lex l\n  WHERE": (
+        ROW_COLS, [_row("company", "c1", "Siemens AG", 0.07)])}
+    log: list[str] = []
+
+    class _NoTable(_Cursor):
+        def execute(self, sql, params=None):
+            if "search.entity_figures" in sql:
+                raise psycopg.errors.UndefinedTable(
+                    'relation "search.entity_figures" does not exist')
+            super().execute(sql, params)
+
+    class _Conn2(_Conn):
+        def cursor(self):
+            return _NoTable(self._script, self._log)
+
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: _Conn2(script, log))
+    r = client.get("/search/results?q=siemens")
+    assert r.status_code == 200, r.text
+    assert [x["title"] for x in r.json()["results"]] == ["Siemens AG"]
+    assert "figures" not in r.json()["results"][0]
 
 
 def test_old_query_until_the_table_is_ready(client, monkeypatch):

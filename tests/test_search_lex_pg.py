@@ -23,6 +23,7 @@ import pytest
 
 from src.api import search_lex
 from src.api.routers import search as search_router
+from src.etl import search_figures
 from src.etl import search_rank as sr
 
 DSN = os.environ.get("SEARCH_PG_TEST_DSN")
@@ -269,6 +270,102 @@ def test_ranks_reset_what_lost_its_links(ranked_db):
     assert imp["k1"] > 0  # contracts are ranked by value, not reset
 
 
+class _FigureGraph:
+    """The graph as the figures step reads it: each record's contracts as
+    (key, value), every contract canonical and trusted. Answers the
+    page-of-records query and the cluster recount, each counting a
+    contract once however many of the records it reaches."""
+
+    def __init__(self, contracts):
+        self.contracts = contracts  # {(label, id): [(key, value), ...]}
+
+    def session(self, **_):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return None
+
+    @staticmethod
+    def _count(found):
+        unique = dict(found)
+        return {"contracts": len(unique), "value_eur": float(sum(unique.values()))}
+
+    def run(self, query, after=None, page=None, clusters=None):
+        label = query.split("(n:")[1].split(")")[0].split(" ")[0]
+        if clusters is not None:
+            return [{"k": cl["k"], **self._count(
+                [c for i in cl["ids"] for c in self.contracts.get((label, i), [])])}
+                for cl in clusters]
+        ids = sorted(i for (lab, i) in self.contracts if lab == label and i > after)[:page]
+        return [{"id": i, **self._count(self.contracts[(label, i)])} for i in ids]
+
+
+def _figures_with(db, contracts):
+    """The figures step with the graph replaced by ``contracts``."""
+    with psycopg.connect(db) as conn:
+        return search_figures.count_figures(conn, _FigureGraph(contracts), page=2)
+
+
+def _figures(db):
+    with psycopg.connect(db) as conn:
+        return {(t, i): (n, v) for t, i, n, v in conn.execute(
+            "SELECT entity_type, entity_id, contracts, value_eur FROM search.entity_figures")}
+
+
+def test_figures_are_the_clusters_and_only_changes_are_written(ranked_db):
+    graph = {
+        ("Company", "dz"): [("d1", 1_000_000.004), ("d2", 0.0), ("d3", 0.0)],
+        # Erste is recorded twice (one cluster), and one contract names
+        # both records: the card counts it once, as Erste's page does.
+        ("Company", "erste1"): [("e1", 1e6), ("e2", 1.5e6), ("shared", 5e5)],
+        ("Company", "erste2"): [("shared", 5e5), ("e3", 1e6)],
+        ("Company", "tiny"): [],
+        ("Authority", "nbp"): [("n1", 7.2e8)],
+    }
+    state = _figures_with(ranked_db, graph)
+    assert _figures(ranked_db) == {
+        ("company", "dz"): (3, 1_000_000.0),  # to the cent
+        ("company", "erste1"): (4, 4e6),
+        ("company", "erste2"): (4, 4e6),
+        ("authority", "nbp"): (1, 7.2e8),
+    }
+    # A company with no contracts has no row at all; only Erste was recounted.
+    assert state["entities"] == 4 and state["rows_changed"] == 4
+    assert state["clusters_recounted"] == 1
+    with psycopg.connect(ranked_db) as conn:
+        assert conn.execute("SELECT to_regclass('search.figure_stage')").fetchone()[0] is None
+        recorded = conn.execute(
+            "SELECT value FROM search.lex_state WHERE key = 'figures'").fetchone()[0]
+    assert recorded["entities"] == 4
+
+    # Run again: nothing moved, nothing written.
+    assert _figures_with(ranked_db, graph)["rows_changed"] == 0
+
+    # DZ lost its contracts and NBP awarded one more: one row goes, one changes.
+    graph[("Company", "dz")] = []
+    graph[("Authority", "nbp")].append(("n2", 1e7))
+    assert _figures_with(ranked_db, graph)["rows_changed"] == 2
+    got = _figures(ranked_db)
+    assert ("company", "dz") not in got and got[("authority", "nbp")] == (2, 7.3e8)
+
+
+def test_a_cluster_member_without_contracts_shows_the_cluster(ranked_db):
+    # Only one Erste record has contracts; the other's page totals them too.
+    state = _figures_with(ranked_db, {("Company", "erste1"): [("e1", 2.5e6)]})
+    got = _figures(ranked_db)
+    assert got[("company", "erste2")] == got[("company", "erste1")] == (1, 2.5e6)
+    assert state["clusters_recounted"] == 0
+
+
+def test_the_migration_makes_the_figures_table(db):
+    with psycopg.connect(db, autocommit=True) as conn:
+        _migrate(conn)
+        assert conn.execute("SELECT to_regclass('search.entity_figures')").fetchone()[0]
+
+
 def _params(q, **kw):
     base = {"q": q, "country": None, "types": None, "date_from": None, "date_to": None,
             "nuts": None, "nuts_country_iso3": None, "sector": None,
@@ -323,6 +420,8 @@ def test_the_endpoint_end_to_end(ranked_db, monkeypatch):
     from tests.dishka_fixtures import cleanup_dishka, make_test_client  # pylint: disable=import-outside-toplevel
     with psycopg.connect(ranked_db, autocommit=True) as conn:
         sr._set_state(conn, "ranks", {"computed_at": sr._now_iso()})
+    _figures_with(ranked_db, {("Company", "erste1"): [("e1", 1e6), ("shared", 5e5)],
+                              ("Company", "erste2"): [("shared", 5e5), ("e2", 1.5e6)]})
     monkeypatch.setenv("SEARCH_DATABASE_URL", ranked_db)
     client = make_test_client()
     try:
@@ -331,6 +430,7 @@ def test_the_endpoint_end_to_end(ranked_db, monkeypatch):
         body = client.get("/search/results?q=bank").json()
         assert body["ranked"] is True
         assert body["results"][0]["id"] == "erste1"
+        assert body["results"][0]["figures"] == {"contracts": 3, "value_eur": 3e6}
         assert body["counts"]["company"] == 3
     finally:
         cleanup_dishka()
