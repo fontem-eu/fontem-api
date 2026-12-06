@@ -71,8 +71,14 @@ BEGIN
     -- first ranking of the shared database (1M rows) spent its time
     -- rewriting index entries for names that had not changed.
     -- Pages written from now on; a table filled before this keeps its
-    -- packing until it is rewritten.
-    ALTER TABLE search.entity_lex SET (fillfactor = 70);
+    -- packing until it is rewritten. Set only where it is not: ALTER TABLE
+    -- waits for the lock an autovacuum holds, and the wait cancels the
+    -- vacuum -- on every release that runs this.
+    IF NOT EXISTS (SELECT 1 FROM pg_class
+                    WHERE oid = to_regclass('search.entity_lex')
+                      AND 'fillfactor=70' = ANY (coalesce(reloptions, '{}'))) THEN
+        ALTER TABLE search.entity_lex SET (fillfactor = 70);
+    END IF;
 
     -- What the job has done, for the search router (is the table complete?)
     -- and for the monitor (how old are the ranks?).

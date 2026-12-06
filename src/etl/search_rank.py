@@ -436,8 +436,12 @@ def ensure_type_indexes(dsn: str, budget_min: float = TYPE_INDEX_BUDGET_MIN) -> 
             # shared and prod, 2026-11-20, legislation and wikidata estimated
             # at 1 row and read through the btree after their indexes were
             # built. A sample of the one column, every run: seconds.
+            # SKIP_LOCKED: an ANALYZE that waits for a running autovacuum
+            # cancels it, and vacuuming the big table takes hours (shared,
+            # 2026-12-06 03:07: this cancelled one). Skipped, the statistics
+            # come from the vacuum when it also analyzes, or the next run.
             for table in ("entity_embeddings", "entity_lex"):
-                cur.execute(sql.SQL("ANALYZE search.{} (entity_type)")
+                cur.execute(sql.SQL("ANALYZE (SKIP_LOCKED) search.{} (entity_type)")
                             .format(sql.Identifier(table)))
         state = {"computed_at": _now_iso(), "types": types, "built": built, "waiting": waiting}
         _set_state(conn, "type_indexes", state)
