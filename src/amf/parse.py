@@ -181,7 +181,8 @@ def _footnote_lines(lines: list[str], notes: dict[int, str]) -> None:
             notes[current] = _clean(f"{notes[current]} {text}")
 
 
-_NOTE_START = re.compile(r"^\s*\(?(\d{1,2})\)?(?:\s+\S|\s*$)")
+# matched against a line with its trailing space removed
+_NOTE_START = re.compile(r"^\s*\(?(\d{1,2})\)?(?:\s+\S.*)?$")
 
 
 def _sequential(lines: list[str], first: int) -> bool:
@@ -190,7 +191,7 @@ def _sequential(lines: list[str], first: int) -> bool:
     expected = first
     for line in lines:
         text = line.strip()
-        m = _NOTE_START.match(line)
+        m = _NOTE_START.match(line.rstrip())
         if not text or (_PAGE_FOOTER.match(text) and (not text.isdigit() or int(text) != expected)):
             continue
         if m:
@@ -207,7 +208,7 @@ def _notes_start(lines: list[str], notes: dict[int, str]) -> int | None:
     with a figure ("20 dernières séances") must stay body."""
     first = max(notes, default=0) + 1
     for i, line in enumerate(lines):
-        m = _NOTE_START.match(line)
+        m = _NOTE_START.match(line.rstrip())
         if m and int(m.group(1)) == first and _sequential(lines[i:], first):
             return i
     return None
@@ -234,11 +235,11 @@ def _footnote_marks(name: str, notes: dict[int, str]) -> tuple[str, list[int]]:
     refs: list[int] = []
     name = name.strip()
     while True:
-        m = re.search(r"\s*\((\d{1,2})\)$", name) or re.search(r"(?<=[^\d\s])(\d{1,2})$", name)
+        m = re.search(r"\((\d{1,2})\)$", name) or re.search(r"(?<=[^\d\s])(\d{1,2})$", name)
         if not m or int(m.group(1)) not in notes:
             break
         refs.insert(0, int(m.group(1)))
-        name = name[:m.start()].rstrip(" *")
+        name = name[:m.start()].rstrip().rstrip(" *")
     return name.rstrip(" *"), refs
 
 
@@ -461,7 +462,7 @@ _FORMS = ("la société en commandite par actions",
           "la société à responsabilité limitée", "la société civile", "la société de droit [^ ]+",
           "la société", "le fonds commun de placement", "le fonds", "la fondation",
           "l[’']établissement public", "la caisse", "le groupe")
-_CAPACITY = re.compile(r",?\s+(?P<cap>agissant (?:pour le compte|en qualité|de concert).*)$", re.I)
+_CAPACITY = re.compile(r"\bagissant (?:pour le compte|en qualité|de concert)", re.I)
 _FRACTIONS = (("2/3", 66.67), ("deux tiers", 66.67), ("1/3", 33.33), ("tiers", 33.33),
               ("moitié", 50.0))
 _ABBREVIATION = re.compile(r"(?:\b[A-Z]|M|Mme|Mmes|MM|Me|Dr|St|n°|art|cf|ex|al|etc|S\.A|N\.V)$")
@@ -530,14 +531,14 @@ def _count(rest: str | None, pattern: str) -> float | None:
 def _party(raw: str, notes: dict[int, str]) -> tuple[str | None, str | None, str | None,
                                                      list[int]]:
     """(name, legal form, capacity, footnote marks) of a declarant or holder."""
-    name = re.sub(r"\s*\([^)]*\)", "", raw)
+    name = re.sub(r"\([^)]*\)", " ", raw)
     if "destinataire" in name and ":" in name:
         name = name.rsplit(":", 1)[1]
     name = re.sub(r"^\s*(?:\d\.|[-–•])\s*", "", _clean(name))
     capacity = None
     m = _CAPACITY.search(name)
     if m:
-        capacity, name = m.group("cap"), name[:m.start()]
+        capacity, name = name[m.start():].strip(), name[:m.start()].rstrip(" ,")
     form, name = strip_form(name.strip(" ,"))
     name = re.sub(r"^(?:la|le|les|l[’'])\s*(?=[A-ZÉÈÀ])", "", name.strip(" ,"))
     name, refs = _footnote_marks(name, notes)
@@ -552,8 +553,10 @@ def _declarant(body: str, notice: Notice) -> None:
                      r"(?:détenait|détient|a déclaré|ont déclaré)", body)
     if not d:
         return
-    address = re.search(r"\(([^()]*\d{4,5}[^()]*)\)", d.group("who"))
-    notice.declarant_address = _clean(address.group(1)) if address else None
+    # the address: the parenthesis that holds a postcode
+    address = next((g for g in re.findall(r"\(([^()]*)\)", d.group("who"))
+                    if re.search(r"\d{4,5}", g)), None)
+    notice.declarant_address = _clean(address) if address else None
     (notice.declarant, notice.declarant_form, notice.declarant_capacity,
      notice.declarant_footnotes) = _party(d.group("who"), notice.footnotes)
 
