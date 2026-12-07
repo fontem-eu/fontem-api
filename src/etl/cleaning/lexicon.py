@@ -86,6 +86,8 @@ NOT_APPLICABLE_PHRASES: tuple[str, ...] = (
 PLACEHOLDER_NAMES: frozenset[str] = frozenset({
     "n/a", "na", "não aplicável", "nao aplicavel", "vários", "varios",
     "diversi", "-", ".", "1", "0", "x", "xxx",
+    # Portuguese e-forms' "fill in" left in the field (CP's TED 43688-2026).
+    "preencher", "a preencher", "por preencher",
 })
 
 # Legal-form tokens that mark a real company name. Compared on tokens

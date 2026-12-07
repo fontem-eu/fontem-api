@@ -23,8 +23,8 @@ from .dates import DatePlaceholderRule
 from .identifiers import NationalIdCountryPrefixedRule
 from .names import (
     ItalianNoticeTextRule, MultipleAwardeesRule, NameContainsUrlRule,
-    NameIsPlaceholderRule, NotApplicableRule, SeeTheAnnexRule,
-    SeveralOperatorsRule,
+    NameIsPlaceholderRule, NotApplicableRule, OrgIsFormPlaceholderRule,
+    SeeTheAnnexRule, SeveralOperatorsRule,
 )
 from .values import (
     MilliEuroCountryPriorRule, MilliEuroSiblingRatioRule, ValuePeerOutlierRule,
@@ -48,6 +48,9 @@ class Rule(Protocol):
 # first, so the rule that names the buyer's actual habit wins over the
 # generic ones.
 NAME_RULES: tuple[Rule, ...] = (
+    # Structural, so before every wording rule: the template's own word
+    # ("Preencher") would otherwise be withheld as a mere placeholder.
+    OrgIsFormPlaceholderRule(),
     ItalianNoticeTextRule(),
     MultipleAwardeesRule(),
     SeveralOperatorsRule(),

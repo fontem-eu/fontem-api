@@ -618,8 +618,26 @@ def _withheld_payload(candidates, withheld: dict) -> "list[dict] | None":
             name_raw=candidate.contractor.name or "", reason=reason,
             role="winner" if is_winner else "named_tenderer",
             org_id=candidate.org_id,
+            declared_name=_declared_name(candidate, reason),
         ))
     return items or None
+
+
+# The rules that mean "the organisation record holds no name at all":
+# then the name the buyer gave the bid itself is the only one there is.
+_NAMELESS_ORG_RULES = frozenset({"generic.org_is_form_placeholder", "generic.name_is_placeholder"})
+
+
+def _declared_name(candidate, reason: str) -> "str | None":
+    """The winning bid's own name (eForms TenderingParty, eforms-parser
+    0.16) for a supplier withheld as nameless -- CP's 43688-2026 names its
+    tenderer "Preencher" and the bid "Alstom Ferroviária Portugal, S.A.,
+    ...". The buyer's text: it travels on the withheld item, never as a
+    company. The builder drops it when it repeats name_raw."""
+    if reason not in _NAMELESS_ORG_RULES:
+        return None
+    name = getattr(candidate.award, "tendering_party_name", None)
+    return name if isinstance(name, str) and name.strip() else None
 
 
 def _build_parties(resolved) -> "list[dict] | None":

@@ -56,6 +56,8 @@ def org_facts(org, org_id: str, role: str) -> OrgFacts:
         legal_scheme=(text(getattr(legal, "scheme_name", None))
                       if legal is not None else None),
         role=role,
+        city=text(getattr(org, "city", None)),
+        postal_zone=text(getattr(org, "postal_zone", None)),
     )
 
 

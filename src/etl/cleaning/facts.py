@@ -24,7 +24,7 @@ GATEWAY_PLACEHOLDER_TENDER_REFERENCE = "0.0"
 
 
 @dataclass(frozen=True)
-class OrgFacts:
+class OrgFacts:  # pylint: disable=too-many-instance-attributes
     """One organisation as the notice publishes it."""
 
     org_id: str
@@ -33,6 +33,9 @@ class OrgFacts:
     legal_id: str | None           # cbc:CompanyID text, verbatim
     legal_scheme: str | None       # its @schemeName, verbatim
     role: str                      # ROLE_*
+    # The address's city and postcode, verbatim (eforms-parser 0.16).
+    city: str | None = None
+    postal_zone: str | None = None
 
 
 @dataclass(frozen=True)

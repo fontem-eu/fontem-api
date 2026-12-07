@@ -765,7 +765,9 @@ class GraphContractSource(ContractDataSource):
     @staticmethod
     def _withheld_suppliers(ct) -> list[dict]:
         """The names the notice published that the cleaning stage
-        withheld, as ``[{name_raw, reason}]``.
+        withheld, as ``[{name_raw, reason}]``, plus ``declared_name``
+        when the notice gave the winning bid a name of its own
+        (``suppliers_withheld_declared[i]``, '' for none).
 
         The sink stores them as two parallel lists in payload order
         (Neo4j holds no list of maps): ``suppliers_withheld_names[i]``
@@ -777,11 +779,16 @@ class GraphContractSource(ContractDataSource):
         """
         names = ct.get("suppliers_withheld_names") or []
         reasons = ct.get("suppliers_withheld_reasons") or []
-        return [
-            {"name_raw": name, "reason": reason or None}
-            for name, reason in zip_longest(names, reasons)
-            if name
-        ]
+        declared = ct.get("suppliers_withheld_declared") or []
+        out = []
+        for name, reason, said in zip_longest(names, reasons, declared[:len(names)]):
+            if not name:
+                continue
+            item = {"name_raw": name, "reason": reason or None}
+            if said:
+                item["declared_name"] = said
+            out.append(item)
+        return out
 
     @staticmethod
     def _integrity_block(ct) -> dict:
