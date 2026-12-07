@@ -453,6 +453,6 @@ def test_main_loads_from_the_cache(db, lvmh_cache, monkeypatch):  # pylint: disa
     """--years --no-fetch reads only the cache and says what it holds."""
     monkeypatch.setenv("STATS_DATABASE_URL", DSN)
     assert load_amf_notices.main(["--cache-dir", str(lvmh_cache.root), "--years", "2026",
-                                  "--no-fetch"]) == 0
+                                  "--no-fetch", "--no-graph"]) == 0
     assert load_amf_notices.LAST_SUMMARY.startswith("1 notices: 1 loaded, 0 current, 0 failed")
     assert store.counts(db)["full"] == 1

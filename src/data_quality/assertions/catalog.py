@@ -1056,6 +1056,27 @@ ASSERTIONS: list[Assertion] = [
     ),
 
     Assertion(
+        "refs.amf_owns_in_range", REFS,
+        "AMF OWNS edges carry percentages between 0 and 100", BLOCK, "cypher",
+        "MATCH ()-[r:OWNS]->() WHERE r.source_dataset = 'amf-bdif' AND "
+        "(r.pct_capital < 0 OR r.pct_capital > 100 OR r.pct_votes < 0 OR r.pct_votes > 100) "
+        "RETURN count(r) AS violations",
+        zero_violations("AMF stakes outside 0..100"),
+        "load_amf_notices emits each holder's latest declared stake (src/amf/graph.py); a "
+        "percentage outside 0..100 is a misread figure that reached the graph.",
+    ),
+    Assertion(
+        "refs.amf_owns_listed_issuer", REFS,
+        "AMF OWNS edges point at listed companies", WARN, "cypher",
+        "MATCH ()-[r:OWNS]->(c:Company) WHERE r.source_dataset = 'amf-bdif' "
+        "RETURN count(r) AS total, "
+        "count(CASE WHEN EXISTS { (c)-[:LISTED_AS]->(:Listing) } THEN 1 END) AS covered",
+        min_coverage(0.6, "AMF stakes whose company has a listing"),
+        "Issuers are found by ISIN through LISTED_AS; one minted from its name instead is a "
+        "company the graph does not list (delisted since, or a listing we lack). A drop means "
+        "the ISIN lookup stopped finding them.",
+    ),
+    Assertion(
         "refs.sameas_confidence_range", REFS,
         "SAME_AS.confidence is within [0,1]", BLOCK, "cypher",
         # One range index per relationship type (an index cannot span two),

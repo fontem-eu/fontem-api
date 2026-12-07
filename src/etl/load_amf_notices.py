@@ -54,7 +54,11 @@ DESCRIPTION = DataDescription(
         "notices) to today, "
         "about 23,000 notices. A notice is a snapshot when a threshold is crossed: a holder "
         "that stays between two thresholds appears once, and nothing below 5% is declared. "
-        "The declarant's word: the AMF does not verify it."
+        "The declarant's word: the AMF does not verify it. In the graph: each holder's "
+        "latest stake as an OWNS edge (source_dataset amf-bdif) from the holder -- a "
+        "Company, or a Person named with a title -- to the listed company, with "
+        "pct_capital, pct_votes, shares, votes, as_of and the notice number; families, "
+        "concerts and names that cannot be typed stay in SQL."
     ),
     upstream="AMF BDIF (bdif.amf-france.org), type SPDE",
     update_freq="daily",
@@ -153,6 +157,39 @@ def load(dsn: str, cache: bdif.Cache, records: list[dict[str, Any]]) -> Counter:
     return outcome
 
 
+def emit_graph(stats_dsn: str) -> dict[str, int]:
+    """Each holder's latest stake into the graph (src/amf/graph.py): OWNS
+    edges from the holder to the issuer, identities resolved through the
+    consolidator (exact matches only), issuers found by ISIN in the graph."""
+    # pylint: disable=import-outside-toplevel
+    import httpx
+    from fontem_events import EventLog
+    from neo4j import GraphDatabase
+
+    from src.amf import graph
+    from src.etl._http import HTTP_HEADERS
+    from src.etl.registers import common
+
+    with psycopg.connect(stats_dsn) as conn:
+        stakes = graph.latest_stakes(conn.execute(graph.LATEST_SQL).fetchall())
+    state = common.PgState(os.environ["EVENTS_DATABASE_URL"].replace(
+        "postgresql+asyncpg://", "postgresql://"))
+    driver = GraphDatabase.driver(os.environ["NEO4J_URI"], auth=(
+        os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
+    try:
+        with httpx.Client(timeout=httpx.Timeout(60, read=300), headers=HTTP_HEADERS) as client, \
+                driver.session() as session:
+            committer = graph.Committer(EventLog.from_env())
+            sinks = graph.Sinks(
+                resolve=graph.consolidator_resolve(client),
+                listed=lambda isins: graph.isins_in_graph(session, isins),
+                emit=committer.emit, checkpoint=committer.checkpoint)
+            return graph.run(stakes, state, sinks)
+    finally:
+        driver.close()
+        state.close()
+
+
 def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-locals
     """CLI entry point."""
     global LAST_SUMMARY  # pylint: disable=global-statement
@@ -167,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-loca
     parser.add_argument("--pause", type=float, default=bdif.PAUSE,
                         help="seconds between two requests to BDIF")
     parser.add_argument("--limit", type=int, default=0, help="at most N notices (trials)")
+    parser.add_argument("--no-graph", action="store_true",
+                        help="load the store only; emit no holder -> company edges")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -200,6 +239,12 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-loca
                     f"{fetched.get(_FETCHED, 0)} documents; held "
                     f"{outcome['held_notices']} notices ({outcome['held_full']} fully read) on "
                     f"{outcome['held_issuers']} issuers")
+    if not args.no_graph:
+        edges = emit_graph(dsn)
+        LAST_SUMMARY += (f"; graph: {edges['emitted']} stakes emitted, {edges['unchanged']} "
+                         f"unchanged, {edges['issuers_listed']} issuers by ISIN, "
+                         f"{edges['issuers_minted']} minted, {edges['holders_found']} holders "
+                         f"found, {edges['holders_minted']} minted, {edges['persons']} persons")
     logger.info("summary: %s", LAST_SUMMARY)
     if records and outcome[_FAILED] > MAX_FAILED_SHARE * len(records):
         return 1
