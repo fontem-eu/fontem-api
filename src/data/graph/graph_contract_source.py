@@ -890,6 +890,30 @@ class GraphContractSource(ContractDataSource):
             ).data()
         return {"days": days, "biggest": rows[0] if rows else None}
 
+    def get_spending_cube(self, since: str, until: str) -> list[dict]:
+        """Contracts of [since, until) by country, division and NUTS-2.
+
+        One pass over the window's canonical contracts, seeking the range
+        index on ``publication_date`` (an ISO string, so a lexical range is
+        a date range): a year is ~300k contracts and ~11k groups, three
+        seconds on prod (2026-12-07). The caller rolls the groups up.
+        """
+        with self._neo4j.session() as session:
+            return session.run(
+                "MATCH (ct:Contract) "
+                "WHERE ct.publication_date >= $since AND ct.publication_date < $until "
+                f"  AND {canonical_predicate('ct')} "
+                "WITH ct, coalesce(ct.country, '') AS country, "
+                "  left(coalesce(ct.cpv, ''), 2) AS division, "
+                "  left(coalesce(ct.nuts, ''), 4) AS nuts2 "
+                "RETURN country, division, nuts2, "
+                f"  {canonical_count('ct')} AS contracts, "
+                f"  {trusted_value_sum('ct')} AS value_eur, "
+                "  count(ct.tenders_received) AS with_bids, "
+                "  sum(CASE WHEN ct.tenders_received = 1 THEN 1 ELSE 0 END) AS single",
+                since=since, until=until,
+            ).data()
+
     def get_sector_summary(
         self, country: str | None = None, year: int | None = None,
     ) -> list[dict]:
