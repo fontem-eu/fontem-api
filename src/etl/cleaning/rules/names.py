@@ -187,7 +187,8 @@ class OrgIsFormPlaceholderRule(_NameRule):
 
     id = "generic.org_is_form_placeholder"
 
-    def hits(self, name: str, facts: NoticeFacts) -> bool:  # pragma: no cover - decide() reads the org
+    def hits(self, name: str, facts: NoticeFacts) -> bool:
+        """Unused: the name alone cannot tell; ``decide`` reads the org."""
         return False
 
     def decide(self, facts: NoticeFacts, lookups: Lookups) -> Sequence[Outcome]:  # pylint: disable=unused-argument

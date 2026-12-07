@@ -10,8 +10,8 @@ import pytest
 
 from src.etl.cleaning.rules.names import (
     ItalianNoticeTextRule, MultipleAwardeesRule, NameContainsUrlRule,
-    NameIsPlaceholderRule, NotApplicableRule, SeeTheAnnexRule,
-    SeveralOperatorsRule, has_legal_form, vouched_by_legal_form,
+    NameIsPlaceholderRule, NotApplicableRule, OrgIsFormPlaceholderRule,
+    SeeTheAnnexRule, SeveralOperatorsRule, has_legal_form, vouched_by_legal_form,
 )
 
 from src.etl.cleaning.stage import run_stage
@@ -284,7 +284,8 @@ class TestOrgIsFormPlaceholder:
 
     @pytest.mark.parametrize("legal_id", ["0000000", "000.000.000", "000 000 000", "0000-000"])
     def test_any_all_zero_registration_counts(self, legal_id):
-        assert self._withheld(name="Fill in", city="FILL IN", legal_id=legal_id) == {"ORG-1": self.RULE}
+        withheld = self._withheld(name="Fill in", city="FILL IN", legal_id=legal_id)
+        assert withheld == {"ORG-1": self.RULE}
 
     @pytest.mark.parametrize("kw", [
         # a foreign firm whose number the buyer did not have
@@ -302,3 +303,5 @@ class TestOrgIsFormPlaceholder:
         assert self._withheld(name="Preencher", city="Lisboa", legal_id="501234567") == {
             "ORG-1": "generic.name_is_placeholder"}
 
+    def test_the_name_alone_never_decides(self):
+        assert OrgIsFormPlaceholderRule().hits("Preencher", facts()) is False

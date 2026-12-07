@@ -151,4 +151,3 @@ class TestComboiosDePortugal43688:
 
     def test_the_bid_carries_the_real_name(self, notice_):
         assert notice_.awards[0].tendering_party_name.startswith("Alstom Ferroviária Portugal")
-
