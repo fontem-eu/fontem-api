@@ -12,13 +12,14 @@ contracts and 10,970 groups in 3.3 s.
 # pylint: disable=missing-function-docstring,protected-access,redefined-outer-name
 from __future__ import annotations
 
+import threading
+import time
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
 
 from src.api.routers import spending
-from src.api.ttl_cache import KeyedStore
 from src.data.graph.graph_contract_source import GraphContractSource
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
@@ -45,7 +46,7 @@ CUBE = [
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(spending, "_CUBE", KeyedStore(maxsize=4))
+    monkeypatch.setattr(spending, "_HELD", spending.HeldCube())
     source = MagicMock()
     source.get_spending_cube.return_value = CUBE
     test_client = make_test_client(contract_source=source)
@@ -136,3 +137,70 @@ def test_the_graph_read_is_bounded_to_the_window_and_counts_the_sites_way():
     assert "ct.publication_date >= $since AND ct.publication_date < $until" in query
     assert "ct.is_current = true" in query and "value_low_confidence" in query
     assert "ct.tenders_received = 1" in query
+
+
+def _wait_for(predicate, seconds=5.0):
+    """Until ``predicate()`` holds: a read behind the answer runs on its own
+    thread."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+NEWER = [_cell("ESP", "45", "ES30", 10, 9.9e9)]
+
+
+def test_after_expiry_the_held_groups_answer_at_once_while_newer_ones_are_read(client, monkeypatch):
+    monkeypatch.setattr(spending, "_HELD", spending.HeldCube(seconds=0))
+    release = threading.Event()
+
+    def read(since, until):
+        if client.source.get_spending_cube.call_count == 1:
+            return CUBE
+        release.wait(5)
+        return NEWER
+
+    client.source.get_spending_cube.side_effect = read
+    assert client.get("/spending/overview").json()["totals"]["contracts"] == 226
+    # Expired: the next visitor gets the held groups while a read is blocked.
+    started = time.monotonic()
+    assert client.get("/spending/overview").json()["totals"]["contracts"] == 226
+    assert time.monotonic() - started < 2
+    release.set()
+    assert _wait_for(lambda: client.get("/spending/overview").json()["totals"]["contracts"] == 10)
+
+
+def test_a_new_day_answers_with_the_last_window_until_its_own_is_read(client, monkeypatch):
+    days = iter([("2025-12-07", "2026-12-07"), ("2025-12-08", "2026-12-08")])
+    today = next(days)
+    monkeypatch.setattr(spending, "window", lambda: today)
+    client.source.get_spending_cube.side_effect = lambda since, until: (
+        CUBE if since == "2025-12-07" else NEWER)
+    assert client.get("/spending/overview").json()["window"]["since"] == "2025-12-07"
+    today = next(days)
+    first = client.get("/spending/overview").json()
+    # The groups it answers with name the window they were read for.
+    assert (first["window"]["since"], first["totals"]["contracts"]) == ("2025-12-07", 226)
+    assert _wait_for(lambda: client.get("/spending/overview").json()["window"]["since"] == "2025-12-08")
+    assert client.get("/spending/overview").json()["totals"]["contracts"] == 10
+
+
+def test_a_failed_read_behind_keeps_the_held_groups_and_is_tried_again(client, monkeypatch):
+    monkeypatch.setattr(spending, "_HELD", spending.HeldCube(seconds=0))
+    answers = iter([CUBE, RuntimeError("neo4j unavailable"), NEWER])
+
+    def read(since, until):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client.source.get_spending_cube.side_effect = read
+    assert client.get("/spending/overview").status_code == 200
+    r = client.get("/spending/overview")   # starts the read that fails
+    assert r.status_code == 200 and r.json()["totals"]["contracts"] == 226
+    assert _wait_for(lambda: client.source.get_spending_cube.call_count == 2)
+    assert _wait_for(lambda: client.get("/spending/overview").json()["totals"]["contracts"] == 10)
