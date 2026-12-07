@@ -14,6 +14,8 @@ from src.etl.cleaning.rules.names import (
     SeveralOperatorsRule, has_legal_form, vouched_by_legal_form,
 )
 
+from src.etl.cleaning.stage import run_stage
+
 from .factories import buyer, facts, org
 
 # The notice this rule family was written for: TED 184512-2013, where
@@ -266,3 +268,37 @@ class TestRuleGuards:
     def test_the_buyer_is_never_withheld_by_a_name_rule(self):
         notice = facts(buyer(ITALIAN_JUNK), org("Real Supplier S.p.A."))
         assert ItalianNoticeTextRule().decide(notice, None) == []
+
+
+class TestOrgIsFormPlaceholder:
+    """The e-form's untouched template as the winner: CP's TED 43688-2026."""
+
+    RULE = "generic.org_is_form_placeholder"
+
+    def _withheld(self, **kw):
+        return run_stage(facts(buyer(), org(**kw))).withheld
+
+    def test_the_template_is_withheld_under_its_own_rule(self):
+        assert self._withheld(name="Preencher", city="Preencher", legal_id="0000000",
+                              postal_zone="0000-000", country="PRT") == {"ORG-1": self.RULE}
+
+    @pytest.mark.parametrize("legal_id", ["0000000", "000.000.000", "000 000 000", "0000-000"])
+    def test_any_all_zero_registration_counts(self, legal_id):
+        assert self._withheld(name="Fill in", city="FILL IN", legal_id=legal_id) == {"ORG-1": self.RULE}
+
+    @pytest.mark.parametrize("kw", [
+        # a foreign firm whose number the buyer did not have
+        {"name": "Siemens Mobility GmbH", "city": "München", "legal_id": "0000000"},
+        # a firm named after its town, with a real number
+        {"name": "Sintra", "city": "Sintra", "legal_id": "501234567"},
+        # a town name and no number at all
+        {"name": "Sintra", "city": "Sintra", "legal_id": None},
+        {"name": "Ab", "city": "Ab", "legal_id": "00"},
+    ])
+    def test_one_signal_alone_spares_the_supplier(self, kw):
+        assert self.RULE not in self._withheld(**kw).values()
+
+    def test_the_word_itself_is_a_placeholder_without_the_template(self):
+        assert self._withheld(name="Preencher", city="Lisboa", legal_id="501234567") == {
+            "ORG-1": "generic.name_is_placeholder"}
+

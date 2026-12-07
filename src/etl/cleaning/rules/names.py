@@ -166,6 +166,38 @@ class MultipleAwardeesRule(_NameRule):
         return bool(_MULTIPLE_AWARDEES_ES.search(name))
 
 
+def _all_zeros(legal_id: str | None) -> bool:
+    """A registration number that is nothing but zeros (separators aside):
+    0000000, 000.000.000, 0000-000."""
+    digits = re.sub(r"[\s./-]", "", legal_id or "")
+    return len(digits) >= 3 and set(digits) == {"0"}
+
+
+class OrgIsFormPlaceholderRule(_NameRule):
+    """``generic.org_is_form_placeholder``: the organisation is the
+    e-form's untouched template -- its registration number is all zeros
+    AND its city repeats its name. CP's 117-train award (TED 43688-2026,
+    EUR 746M) names "Preencher", city "Preencher", NIF 0000000, postcode
+    0000-000; only the winning bid's own name says who won.
+
+    Both signals, because each alone happens to real firms: a foreign
+    supplier whose number the buyer did not have is filed under zeros,
+    and a firm may be named after its town. Whatever word the template
+    holds ("Preencher", "Fill in", "À compléter"), it is in both fields."""
+
+    id = "generic.org_is_form_placeholder"
+
+    def hits(self, name: str, facts: NoticeFacts) -> bool:  # pragma: no cover - decide() reads the org
+        return False
+
+    def decide(self, facts: NoticeFacts, lookups: Lookups) -> Sequence[Outcome]:  # pylint: disable=unused-argument
+        return [
+            self._withhold(org) for org in facts.suppliers
+            if org.name and org.city and _all_zeros(org.legal_id)
+            and org.city.strip().casefold() == org.name.strip().casefold()
+        ]
+
+
 class NameIsPlaceholderRule(_NameRule):
     """``generic.name_is_placeholder``: n/a, diversi, vários, -, ..."""
 

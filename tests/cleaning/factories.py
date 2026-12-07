@@ -10,10 +10,11 @@ from src.etl.cleaning.facts import (
 
 
 def org(name=None, *, org_id="ORG-1", country="ITA", legal_id=None,  # pylint: disable=too-many-arguments
-        legal_scheme=None, role=ROLE_WINNER):
+        legal_scheme=None, role=ROLE_WINNER, city=None, postal_zone=None):
     """One organisation as a notice publishes it."""
     return OrgFacts(org_id=org_id, name=name, country=country,
-                    legal_id=legal_id, legal_scheme=legal_scheme, role=role)
+                    legal_id=legal_id, legal_scheme=legal_scheme, role=role,
+                    city=city, postal_zone=postal_zone)
 
 
 def buyer(name="Comune di Trieste", *, country="ITA", legal_id=None,

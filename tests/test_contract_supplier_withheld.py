@@ -163,6 +163,29 @@ def test_detail_tolerates_misaligned_withheld_lists():
     assert out["supplier_not_disclosed"] is True
 
 
+def test_detail_carries_the_name_given_to_the_winning_bid():
+    """CP's 43688-2026: the template organisation is withheld and the
+    bid's own name rides beside it; '' in the declared list means none."""
+    alstom = "Alstom Ferroviária Portugal, S.A., Alstom Transporte S.A.U"
+    src = _detail_source({
+        "ct": {"ted_notice_id": "43688-2026",
+               "suppliers_withheld_names": ["Preencher", "xxx"],
+               "suppliers_withheld_reasons": ["generic.org_is_form_placeholder",
+                                              "generic.name_is_placeholder"],
+               "suppliers_withheld_declared": [alstom, ""]},
+        "a": {"name": "CP - Comboios de Portugal, EPE"},
+        "c": None,
+        "cpv": None,
+    })
+    out = src.get_contract_detail("43688-2026")
+    assert out["suppliers_withheld"] == [
+        {"name_raw": "Preencher", "reason": "generic.org_is_form_placeholder",
+         "declared_name": alstom},
+        {"name_raw": "xxx", "reason": "generic.name_is_placeholder"},
+    ]
+    assert out["supplier_not_disclosed"] is True
+
+
 def test_detail_endpoint_passes_the_withheld_shape_through():
     """No response model sits between the source and the wire: the
     fields the source adds are the fields the page reads."""

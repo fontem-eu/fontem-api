@@ -132,3 +132,23 @@ class TestBidderCounts:
         count, fired = self._read("381964-2026.xml")
         assert count == 1617
         assert not [r for r in fired if "bidder" in r]
+
+
+class TestComboiosDePortugal43688:
+    """CP's 117-train award (EUR 746M): the tenderer organisation is the
+    e-form's template, and only the winning bid names Alstom."""
+
+    @pytest.fixture()
+    def notice_(self):
+        return _notice("43688-2026.xml")
+
+    def test_the_template_organisation_is_withheld(self, notice_):
+        facts_ = facts_from_notice(notice_, value=ValueFacts(country="PRT"),
+                                   context_award=notice_.awards[0])
+        by_id = {o.org_id: o for o in facts_.organizations}
+        assert (by_id["ORG-0002"].city, by_id["ORG-0002"].postal_zone) == ("Preencher", "0000-000")
+        assert run_stage(facts_).withheld == {"ORG-0002": "generic.org_is_form_placeholder"}
+
+    def test_the_bid_carries_the_real_name(self, notice_):
+        assert notice_.awards[0].tendering_party_name.startswith("Alstom Ferroviária Portugal")
+

@@ -66,6 +66,47 @@ def _run(notice, *, lookups=None, report=None, dry_run=False,  # pylint: disable
     return result, emit, m.return_value
 
 
+ALSTOM = ("Alstom Ferroviária Portugal, S.A., Alstom Transporte S.A.U, "
+          "Domingos da Silva teixeira, S.A.")
+
+
+class TestFormTemplateWinner:
+    """CP's TED 43688-2026: the tenderer organisation is the e-form's
+    template ("Preencher", city "Preencher", NIF 0000000) and only the
+    winning bid names who won. No company for either; the bid's name
+    rides on the withheld item as the buyer's text."""
+
+    def _notice(self, tpa_name=ALSTOM):
+        org = _org("Preencher", country="PRT", legal_id="0000000")
+        org.city, org.postal_zone = "Preencher", "0000-000"
+        award = _stub_award(tendering_party_id="TPA-0001")
+        award.tendering_party_name = tpa_name
+        return _stub_notice(awards=[award], organizations={"O1": org})
+
+    def test_the_bids_name_travels_on_the_withheld_item(self):
+        _, emit, _ = _run(self._notice())
+        [contract] = _payloads(emit, "UpsertContract")
+        assert contract["suppliers_withheld"] == [{
+            "name_raw": "Preencher", "reason": "generic.org_is_form_placeholder",
+            "role": "winner", "org_id": "O1", "declared_name": ALSTOM,
+        }]
+        assert contract.get("parties") in (None, []) and contract.get("company_gmr_id") is None
+        assert "UpsertCompany" not in [c.args[0] for c in emit.upsert.call_args_list]
+
+    def test_a_bid_without_a_name_of_its_own_adds_nothing(self):
+        _, emit, _ = _run(self._notice(tpa_name=None))
+        [contract] = _payloads(emit, "UpsertContract")
+        assert "declared_name" not in contract["suppliers_withheld"][0]
+
+    def test_a_supplier_withheld_for_its_wording_gets_no_declared_name(self):
+        award = _stub_award(tendering_party_id="TPA-0001")
+        award.tendering_party_name = ALSTOM
+        notice = _stub_notice(awards=[award], organizations={"O1": _org(ITALIAN_JUNK)})
+        _, emit, _ = _run(notice)
+        [contract] = _payloads(emit, "UpsertContract")
+        assert "declared_name" not in contract["suppliers_withheld"][0]
+
+
 class TestWithheldSupplier:
     """A supplier the cleaning stage refused must leave no trace that
     could become a :Company - the sink stubs one for any gmr_id it sees
