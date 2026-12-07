@@ -59,6 +59,10 @@ ORDER BY n.notice_date DESC</code></pre>
   <li>Percentages are of capital and of votes; double voting rights make
   them differ. A table's total line repeats its rows: sum one or the
   other.</li>
+  <li>In the graph, each holder's latest stake is an <code>OWNS</code> edge
+  (<code>source_dataset</code> amf-bdif, with <code>pct_capital</code>,
+  <code>pct_votes</code>, <code>as_of</code>, <code>notice</code>) from a
+  Company or a Person named with a title to the listed company.</li>
   <li>Holders are names as written ("Agache", "Famille Arnault"); a family
   or a concert is a group, not a company. Companies on Euronext Paris and
   Euronext Growth; ISIN as in the notice's header.</li>

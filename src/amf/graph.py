@@ -1,0 +1,397 @@
+"""Who holds a French listed company, into the graph (gitops#823).
+
+From the ``amf`` schema (src/amf/store.py), each holder's latest declared
+stake in each company: the figures after its latest crossing, or its line in
+the latest table that names it. That becomes one ``owns`` edge from the
+holder (a :Company, or a :Person for "M. …", "Mme …") to the issuer, with
+the shares, votes, both percentages, the date and the notice number. A
+stake declared at zero ends the edge (``valid_to``, ``current`` false).
+
+Read from the store, not from the notice being loaded, so a notice read
+again (a new parser) can never overwrite a newer stake.
+
+Identity, few false links (the owner's rule for SAME_AS):
+- the issuer by its ISIN, through the graph's (:Company)-[:LISTED_AS]->
+  (:Listing {isin}); else the consolidator's exact matches on its name in
+  France; else a new company keyed by that name;
+- a company holder by the consolidator's exact matches (name, and the
+  country its legal form says: "de droit suisse", a French form); fuzzy
+  candidates are never taken; else a new company keyed by its name, so the
+  same name in two notices is one node;
+- a person by name (the notices give no other identifier); families,
+  concerts, totals and "public" lines are groups, not holders, and stay in
+  SQL only.
+
+An unchanged stake is not emitted again (src/etl/registers/common: the
+per-environment record of what was emitted, dataset ``amf-bdif``).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass
+
+from src.amf import parse as amf_parse
+from src.etl import gmr_id
+from src.etl.load_ftm import Org, company_payload, edge_iri, resolve_org
+
+DATASET = "amf-bdif"
+IRI = "http://data.fontem.eu/id/"
+
+#: Holders that are groups or remainders, not one legal or natural person.
+_GROUP = re.compile(
+    r"^(?:total|sous-total|famille|groupe|concert|public|flottant|autodétention|"
+    r"auto-détention|actions? (?:propres|auto-détenues)|autocontrôle|salariés|personnel|"
+    r"divers|autres|dont|fonds gérés|fcpe|flottant|nominatif|porteur|investisseurs|"
+    r"autorité des marchés)\b", re.I)
+_PERSON = re.compile(r"^(?:M\.|Mme|Mmes|MM\.|Mlle|Monsieur|Madame|Mademoiselle)\s+", re.I)
+_DE_DROIT = {
+    "suisse": "CHE", "luxembourgeois": "LUX", "luxembourgeoise": "LUX", "américain": "USA",
+    "américaine": "USA", "britannique": "GBR", "anglais": "GBR", "anglaise": "GBR",
+    "néerlandais": "NLD", "néerlandaise": "NLD", "belge": "BEL", "allemand": "DEU",
+    "allemande": "DEU", "espagnol": "ESP", "espagnole": "ESP", "italien": "ITA",
+    "italienne": "ITA", "irlandais": "IRL", "irlandaise": "IRL", "canadien": "CAN",
+    "canadienne": "CAN", "japonais": "JPN", "japonaise": "JPN", "norvégien": "NOR",
+    "norvégienne": "NOR", "danois": "DNK", "danoise": "DNK", "suédois": "SWE",
+    "suédoise": "SWE", "autrichien": "AUT", "autrichienne": "AUT", "monégasque": "MCO",
+    "jersiais": "JEY", "jersiaise": "JEY", "guernesiais": "GGY", "caïmanais": "CYM",
+}
+_FRENCH_FORM = re.compile(
+    r"\b(?:société (?:anonyme|par actions simplifiée|en commandite|civile|à responsabilité "
+    r"limitée|européenne)|SAS|SASU|SCA|SARL|SA|SCI|SC|SE|fonds commun de placement|FCP)\b",
+    re.I)
+
+LATEST_SQL = """
+SELECT n.isin, n.issuer, c.holder, concat_ws(' ', n.declarant_form, n.declarant_address)
+       AS about, c.shares, c.votes, c.pct_capital, c.pct_votes,
+       coalesce(c.crossing_date, n.notice_date)::text AS as_of, n.numero, n.notice_id,
+       'crossing' AS basis
+FROM amf.crossing c JOIN amf.notice n USING (notice_id)
+WHERE n.isin IS NOT NULL AND c.holder IS NOT NULL AND c.pct_capital IS NOT NULL
+UNION ALL
+SELECT n.isin, n.issuer, p.holder,
+       (SELECT string_agg(f.text, ' ') FROM amf.footnote f
+        WHERE f.notice_id = n.notice_id AND f.num = ANY(p.footnotes)),
+       p.shares, p.votes, p.pct_capital, p.pct_votes, n.notice_date::text, n.numero,
+       n.notice_id, 'table'
+FROM amf.position p JOIN amf.notice n USING (notice_id)
+WHERE n.isin IS NOT NULL AND NOT p.is_total AND p.pct_capital IS NOT NULL
+"""
+
+
+@dataclass(frozen=True)
+class Stake:  # pylint: disable=too-many-instance-attributes
+    """A holder's latest declared stake in a company."""
+    isin: str
+    issuer: str | None
+    holder: str
+    person: bool
+    country: str | None
+    shares: float | None
+    votes: float | None
+    pct_capital: float | None
+    pct_votes: float | None
+    as_of: str | None
+    notice: str
+    basis: str
+
+    @property
+    def key(self) -> str:
+        """The stake's identity: one per holder and company."""
+        return f"{self.isin}|{holder_key(self.holder)}"
+
+    def digest(self) -> str:
+        """A hash over what the edge says."""
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True,
+                                         default=str).encode()).hexdigest()
+
+
+def holder_key(name: str) -> str:
+    """The same holder written twice ("BlackRock, Inc.", "BlackRock Inc",
+    "AGACHE ") -> one key."""
+    return re.sub(r"\s+", " ", re.sub(r"[.,;:'’]", " ", name)).strip().lower()
+
+
+_COMPANY_WORD = re.compile(
+    r"\b(?:S\.?A\.?S?\.?U?|SE|SCA|SCS|SARL|SNC|SC|SCI|SAS|Inc\.?|LLC|LLP|L\.?P\.?|Ltd\.?|"
+    r"Limited|plc|PLC|AG|GmbH|B\.?V\.?|N\.?V\.?|S\.?p\.?A\.?|S\.?r\.?l\.?|S\.?à\s?r\.?l\.?|"
+    r"AB|ASA|A/S|Oyj|KG|KGaA|Holdings?|Participations?|Investissements?|Investments?|Invest|"
+    r"Capital|Partners|Gestion|Management|Fund|Funds|Fonds|Asset|Advisors|Advisers|Group|Groupe|"
+    r"Caisse|Banque|Bank|Assurances?|Mutuelle|Finance|Financi[eè]re|Compagnie|Société|Trust|"
+    r"Foundation|Fondation|Associés|Equity|Ventures|Industries|International|Corporation|Corp\.?|"
+    r"Company|Co\.|FCP|FCPE|FCPI|FCPR|SICAV|SGP|AMF?)\b", re.I)
+_FRAGMENT = re.compile(r"^[a-zà-ÿ\d]")         # "agissant …", "de droit …", "20 …"
+_SEVERAL = re.compile(r"\s(?:et|and|&)\s+(?:M\.|Mme|ses|son|sa|les|la|le)\b|\bconcert\b|"
+                      r"\bmembres\b|\bfamill|\bindivision\b", re.I)
+
+
+def clean_holder(raw: str, about: str | None = None) -> tuple[str | None, str | None]:
+    """A holder's name as a node takes it and its kind ("person", "company"),
+    or (name, None) when it cannot be told: groups, families, fragments and
+    names with no sign of either stay in SQL only (few false links)."""
+    name = re.split(r",\s+(?:agissant|contrôlée?|détenue?|filiale)\b|\s+agissant\b|"
+                    r"\s+pour le compte\b|,\s+(?=\d|rue\b|avenue\b|bd\b|boulevard\b|place\b|"
+                    r"quai\b|c/o\b|Corporation Trust)", raw, maxsplit=1)[0]
+    name = re.sub(r"\([^)]*\)", " ", name)
+    name = re.sub(r"\s+", " ", name).strip(" .,;:*")
+    _, name = amf_parse.strip_form(name)
+    name = name.strip()
+    if len(name) < 2 or _GROUP.match(name) or _FRAGMENT.match(name) or _SEVERAL.search(name):
+        return None, None
+    if _PERSON.match(name):
+        return _PERSON.sub("", name), "person"
+    if _COMPANY_WORD.search(name) or (about and re.search(r"soci[ée]t[ée]|fonds|SAS|SA\b",
+                                                         about, re.I)):
+        return name, "company"
+    return name, None
+
+
+def country_of(about: str | None) -> str | None:
+    """The holder's country where its description says it: "de droit
+    suisse" -> CHE; a French legal form -> FRA; else None."""
+    if not about:
+        return None
+    m = re.search(r"de droit ([a-zéèêïë]+)", about, re.I)
+    if m:
+        return _DE_DROIT.get(m.group(1).lower())
+    return "FRA" if _FRENCH_FORM.search(about) else None
+
+
+@dataclass(frozen=True)
+class _Row:  # pylint: disable=too-many-instance-attributes
+    """One of LATEST_SQL's rows."""
+    isin: str
+    issuer: str | None
+    holder: str | None
+    about: str | None
+    shares: float | None
+    votes: float | None
+    pct_capital: float | None
+    pct_votes: float | None
+    as_of: str | None
+    numero: str
+    notice_id: int
+    basis: str
+
+
+def _stake(row: _Row) -> Stake | None:
+    name, kind = clean_holder(row.holder or "", row.about)
+    if name is None or kind is None:
+        return None
+    person = kind == "person"
+    return Stake(isin=row.isin, issuer=row.issuer, holder=name, person=person,
+                 country=None if person else country_of(row.about),
+                 shares=_f(row.shares), votes=_f(row.votes), pct_capital=_f(row.pct_capital),
+                 pct_votes=_f(row.pct_votes), as_of=row.as_of, notice=row.numero,
+                 basis=row.basis)
+
+
+def latest_stakes(rows: Iterable[tuple]) -> list[Stake]:
+    """Each holder's latest stake per company, from LATEST_SQL's rows:
+    the latest date wins, then the later notice, then a crossing over a
+    table line."""
+    best: dict[str, tuple[tuple, Stake]] = {}
+    for raw in rows:
+        row = _Row(*raw)
+        stake = _stake(row)
+        if stake is None:
+            continue
+        rank = (row.as_of or "", row.notice_id, row.basis == "crossing")
+        if stake.key not in best or rank > best[stake.key][0]:
+            best[stake.key] = (rank, stake)
+    return [s for _, s in sorted(best.values(), key=lambda v: v[1].key)]
+
+
+def _f(value) -> float | None:
+    return None if value is None else float(value)
+
+
+# ── identities and events ────────────────────────────────────────────
+
+#: resolve(Org) -> its graph id (existing or minted) and whether it was minted
+Resolve = Callable[[Org], tuple[str, bool]]
+
+
+def consolidator_resolve(client) -> Resolve:
+    """load_ftm's resolution: exact matches only, else a minted id."""
+    def resolve(org: Org) -> tuple[str, bool]:
+        found = resolve_org(org, client=client)
+        if found.tier.endswith("_unresolved"):
+            raise RuntimeError(f"/resolve did not answer for {org.name!r}")
+        return found.gmr_id, found.created
+    return resolve
+
+
+def issuer_org(stake: Stake) -> Org:
+    """The issuer as an Org, for a company the graph has no listing of."""
+    return Org(ftm_id=f"amf-issuer:{stake.isin}", schema="Company", name=stake.issuer,
+               country="FRA")
+
+
+def holder_org(stake: Stake) -> Org:
+    """A company holder as an Org: keyed by its name, with the country its
+    form gives."""
+    return Org(ftm_id=f"amf:{holder_key(stake.holder)}", schema="Company", name=stake.holder,
+               country=stake.country)
+
+
+def person_id(name: str) -> str:
+    """A person the notices name: keyed by the name they give."""
+    return gmr_id.from_ftm(DATASET, f"person:{holder_key(name)}")
+
+
+def edge_event(stake: Stake, holder_id: str, issuer_id: str) -> tuple[str, dict]:
+    """The ``owns`` edge's IRI and UpsertRelationship payload."""
+    from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
+    label = "Person" if stake.person else "Company"
+    current = (stake.pct_capital or 0) > 0 or (stake.pct_votes or 0) > 0
+    props = {"shares": stake.shares, "votes": stake.votes, "pct_capital": stake.pct_capital,
+             "pct_votes": stake.pct_votes, "as_of": stake.as_of, "notice": stake.notice,
+             "basis": stake.basis, "current": current, "source_dataset": DATASET}
+    payload = builders.upsert_relationship(
+        src_iri=f"{IRI}{label}/{holder_id}", dst_iri=f"{IRI}Company/{issuer_id}",
+        predicate="owns", properties={k: v for k, v in props.items() if v is not None},
+        valid_from=None, valid_to=None if current else stake.as_of)
+    return edge_iri(holder_id, "owns", issuer_id), payload
+
+
+def person_event(stake: Stake) -> tuple[str, dict]:
+    """UpsertPerson for a person holder."""
+    from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
+    pid = person_id(stake.holder)
+    return f"{IRI}Person/{pid}", builders.upsert_person(
+        gmr_id=pid, name=stake.holder, source_dataset=DATASET)
+
+
+def company_event(org: Org, gid: str) -> tuple[str, dict]:
+    """UpsertCompany for a company this loader minted."""
+    return f"{IRI}Company/{gid}", company_payload(org, gid)
+
+
+# ── a run ────────────────────────────────────────────────────────────
+
+ISIN_CYPHER = """
+MATCH (c:Company)-[:LISTED_AS]->(l:Listing) WHERE l.isin IN $isins
+RETURN l.isin AS isin, c.gmr_id AS gid, c.lei IS NOT NULL AS has_lei
+"""
+
+
+def isins_in_graph(session, isins: list[str]) -> dict[str, str]:
+    """ISIN -> the company listed under it (one scan of the listings; a
+    company with an LEI first where several share an ISIN)."""
+    found: dict[str, tuple[bool, str]] = {}
+    for rec in session.run(ISIN_CYPHER, isins=isins):
+        best = found.get(rec["isin"])
+        if best is None or (rec["has_lei"] and not best[0]):
+            found[rec["isin"]] = (rec["has_lei"], rec["gid"])
+    return {isin: gid for isin, (_, gid) in found.items()}
+
+
+@dataclass
+class Sinks:
+    """Where a run reads identities from and writes events to."""
+    resolve: Resolve
+    listed: Callable[[list[str]], dict[str, str]]
+    emit: Callable[[str, str, dict], None]
+    checkpoint: Callable[[], None]
+
+
+class _Run:
+    """One run's identities, so each issuer and holder is resolved once."""
+
+    def __init__(self, sinks: Sinks) -> None:
+        self.sinks = sinks
+        self.issuers: dict[str, str] = {}
+        self.holders: dict[str, str] = {}
+        self.out = {"emitted": 0, "unchanged": 0, "issuers_listed": 0, "issuers_minted": 0,
+                    "holders_found": 0, "holders_minted": 0, "persons": 0}
+
+    def listed(self, stakes: list[Stake]) -> None:
+        """The issuers the graph lists, by ISIN, in one query per batch."""
+        missing = sorted({s.isin for s in stakes} - set(self.issuers))
+        found = self.sinks.listed(missing) if missing else {}
+        self.issuers.update(found)
+        self.out["issuers_listed"] += len(found)
+
+    def _company(self, org: Org, minted_counter: str, found_counter: str | None) -> str:
+        gid, minted = self.sinks.resolve(org)
+        if minted:
+            self.sinks.emit("UpsertCompany", *company_event(org, gid))
+            self.out[minted_counter] += 1
+        elif found_counter:
+            self.out[found_counter] += 1
+        return gid
+
+    def issuer(self, stake: Stake) -> str:
+        """The issuer's id: listed, resolved, or minted."""
+        if stake.isin not in self.issuers:
+            self.issuers[stake.isin] = self._company(issuer_org(stake), "issuers_minted", None)
+        return self.issuers[stake.isin]
+
+    def holder(self, stake: Stake) -> str:
+        """The holder's id: a person by name; a company resolved or minted."""
+        if stake.person:
+            key = f"person|{holder_key(stake.holder)}"
+            if key not in self.holders:
+                self.sinks.emit("UpsertPerson", *person_event(stake))
+                self.out["persons"] += 1
+                self.holders[key] = person_id(stake.holder)
+            return self.holders[key]
+        key = f"{holder_key(stake.holder)}|{stake.country}"
+        if key not in self.holders:
+            self.holders[key] = self._company(holder_org(stake), "holders_minted",
+                                              "holders_found")
+        return self.holders[key]
+
+    def edge(self, stake: Stake) -> str:
+        """Emit the stake's edge; returns the holder's id."""
+        hid = self.holder(stake)
+        self.sinks.emit("UpsertRelationship", *edge_event(stake, hid, self.issuer(stake)))
+        self.out["emitted"] += 1
+        return hid
+
+
+def run(stakes: list[Stake], state, sinks: Sinks, batch: int = 500) -> dict[str, int]:
+    """Emit the stakes that are new or changed since this environment's
+    last run: their holders and issuers first, then the edge; each batch
+    commits before the run remembers it."""
+    from src.etl.registers import common  # pylint: disable=import-outside-toplevel
+    work = _Run(sinks)
+    for start in range(0, len(stakes), batch):
+        chunk = stakes[start:start + batch]
+        todo = common.plan(state, DATASET, "stake", [(s.key, s.digest()) for s in chunk])
+        work.out["unchanged"] += len(todo.unchanged)
+        emit_now = [s for s in chunk if s.key not in todo.unchanged]
+        work.listed(emit_now)
+        remembered = [(s.key, s.digest(), work.edge(s)) for s in emit_now]
+        sinks.checkpoint()
+        state.remember(DATASET, "stake", remembered)
+    return {"stakes": len(stakes), **work.out}
+
+
+class Committer:
+    """One EventLog transaction per batch of stakes, committed at each
+    checkpoint before the run remembers them (as registers.lv does: a run
+    that dies part-way leaves nothing remembered that did not land)."""
+
+    def __init__(self, log) -> None:
+        self._log = log
+        self._open = None
+        self._batch = None
+
+    def emit(self, event_type: str, iri: str, payload: dict) -> None:
+        """Into the open transaction."""
+        if self._batch is None:
+            self._open = self._log.batch(uuid.uuid4(), producer="load_amf_notices", chunk=1000)
+            self._batch = self._open.__enter__()  # pylint: disable=unnecessary-dunder-call
+        domain = "person" if event_type == "UpsertPerson" else "company"
+        self._batch.upsert(event_type, iri=iri, domain=domain, payload=payload)
+
+    def checkpoint(self) -> None:
+        """Commit what was emitted since the last checkpoint."""
+        if self._open is not None:
+            opened, self._open, self._batch = self._open, None, None
+            opened.__exit__(None, None, None)
