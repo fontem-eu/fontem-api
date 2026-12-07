@@ -48,6 +48,9 @@ PAUSE = 2.0
 BACKOFF = (30, 60, 120, 240)
 
 
+_NOTICES, _NUMERO, _UTF8 = "notices", "numero", "utf-8"
+
+
 class WindowTooWide(RuntimeError):
     """A window holds more publications than one query counts."""
 
@@ -133,25 +136,25 @@ class Cache:
         """The record's year: BDIF's indexYear, else its number's (2YYC...)."""
         if record.get("indexYear"):
             return str(record["indexYear"])
-        numero = record.get("numero") or ""
+        numero = record.get(_NUMERO) or ""
         return f"20{numero[1:3]}" if len(numero) > 3 else "unknown"
 
     def record_path(self, record: dict[str, Any]) -> Path:
         """Where a publication's index record is kept."""
-        return self.root / "notices" / self.year(record) / f"{record['numero']}.json"
+        return self.root / _NOTICES / self.year(record) / f"{record[_NUMERO]}.json"
 
     def document_path(self, record: dict[str, Any], doc: dict[str, Any]) -> Path:
         """Where one of a publication's documents is kept."""
         name = os.path.basename(doc.get("nomFichier") or doc["path"])
-        return self.root / "notices" / self.year(record) / record["numero"] / name
+        return self.root / _NOTICES / self.year(record) / record[_NUMERO] / name
 
     def save_record(self, record: dict[str, Any]) -> bool:
         """Keep the index record; True when it is new or BDIF changed it."""
         path = self.record_path(record)
         text = json.dumps(record, ensure_ascii=False, sort_keys=True)
-        if path.exists() and path.read_text(encoding="utf-8") == text:
+        if path.exists() and path.read_text(encoding=_UTF8) == text:
             return False
-        _write(path, text.encode("utf-8"))
+        _write(path, text.encode(_UTF8))
         return True
 
     def has_document(self, record: dict[str, Any], doc: dict[str, Any]) -> bool:
@@ -170,14 +173,14 @@ class Cache:
 
     def records(self, years: list[int] | None = None) -> Iterator[dict[str, Any]]:
         """The kept index records, by year then number."""
-        base = self.root / "notices"
+        base = self.root / _NOTICES
         if not base.is_dir():
             return
         dirs = sorted(base.iterdir()) if years is None else [base / str(y) for y in sorted(years)]
         for year_dir in dirs:
             if year_dir.is_dir():
                 for path in sorted(year_dir.glob("*.json")):
-                    yield json.loads(path.read_text(encoding="utf-8"))
+                    yield json.loads(path.read_text(encoding=_UTF8))
 
 
 def documents(record: dict[str, Any]) -> list[dict[str, Any]]:

@@ -84,6 +84,8 @@ DESCRIPTION = DataDescription(
 #: Read by src.etl._run_wrapper into events.etl_run.summary.
 LAST_SUMMARY: str | None = None
 
+_FETCHED, _FAILED = "documents_fetched", "failed"
+
 #: More notices failing to load than this share fails the run.
 MAX_FAILED_SHARE = 0.02
 
@@ -108,10 +110,10 @@ def fetch(client: bdif.Bdif, cache: bdif.Cache, windows: list[tuple[date, date]]
                 if cache.has_document(record, doc):
                     continue
                 cache.save_document(record, doc, client.document(doc["path"]))
-                outcome["documents_fetched"] += 1
-                if outcome["documents_fetched"] % 200 == 0:
+                outcome[_FETCHED] += 1
+                if outcome[_FETCHED] % 200 == 0:
                     logger.info("fetched %d documents (%d requests)",
-                                outcome["documents_fetched"], client.requests)
+                                outcome[_FETCHED], client.requests)
         logger.info("%s..%s: %s", start, end, dict(outcome))
     return outcome
 
@@ -143,7 +145,7 @@ def load(dsn: str, cache: bdif.Cache, records: list[dict[str, Any]]) -> Counter:
                 # One unreadable notice (a broken PDF, a value the store refuses)
                 # must not stop the other 23,000; the share is checked below.
                 logger.warning("not loaded: %s: %s", record.get("numero"), exc)
-                outcome["failed"] += 1
+                outcome[_FAILED] += 1
             done = sum(outcome.values())
             if done % 1000 == 0:
                 logger.info("%d notices: %s", done, dict(outcome))
@@ -194,12 +196,12 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-loca
     dsn = os.environ["STATS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
     outcome = load(dsn, cache, records)
     LAST_SUMMARY = (f"{len(records)} notices: {outcome['loaded']} loaded, {outcome['current']} "
-                    f"current, {outcome['failed']} failed; fetched "
-                    f"{fetched.get('documents_fetched', 0)} documents; held "
+                    f"current, {outcome[_FAILED]} failed; fetched "
+                    f"{fetched.get(_FETCHED, 0)} documents; held "
                     f"{outcome['held_notices']} notices ({outcome['held_full']} fully read) on "
                     f"{outcome['held_issuers']} issuers")
     logger.info("summary: %s", LAST_SUMMARY)
-    if records and outcome["failed"] > MAX_FAILED_SHARE * len(records):
+    if records and outcome[_FAILED] > MAX_FAILED_SHARE * len(records):
         return 1
     return 0
 

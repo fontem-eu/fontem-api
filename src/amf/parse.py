@@ -5,30 +5,38 @@ notice number, ``<ISIN>-<suffix>``, the date, the title, the issuer and its
 market), a body ("Par courrier reçu le …, la société … a déclaré avoir
 franchi en hausse, le …, le seuil de 5% du capital … et détenir N actions …
 soit a% du capital et b% des droits de vote de cette société"), tables that
-break a concert's holding down holder by holder, and numbered footnotes
+break a holding down holder by holder (at times in dated sections: before
+and after an operation), and footnotes under a rule at the foot of each page
 (the base capital, who controls whom). Under the same type the AMF also
 publishes declarations of intent, exemptions from a mandatory bid,
 shareholder pacts and corrections.
 
 Deterministic: regular expressions over the layout text
-(``src.amf.text.pdf_text``), no model. What a notice says that this does
-not read stays in its text, which is kept whole. ``PARSER_VERSION`` moves
-when the output changes, so a load re-reads the cached notices.
+(``src.amf.text.pdf_text``, pages apart by a form feed), no model. What a
+notice says that this does not read stays in its text, which is kept whole.
+``PARSER_VERSION`` moves when the output changes, so a load re-reads the
+kept notices.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
-PARSER_VERSION = 1
+from src.amf.text import PAGE_BREAK
+
+PARSER_VERSION = 2
 
 _MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
 MONTH = {m: i for i, m in enumerate(_MONTHS, 1)}
 DATE = r"(?:1er|\d{1,2})\s+(?:" + "|".join(_MONTHS) + r")\s+\d{4}"
-# 1 234 567 / 1.234.567 / 12,34 (thin and no-break spaces too)
-NUM = r"\d{1,3}(?:[   .]\d{3})+(?:,\d+)?|\d+(?:,\d+)?"
-_SPACES = re.compile(r"[   ]")
+# 1 234 567 / 1.234.567 / 12,34; the groups' space may be a no-break one.
+NUM = r"\d{1,3}(?:[ .\u00a0\u202f]\d{3})+(?:,\d+)?|\d+(?:,\d+)?"
+_SPACES = re.compile(r"[ \u00a0\u202f]")
+#: The four figures a holding carries, in this order everywhere.
+FIGURES = ("shares", "pct_capital", "votes", "pct_votes")
+SHARES, PCT_CAPITAL, VOTES, PCT_VOTES = FIGURES
+_ACTIONS = "actions"
 
 
 @dataclass
@@ -40,7 +48,7 @@ class Crossing:  # pylint: disable=too-many-instance-attributes
     date: str | None
     thresholds: list[float]
     applies_to: str                     # capital | votes | both
-    mode: str | None                    # direct, indirect, de concert ...
+    mode: str | None                    # directement, de concert ...
     shares: float | None
     votes: float | None
     pct_capital: float | None
@@ -65,6 +73,8 @@ class Position:  # pylint: disable=too-many-instance-attributes
     """One line of a table that breaks a holding down by holder."""
     table: int
     row: int
+    section: str | None                 # "Situation au 14 novembre 2013", "Avant …"
+    section_date: str | None
     holder: str
     footnotes: list[int]
     shares: float | None
@@ -91,6 +101,7 @@ class Notice:  # pylint: disable=too-many-instance-attributes
     declarant: str | None = None
     declarant_form: str | None = None
     declarant_address: str | None = None
+    declarant_capacity: str | None = None
     declarant_footnotes: list[int] = field(default_factory=list)
     cause: str | None = None
     intent: str | None = None
@@ -123,10 +134,10 @@ def fr_date(text: str | None) -> str | None:
 
 
 def number(text: str | None) -> float | None:
-    """'1 234 567' / '5,088' -> a float; None if it is not one."""
+    """'1 234 567' / '5,088' / '1.234.567' -> a float; None if not one."""
     if text is None:
         return None
-    raw = _SPACES.sub("", text).strip()
+    raw = _SPACES.sub("", text).strip().rstrip("%")
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
         raw = raw.replace(".", "")
     try:
@@ -139,128 +150,83 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-# ── header ───────────────────────────────────────────────────────────
+# ── pages and footnotes ──────────────────────────────────────────────
 
-_TITLE = re.compile(r"^(déclarations?|information|dérogation|pacte|complément|"
-                    r"franchissements?|rectificatif|avis|publicité)", re.I)
-_SKIP = ("IL EST RAPPELÉ", "PUBLICATION DE", "(article", "(articles", "Complément",
-         "Rectificatif", "Par ", "Dans sa séance")
-
-
-def _kind(title: str, suffix: str | None, body: str) -> str:  # pylint: disable=too-many-return-statements
-    low = title.lower()
-    if "franchissement" in low:
-        return "crossing"
-    if "intention" in low:
-        return "intent"
-    if "dérogation" in low or (suffix or "").startswith("DER"):
-        return "exemption"
-    if "pacte" in low or "clause" in low or "convention" in low:
-        return "pact"
-    if "participation" in low:
-        return "participation"
-    if "rectific" in low or "rectifi" in body[:400].lower():
-        return "correction"
-    return "other"
+_RULE = re.compile(r"^\s*_{4,}\s*$")
+# The page number, the notice's id, or both on one line.
+_PAGE_FOOTER = re.compile(r"^\s*(?:(?:\d{1,3}\s+)?\d{3}C\d{3,5}-[A-Z0-9-]+|\d{1,3})\s*$")
 
 
-def _header(lines: list[str], notice: Notice) -> int:  # pylint: disable=too-many-branches
-    """Fill the header fields; returns the index of the first body line."""
-    head = [(i, line.strip()) for i, line in enumerate(lines[:20]) if line.strip()]
-    title_at = None
-    for i, line in head[:6]:
-        if notice.numero is None and re.fullmatch(r"\d{3}C\d{3,5}", line):
-            notice.numero = line
-        m = re.match(r"([A-Z]{2}[A-Z0-9]{9}\d)-([A-Z]+\d+)", line)
-        if m and notice.isin is None:
-            notice.isin, notice.isin_suffix = m.group(1), m.group(2)
-        if notice.date is None and re.fullmatch(DATE, line, re.I):
-            notice.date = fr_date(line)
-    for i, line in head:
-        if title_at is None and _TITLE.match(line) and not line.startswith(_SKIP[:2]):
-            title_at = i
-            notice.title = line
-            continue
-        if title_at is None:
-            continue
-        if _TITLE.match(line) and notice.issuer is None:
-            notice.title = f"{notice.title} / {line}"     # a second heading
-            continue
-        if line.startswith("Par ") or line.startswith("Dans sa séance") or \
-                re.match(r"^(L[’']Autorité|Le concert|La société|Le groupe)", line):
-            return i
-        cm = re.findall(r"(\d{3}C\d{3,5})", line) if line.startswith("Complément") else []
-        notice.complement_of.extend(cm)
-        if line.startswith(_SKIP):
-            if line.startswith(("(article", "(articles")) and notice.title:
-                notice.title = f"{notice.title} {line}"
-            continue
-        if line.startswith("(") and notice.issuer and notice.market is None:
-            notice.market = line.strip("()")
-        elif notice.issuer is None and not line.startswith("("):
-            notice.issuer = line
-        elif line.startswith("(") and notice.issuer is None and notice.market is None:
-            notice.market = line.strip("()")
-    return (title_at or 0) + 1
+def _pages(text: str) -> list[list[str]]:
+    return [page.splitlines() for page in text.split(PAGE_BREAK)]
 
 
-# ── footnotes ────────────────────────────────────────────────────────
-
-_SEPARATOR = re.compile(r"^\s*_{4,}\s*$")
-
-
-def _split_footnotes(lines: list[str]) -> tuple[list[str], dict[int, str]]:
-    """The body lines and the numbered footnotes under the rule."""
-    cut = next((i for i, line in enumerate(lines) if _SEPARATOR.match(line)), None)
-    if cut is None:
-        return lines, {}
-    notes: dict[int, str] = {}
+def _footnote_lines(lines: list[str], notes: dict[int, str]) -> None:
+    """Fold a page's footnote lines into ``notes``. The page's first note
+    sets the numbering (a page whose notes were missed must not lose the
+    next); after it, each note is the one before plus one."""
     current = None
-    for line in lines[cut + 1:]:
+    for line in lines:
         text = line.strip()
-        if not text or re.fullmatch(r"\d{3}C\d{3,5}-[A-Z0-9-]+", text):
+        if not text or (_PAGE_FOOTER.match(text) and " " in text):
             continue
-        m = re.match(r"^\(?(\d{1,2})\)?\s+(\S.*)$", text)
-        if m and int(m.group(1)) == (current or 0) + 1:
+        m = re.match(r"^\(?(\d{1,2})\)?(?:\s+(\S.*))?$", text)
+        if m and (current is None or int(m.group(1)) == current + 1) and \
+                int(m.group(1)) not in notes:
             current = int(m.group(1))
-            notes[current] = m.group(2)
-        elif re.fullmatch(r"\(?\d{1,2}\)?", text) and int(text.strip("()")) == (current or 0) + 1:
-            current = int(text.strip("()"))       # the number alone on its line
-            notes[current] = ""
+            notes[current] = m.group(2) or ""
+        elif _PAGE_FOOTER.match(text):
+            continue
         elif current is not None:
             notes[current] = _clean(f"{notes[current]} {text}")
-    return lines[:cut], notes
 
 
-# ── tables ───────────────────────────────────────────────────────────
-
-_COLUMN_WORDS = (("pct_votes", r"%\s*(?:des\s*)?droits\s*de\s*vote|%\s*ddv|%\s*droits"),
-                 ("votes", r"droits\s*de\s*vote|ddv"),
-                 ("pct_capital", r"%\s*(?:du\s*)?capital"),
-                 ("shares", r"actions"))
+_NOTE_START = re.compile(r"^\s*\(?(\d{1,2})\)?(?:\s+\S|\s*$)")
 
 
-def _columns(header: str) -> list[str]:
-    """The table's numeric columns, left to right, from its header text."""
-    found: list[tuple[int, str]] = []
-    taken: list[tuple[int, int]] = []
-    for name, pattern in _COLUMN_WORDS:
-        for m in re.finditer(pattern, header, re.I):
-            if any(a <= m.start() < b for a, b in taken):
-                continue
-            taken.append((m.start(), m.end()))
-            found.append((m.start(), name))
-            break
-    return [name for _, name in sorted(found)]
+def _sequential(lines: list[str], first: int) -> bool:
+    """True when the numbered lines of ``lines`` run first, first+1, …
+    (lines that are not numbered continue a note; page furniture is skipped)."""
+    expected = first
+    for line in lines:
+        text = line.strip()
+        m = _NOTE_START.match(line)
+        if not text or (_PAGE_FOOTER.match(text) and (not text.isdigit() or int(text) != expected)):
+            continue
+        if m:
+            if int(m.group(1)) != expected:
+                return False
+            expected += 1
+    return expected > first
 
 
-# One flat class for the figures: a nested repeat with spaces on both
-# levels backtracks exponentially on a line that almost matches.
-_ROW = re.compile(r"^\s*(?P<name>\S.*?\S|\S)\s{2,}(?P<nums>\d[\d\s.,%-]*)$")
+def _notes_start(lines: list[str], notes: dict[int, str]) -> int | None:
+    """Where a page's footnotes begin when no rule marks them: the earliest
+    line numbered one past the notes already read, from which the numbering
+    runs on to the page end. Exactly one past: a body line that starts
+    with a figure ("20 dernières séances") must stay body."""
+    first = max(notes, default=0) + 1
+    for i, line in enumerate(lines):
+        m = _NOTE_START.match(line)
+        if m and int(m.group(1)) == first and _sequential(lines[i:], first):
+            return i
+    return None
 
 
-def _cells(nums: str) -> list[str]:
-    return [c for c in re.split(r"\s{2,}", nums.strip()) if c]
+def split_pages(text: str) -> tuple[list[str], dict[int, str]]:
+    """The body lines of every page, and the footnotes at each page's foot:
+    under its rule, or, without one, the numbered block that ends the page."""
+    body: list[str] = []
+    notes: dict[int, str] = {}
+    for lines in _pages(text):
+        cut = next((i for i, line in enumerate(lines) if _RULE.match(line)), None)
+        start = cut + 1 if cut is not None else _notes_start(lines, notes)
+        if start is None:
+            body.extend(lines)
+            continue
+        body.extend(lines[:cut if cut is not None else start])
+        _footnote_lines(lines[start:], notes)
+    return body, notes
 
 
 def _footnote_marks(name: str, notes: dict[int, str]) -> tuple[str, list[int]]:
@@ -276,51 +242,195 @@ def _footnote_marks(name: str, notes: dict[int, str]) -> tuple[str, list[int]]:
     return name.rstrip(" *"), refs
 
 
-def _tables(lines: list[str], notes: dict[int, str]) -> list[Position]:  # pylint: disable=too-many-locals
-    positions: list[Position] = []
-    table = 0
+# ── header ───────────────────────────────────────────────────────────
+
+_TITLE = re.compile(r"^(déclarations?|information|dérogation|pacte|complément|"
+                    r"franchissements?|rectificatif|avis|publicité)", re.I)
+_DISCLAIMER = ("IL EST RAPPELÉ", "PUBLICATION DE")
+_BODY_START = re.compile(r"^(?:\d\.\s+)?(?:Par |Dans sa séance|L[’']Autorité|Le concert|"
+                         r"La société|Le groupe)")
+
+
+def _identity(head: list[str], notice: Notice) -> None:
+    """The notice number, the ISIN and its suffix, the date."""
+    for line in head[:6]:
+        if notice.numero is None and re.fullmatch(r"\d{3}C\d{3,5}", line):
+            notice.numero = line
+        m = re.match(r"([A-Z]{2}[A-Z0-9]{9}\d)-([A-Z]+\d+)", line)
+        if m and notice.isin is None:
+            notice.isin, notice.isin_suffix = m.group(1), m.group(2)
+        if notice.date is None and re.fullmatch(DATE, line, re.I):
+            notice.date = fr_date(line)
+
+
+def _header_line(line: str, notice: Notice) -> None:
+    """One header line after the title: a second heading, a reference, the
+    issuer or its market."""
+    if line.startswith(_DISCLAIMER):
+        return
+    if line.startswith(("Complément", "Rectificatif")):
+        notice.complement_of.extend(re.findall(r"(\d{3}C\d{3,5})", line))
+    elif line.startswith("(article"):
+        notice.title = f"{notice.title} {line}"
+    elif _TITLE.match(line) and notice.issuer is None:
+        notice.title = f"{notice.title} / {line}"        # a second heading
+    elif line.startswith("("):
+        notice.market = notice.market or line.strip("()")
+    elif notice.issuer is None:
+        notice.issuer = line
+
+
+def header(lines: list[str], notice: Notice) -> int:
+    """Fill the header fields; returns the index of the first body line."""
+    head = [(i, line.strip()) for i, line in enumerate(lines[:24]) if line.strip()]
+    _identity([line for _, line in head], notice)
+    title_at = next((i for i, line in head if _TITLE.match(line)), None)
+    if title_at is None:
+        return 0
+    notice.title = lines[title_at].strip()
+    for i, line in head:
+        if i <= title_at:
+            continue
+        if _BODY_START.match(line):
+            return i
+        _header_line(line, notice)
+    return title_at + 1
+
+
+def _kind(title: str, suffix: str | None, body: str) -> str:
+    """crossing, intent, exemption, pact, participation, correction, other."""
+    low = title.lower()
+    rules = (("franchissement" in low, "crossing"), ("intention" in low, "intent"),
+             ("dérogation" in low or (suffix or "").startswith("DER"), "exemption"),
+             (any(w in low for w in ("pacte", "clause", "convention")), "pact"),
+             ("participation" in low, "participation"),
+             ("rectific" in low or "rectifi" in body[:400].lower(), "correction"))
+    return next((kind for hit, kind in rules if hit), "other")
+
+
+# ── tables ───────────────────────────────────────────────────────────
+
+_COLUMN_WORDS = (("pct_both", r"%\s*(?:du\s*)?capital\s*et\s*(?:des\s*)?droits\s*de\s*vote"),
+                 ("both", r"actions\s*et\s*droits\s*de\s*vote"),
+                 (PCT_VOTES, r"%\s*(?:des\s*)?droits\s*de\s*vote|%\s*ddv|%\s*droits"),
+                 (VOTES, r"droits\s*de\s*vote|ddv"),
+                 (PCT_CAPITAL, r"%\s*(?:du\s*)?capital"),
+                 (SHARES, _ACTIONS))
+#: What a column fills: a combined column fills two fields.
+_COLUMN_FIELDS = {**{f: (f,) for f in FIGURES}, "both": (SHARES, VOTES),
+                  "pct_both": (PCT_CAPITAL, PCT_VOTES)}
+_FIGURE = re.compile(r"^-?[\d ,.\u00a0\u202f%]+$|^-$")
+_SECTION = re.compile(r"^(situation|avant|après|au \d|à l[’']issue|post|pré)", re.I)
+
+
+def _columns(header_text: str) -> list[str]:
+    """The table's numeric columns, left to right, from its header text."""
+    found: list[tuple[int, str]] = []
+    taken: list[tuple[int, int]] = []
+    for name, pattern in _COLUMN_WORDS:
+        m = next((m for m in re.finditer(pattern, header_text, re.I)
+                  if not any(a <= m.start() < b for a, b in taken)), None)
+        if m:
+            taken.append((m.start(), m.end()))
+            found.append((m.start(), name))
+    return [name for _, name in sorted(found)]
+
+
+def _cells(line: str) -> tuple[str, list[str]] | None:
+    """A table line as (label, figures): columns are two spaces apart."""
+    parts = [p for p in re.split(r"\s{2,}", line.strip()) if p]
+    if len(parts) < 2 or not all(_FIGURE.match(p) for p in parts[1:]):
+        return None
+    if not any(ch.isdigit() for ch in "".join(parts[1:])):
+        return None
+    return parts[0], parts[1:]
+
+
+def _is_table_header(line: str) -> bool:
+    """Column titles: "Actions" and a "%", wide gaps between them, no
+    figure, and the line starts with a column word (prose does not)."""
+    text = line.strip()
+    if not (re.search(_ACTIONS, text, re.I) and "%" in text):
+        return False
+    if re.search(r"\d,\d+\s*%|\b(soit|détenir|détient)\b", text):
+        return False
+    gaps = len(re.findall(r"\S\s{3,}(?=\S)", text))
+    return gaps >= 2 or (gaps == 1 and bool(re.match(r"(actions|nombre|%|droits)", text, re.I)))
+
+
+@dataclass
+class _Table:
+    """The table being read: its number, columns and current section."""
+    number: int
+    columns: list[str]
+    section: str | None = None
+    section_date: str | None = None
+    rows: int = 0
+
+
+def _row(table: _Table, label: str, figures: list[str], line: str,
+         notes: dict[int, str]) -> Position:
+    name, refs = _footnote_marks(label, notes)
+    values: dict[str, float | None] = dict.fromkeys(FIGURES)
+    if len(figures) == len(table.columns):
+        for col, cell in zip(table.columns, figures):
+            for key in _COLUMN_FIELDS[col]:
+                values[key] = number(cell)
+    table.rows += 1
+    return Position(table=table.number, row=table.rows, section=table.section,
+                    section_date=table.section_date, holder=name, footnotes=refs,
+                    is_total=name.lower().startswith(("total", "sous-total")),
+                    text=line.strip(), **values)
+
+
+def _section(table: _Table, label: str, notes: dict[int, str]) -> None:
+    # "Situation au 20 décembre 20124": the year, then footnote 4
+    m = re.search(r"(\d{4})(\d{1,2})$", label)
+    if m and int(m.group(2)) in notes:
+        label = label[:m.start(2)]
+    table.section = _footnote_marks(label, notes)[0]
+    table.section_date = fr_date(next(iter(re.findall(DATE, label)), None))
+
+
+def _table_lines(lines: list[str], start: int, table: _Table, notes: dict[int, str],
+                 out: list[Position]) -> int:
+    """Read rows after a header; returns the index after the table."""
+    j = start
+    while j < len(lines):
+        line = lines[j]
+        cells = _cells(line)
+        label = cells[0] if cells else line.strip()
+        if label and _SECTION.match(label) and len(label) < 120:
+            _section(table, label, notes)
+            if cells:      # "Situation au 9 mai 2013   143 833 705   36,83": the subject's
+                out.append(_row(table, "", cells[1], line, notes))
+        elif cells:
+            out.append(_row(table, cells[0], cells[1], line, notes))
+        elif label and table.rows:
+            return j
+        j += 1
+    return j
+
+
+def tables(lines: list[str], notes: dict[int, str]) -> list[Position]:
+    """Every holder-by-holder table of the body."""
+    out: list[Position] = []
+    count = 0
     i = 0
     while i < len(lines):
-        header = lines[i]
-        if not (re.search(r"actions", header, re.I) and re.search(r"%", header)
-                and not re.search(r"\b(soit|détenir|détient)\b", header)):
+        if not _is_table_header(lines[i]):
             i += 1
             continue
-        # a wrapped header ("% droits de" / "vote") reads with its next line
-        joined = header
-        if i + 1 < len(lines) and not _ROW.match(lines[i + 1]):
-            joined = f"{header} {lines[i + 1]}"
-        cols = _columns(joined)
-        if len(cols) < 2:
+        joined = lines[i]
+        if i + 1 < len(lines) and not _cells(lines[i + 1]):
+            joined = f"{joined} {lines[i + 1]}"       # a wrapped header
+        columns = _columns(joined)
+        if len(columns) < 2:
             i += 1
             continue
-        table += 1
-        row = 0
-        j = i + 1
-        while j < len(lines):
-            m = _ROW.match(lines[j])
-            if not m:
-                if lines[j].strip() and row:
-                    break
-                j += 1
-                if j - i > 3 and not row:
-                    break
-                continue
-            cells = _cells(m.group("nums"))
-            name, refs = _footnote_marks(m.group("name"), notes)
-            values: dict[str, float | None] = dict.fromkeys(
-                ("shares", "pct_capital", "votes", "pct_votes"))
-            if len(cells) == len(cols):
-                for col, cell in zip(cols, cells):
-                    values[col] = number(cell.rstrip("%"))
-            row += 1
-            positions.append(Position(
-                table=table, row=row, holder=name, footnotes=refs,
-                is_total=name.lower().startswith(("total", "sous-total")),
-                text=lines[j].strip(), **values))
-            j += 1
-        i = j
-    return positions
+        count += 1
+        i = _table_lines(lines, i + 1, _Table(count, columns), notes, out)
+    return out
 
 
 # ── body ─────────────────────────────────────────────────────────────
@@ -351,87 +461,13 @@ _FORMS = ("la société en commandite par actions",
           "la société à responsabilité limitée", "la société civile", "la société de droit [^ ]+",
           "la société", "le fonds commun de placement", "le fonds", "la fondation",
           "l[’']établissement public", "la caisse", "le groupe")
-
-
-def _votes(rest: str) -> float | None:
-    m = re.search(r"représentant (" + NUM + r") droits de vote", rest)
-    if m:
-        return number(m.group(1))
-    return None
-
-
-def _shares(rest: str) -> float | None:
-    m = re.search(r"(" + NUM + r") actions", rest)
-    return number(m.group(1)) if m else None
-
-
+_CAPACITY = re.compile(r",?\s+(?P<cap>agissant (?:pour le compte|en qualité|de concert).*)$", re.I)
 _FRACTIONS = (("2/3", 66.67), ("deux tiers", 66.67), ("1/3", 33.33), ("tiers", 33.33),
               ("moitié", 50.0))
-
-
-def _thresholds(text: str) -> list[float]:
-    """'5%, 10% et 15%' -> [5, 10, 15]; '1/3', 'des deux tiers', 'la moitié' too."""
-    found: list[tuple[int, float]] = []
-    rest = text
-    for word, value in _FRACTIONS:
-        for m in re.finditer(re.escape(word), rest):
-            found.append((m.start(), value))
-        rest = rest.replace(word, " " * len(word))
-    for m in re.finditer(r"(" + NUM + r")\s*%", rest):
-        v = number(m.group(1))
-        if v is not None:
-            found.append((m.start(), v))
-    return [v for _, v in sorted(found)]
-
-
-def _strip_form(name: str) -> tuple[str | None, str]:
-    for form in _FORMS:
-        m = re.match(rf"^{form}\s+", name, re.I)
-        if m:
-            return name[:m.end()].strip(), name[m.end():]
-    return None, name
-
-
-def _holder(before: str, notes: dict[int, str]) -> str | None:
-    """Who a crossing is declared by: the subject of "a (déclaré avoir)
-    franchi" just before it in its clause, without its legal form."""
-    m = re.search(r"(?P<who>[^;:]{2,300}?)\s+(?:a|ont)(?: déclaré)?(?: avoir)?(?: franchi)?\s*"
-                  r"(?:(?:individuellement|directement|indirectement|de concert|et|,)\s*)*$",
-                  before.strip())
-    if not m:
-        return None
-    who = re.sub(r"\s*\([^)]*\)", "", m.group("who"))
-    who = re.split(r"(?:^|\s)[-–]\s+|:\s*", who)[-1]               # a bullet's subject
-    # "Par courrier …, la société X" -> "la société X"
-    who = re.sub(r"^.*?,\s+(?=(?:la|le|les|l[’']|M\.|Mme|MM\.)\s?\S)", "", who)
-    _, who = _strip_form(_clean(who).strip(" ,"))
-    who, _ = _footnote_marks(who, notes)
-    return who[:300] or None
-
-
-def _split_declarant(who: str, notice: Notice) -> None:
-    address = re.search(r"\(([^()]*\d{4,5}[^()]*)\)", who)
-    if address:
-        notice.declarant_address = _clean(address.group(1))
-    name = re.sub(r"\s*\([^)]*\)", "", who)
-    if "destinataire" in name and ":" in name:
-        name = re.sub(r"^\s*[-–]\s*", "", name.rsplit(":", 1)[1])
-    for form in _FORMS:
-        m = re.match(rf"^{form}\s+", name, re.I)
-        if m:
-            notice.declarant_form = form.replace("la société de droit [^ ]+", "la société de droit")
-            if form.startswith("la société de droit"):
-                notice.declarant_form = name[:m.end()].strip()
-            name = name[m.end():]
-            break
-    name, notice.declarant_footnotes = _footnote_marks(_clean(name).strip(" ,"), notice.footnotes)
-    notice.declarant = name[:300] or None
-
-
 _ABBREVIATION = re.compile(r"(?:\b[A-Z]|M|Mme|Mmes|MM|Me|Dr|St|n°|art|cf|ex|al|etc|S\.A|N\.V)$")
 
 
-def _clauses(body: str) -> list[str]:
+def clauses(body: str) -> list[str]:
     """The body cut at semicolons and at full stops that end a sentence
     (not "M.", "S.A.", "1.234"): figure patterns run inside one clause, so
     their gaps stay short however long the notice."""
@@ -447,54 +483,153 @@ def _clauses(body: str) -> list[str]:
     return [c.strip() for c in out if c.strip()]
 
 
-def _body(lines: list[str], notice: Notice) -> None:  # pylint: disable=too-many-locals
-    body = _clean(" ".join(lines))
-    notice.body = body
-    m = re.search(r"Par (?:un |des )?(?:courriers?|lettres?|courriel)s? (?:reçus? le|du) "
-                  r"(" + DATE + r")", body, re.I)
-    notice.received = fr_date(m.group(1)) if m else None
+def strip_form(name: str) -> tuple[str | None, str]:
+    """('la société anonyme', 'X') from 'la société anonyme X'."""
+    for form in _FORMS:
+        m = re.match(rf"^{form}\s+", name, re.I)
+        # "la Société Générale": a capital letter after the article makes
+        # the form part of the name
+        if m and not any(c.isupper() for c in name[1:m.end()]):
+            return name[:m.end()].strip(), name[m.end():]
+    return None, name
+
+
+def _thresholds(text: str) -> list[float]:
+    """'5%, 10% et 15%' -> [5, 10, 15]; '1/3', 'des deux tiers', 'la moitié' too."""
+    found: list[tuple[int, float]] = []
+    rest = text
+    for word, value in _FRACTIONS:
+        found.extend((m.start(), value) for m in re.finditer(re.escape(word), rest))
+        rest = rest.replace(word, " " * len(word))
+    for m in re.finditer(r"(" + NUM + r")\s*%", rest):
+        value = number(m.group(1))
+        if value is not None:
+            found.append((m.start(), value))
+    return [v for _, v in sorted(found)]
+
+
+def _figure(m: re.Match, name: str) -> float | None:
+    return number(m.group(name)) if m.group(name) else None
+
+
+def _votes_pct(m: re.Match) -> float | None:
+    """% of votes: given, or the same as capital when the notice says
+    "x% du capital et des droits de vote"."""
+    if m.group("pv"):
+        return number(m.group("pv"))
+    if m.group("pc") and "du capital et des droits de vote" in m.group(0):
+        return number(m.group("pc"))
+    return None
+
+
+def _count(rest: str | None, pattern: str) -> float | None:
+    found = re.search(r"(" + NUM + r") " + pattern, rest or "")
+    return number(found.group(1)) if found else None
+
+
+def _party(raw: str, notes: dict[int, str]) -> tuple[str | None, str | None, str | None,
+                                                     list[int]]:
+    """(name, legal form, capacity, footnote marks) of a declarant or holder."""
+    name = re.sub(r"\s*\([^)]*\)", "", raw)
+    if "destinataire" in name and ":" in name:
+        name = name.rsplit(":", 1)[1]
+    name = re.sub(r"^\s*(?:\d\.|[-–•])\s*", "", _clean(name))
+    capacity = None
+    m = _CAPACITY.search(name)
+    if m:
+        capacity, name = m.group("cap"), name[:m.start()]
+    form, name = strip_form(name.strip(" ,"))
+    name = re.sub(r"^(?:la|le|les|l[’'])\s*(?=[A-ZÉÈÀ])", "", name.strip(" ,"))
+    name, refs = _footnote_marks(name, notes)
+    return (name[:300] or None), form, capacity, refs
+
+
+def _declarant(body: str, notice: Notice) -> None:
     d = _DECLARANT.search(body) \
         or re.search(r"(?:a|ont) été informée? par (?P<who>.{3,300}?) "
                      r"(?:que|de la|du|qu[’'])", body) \
         or re.search(r"(?P<who>(?:Le|La) concert composé de .{3,400}?) "
                      r"(?:détenait|détient|a déclaré|ont déclaré)", body)
-    if d:
-        _split_declarant(d.group("who"), notice)
-    clauses = _clauses(body)
-    crossings = [(c, clause) for clause in clauses for c in _CROSSING.finditer(clause)]
-    preamble = re.search(r"intervenus? le (" + DATE + r")", body)
-    for seq, (c, clause) in enumerate(crossings, 1):
-        both = " et " in c.group("what")
-        zero = c.group("pc") is None and bool(_TO_ZERO.search(clause))
-        notice.crossings.append(Crossing(
-            seq=seq, holder=_holder(clause[:c.start()], notice.footnotes),
-            direction="up" if c.group("dir").lower() == "hausse" else "down",
-            date=fr_date(c.group("date")) or (fr_date(preamble.group(1)) if preamble else None),
-            thresholds=_thresholds(c.group("thr")),
-            applies_to="both" if both else ("capital" if "capital" in c.group("what") else "votes"),
-            mode=_clean(c.group("mode")) if c.group("mode") else None,
-            shares=0.0 if zero else _shares(c.group("rest") or ""),
-            votes=0.0 if zero else _votes(c.group("rest") or ""),
-            pct_capital=0.0 if zero else number(c.group("pc")),
-            pct_votes=0.0 if zero else (number(c.group("pv")) if c.group("pv") else (
-                number(c.group("pc")) if c.group("pc") and
-                "du capital et des droits de vote" in c.group(0) else None)),
-            text=clause if zero else c.group(0)))
+    if not d:
+        return
+    address = re.search(r"\(([^()]*\d{4,5}[^()]*)\)", d.group("who"))
+    notice.declarant_address = _clean(address.group(1)) if address else None
+    (notice.declarant, notice.declarant_form, notice.declarant_capacity,
+     notice.declarant_footnotes) = _party(d.group("who"), notice.footnotes)
+
+
+def _bullet_subject(before: str, notes: dict[int, str]) -> str | None:
+    """The subject of a crossing listed as a bullet ("- M. X a déclaré
+    avoir franchi …"), or None when the crossing is the declarant's own."""
+    parts = re.split(r"(?:^|\s)[-–•]\s+", re.sub(r"\([^)]*\)", "", before))
+    if len(parts) < 2 or re.match(r"Par (?:un |des )?(?:courrier|lettre)", parts[-1].strip()):
+        return None      # "1 - Par courrier …": a numbered paragraph, the declarant's own
+    who = re.sub(r"\s+(?:a|ont)(?: déclaré)?(?: avoir)?(?: franchi)?[\s,]*"
+                 r"(?:individuellement|directement|indirectement|de concert|et|,|\s)*$",
+                 "", parts[-1].strip())
+    return _party(who, notes)[0]
+
+
+def _applies_to(what: str) -> str:
+    if " et " in what:
+        return "both"
+    return "capital" if "capital" in what else "votes"
+
+
+def _crossing_figures(m: re.Match, clause: str) -> tuple[dict[str, float | None], str]:
+    """The holding after a crossing, and the text it was read from: zero
+    when the clause says "ne plus détenir … aucun titre"."""
+    if m.group("pc") is None and _TO_ZERO.search(clause):
+        return dict.fromkeys(FIGURES, 0.0), clause
+    rest = m.group("rest")
+    return {SHARES: _count(rest, _ACTIONS), VOTES: _count(rest, "droits de vote"),
+            PCT_CAPITAL: _figure(m, "pc"), PCT_VOTES: _votes_pct(m)}, m.group(0)
+
+
+def _crossing(seq: int, m: re.Match, clause: str, notice: Notice,
+              fallback: str | None) -> Crossing:
+    figures, text = _crossing_figures(m, clause)
+    mode = m.group("mode")
+    return Crossing(
+        seq=seq,
+        holder=_bullet_subject(clause[:m.start()], notice.footnotes) or notice.declarant,
+        direction="up" if m.group("dir").lower() == "hausse" else "down",
+        date=fr_date(m.group("date")) or fallback,
+        thresholds=_thresholds(m.group("thr")), applies_to=_applies_to(m.group("what")),
+        mode=_clean(mode) if mode else None, text=text, **figures)
+
+
+def _crossings(parts: list[str], notice: Notice) -> None:
+    preamble = re.search(r"intervenus? le (" + DATE + r")", notice.body)
+    fallback = fr_date(preamble.group(1)) if preamble else None
+    found = [(m, clause) for clause in parts for m in _CROSSING.finditer(clause)]
+    notice.crossings = [_crossing(seq, m, clause, notice, fallback)
+                        for seq, (m, clause) in enumerate(found, 1)]
+
+
+def _holdings(parts: list[str], notice: Notice) -> None:
     seq = 0
-    holdings = [h for clause in clauses if not _CROSSING.search(clause)
-                for h in _HOLDING.finditer(clause)]
-    for h in holdings:
-        seq += 1
-        notice.holdings.append(Holding(
-            seq=seq, shares=number(h.group("sh")), votes=_votes(h.group("rest")),
-            pct_capital=number(h.group("pc")),
-            pct_votes=number(h.group("pv")) if h.group("pv") else (
-                number(h.group("pc")) if "du capital et des droits de vote" in h.group(0)
-                else None),
-            text=h.group(0)))
-    if _TO_ZERO.search(body) and not any(c.pct_capital == 0.0 for c in notice.crossings):
+    for clause in parts:
+        if _CROSSING.search(clause):
+            continue
+        for m in _HOLDING.finditer(clause):
+            seq += 1
+            notice.holdings.append(Holding(
+                seq=seq, shares=number(m.group("sh")),
+                votes=_count(m.group("rest"), "droits de vote"),
+                pct_capital=number(m.group("pc")), pct_votes=_votes_pct(m), text=m.group(0)))
+    zero_crossing = any(_TO_ZERO.search(c.text) for c in notice.crossings)
+    if _TO_ZERO.search(notice.body) and not zero_crossing:
         notice.holdings.append(Holding(seq=seq + 1, shares=0.0, votes=0.0, pct_capital=0.0,
                                        pct_votes=0.0, text="ne plus détenir aucune action"))
+
+
+def _extras(notice: Notice) -> None:
+    """When the AMF received it, the cause, the declaration of intent."""
+    body = notice.body
+    m = re.search(r"Par (?:un |des )?(?:courriers?|lettres?|courriel)s? (?:reçus? le|du) "
+                  r"(" + DATE + r")", body, re.I)
+    notice.received = fr_date(m.group(1)) if m else None
     cause = re.search(r"(Ce(?:s)? franchissements? de seuils? résult\w+ [^.]*\.)", body)
     notice.cause = cause.group(1) if cause else None
     # "la déclaration d'intention suivante a été effectuée : « … »", or
@@ -517,15 +652,22 @@ def _base(notice: Notice) -> None:
 
 def parse(text: str) -> Notice:
     """Everything the template reads from a notice's layout text."""
-    lines = text.splitlines()
     notice = Notice()
-    start = _header(lines, notice)
-    body_lines, notice.footnotes = _split_footnotes(lines[start:])
-    notice.positions = _tables(body_lines, notice.footnotes)
-    prose = [line for line in body_lines if not _ROW.match(line)
-             and not (re.search(r"actions", line, re.I) and "%" in line and
-                      not re.search(r"\b(soit|détenir|détient)\b", line))]
-    _body(prose, notice)
+    body_lines, notice.footnotes = split_pages(text)
+    start = header(body_lines, notice)
+    lines = body_lines[start:]
+    notice.positions = tables(lines, notice.footnotes)
+    prose = [line for line in lines if not _cells(line) and not _is_table_header(line)
+             and not _PAGE_FOOTER.match(line.strip() or "x")]
+    notice.body = _clean(" ".join(prose))
+    _declarant(notice.body, notice)
+    for position in notice.positions:
+        if not position.holder:
+            position.holder = notice.declarant or ""
+    parts = clauses(notice.body)
+    _crossings(parts, notice)
+    _holdings(parts, notice)
+    _extras(notice)
     notice.kind = _kind(notice.title or "", notice.isin_suffix, notice.body)
     if notice.issuer is None:
         m = re.search(r"de la société ([A-Z0-9][A-Z0-9 &'’.,()-]{1,80}?) et (?:détenir|détient)",

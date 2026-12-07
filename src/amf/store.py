@@ -7,8 +7,9 @@ Tables (a notice's rows go and come back together, in one transaction):
                      number, version, types, market, dates, relations, and
                      the whole index record as ``record``), the header
                      (``kind``, title, ISIN, issuer, market, date), the
-                     parties (``declarant`` with its legal form, address
-                     and footnote marks), ``received`` (the declarant's
+                     parties (``declarant`` with its legal form, address,
+                     capacity -- "agissant pour le compte de …" -- and
+                     footnote marks), ``received`` (the declarant's
                      letter), ``cause``, ``intent`` (the declaration of
                      intent, as written), the base capital
                      (``base_shares``, ``base_votes``), ``parse_status``
@@ -22,7 +23,8 @@ Tables (a notice's rows go and come back together, in one transaction):
 ``amf.holding``      holdings stated without a crossing of their own (a
                      concert's total, a holder that crossed nothing).
 ``amf.position``     each line of a table that breaks a holding down by
-                     holder, with the footnotes its name points to.
+                     holder, with the footnotes its name points to and the
+                     table's section ("Situation au …", before/after).
 ``amf.footnote``     each numbered footnote (who controls whom, the base).
 ``amf.document``     the publication's documents, as kept.
 
@@ -43,6 +45,8 @@ from psycopg.types.json import Jsonb
 from src.amf import parse as amf_parse
 
 logger = logging.getLogger(__name__)
+
+_NUMERO, _VERSION = "numero", "version"
 
 SCHEMA_SQL = """
 CREATE SCHEMA IF NOT EXISTS amf;
@@ -83,6 +87,7 @@ CREATE TABLE IF NOT EXISTS amf.notice (
     declarant          text,
     declarant_form     text,
     declarant_address  text,
+    declarant_capacity text,
     declarant_footnotes integer[],
     cause              text,
     intent             text,
@@ -118,7 +123,8 @@ CREATE TABLE IF NOT EXISTS amf.holding (
 CREATE INDEX IF NOT EXISTS holding_notice_idx ON amf.holding (notice_id);
 CREATE TABLE IF NOT EXISTS amf.position (
     notice_id bigint NOT NULL REFERENCES amf.notice ON DELETE CASCADE,
-    table_no integer NOT NULL, row_no integer NOT NULL, holder text, footnotes integer[],
+    table_no integer NOT NULL, row_no integer NOT NULL, section text, section_date date,
+    holder text, footnotes integer[],
     shares numeric, pct_capital numeric, votes numeric, pct_votes numeric,
     is_total boolean NOT NULL DEFAULT false, text text
 );
@@ -192,17 +198,17 @@ def load_notice(conn: psycopg.Connection, record: dict[str, Any], docs: list[Doc
     from the same documents by the same parser, is already loaded (its text
     is then not extracted again); else "loaded"."""
     sha = digest(docs)
+    nid = record["id"]
     row = conn.execute("SELECT version, document_sha256, parser_version FROM amf.notice "
-                       "WHERE notice_id = %s", (record["id"],)).fetchone()
-    if row and tuple(row) == (record.get("version"), sha, amf_parse.PARSER_VERSION):
+                       "WHERE notice_id = %s", (nid,)).fetchone()
+    if row and tuple(row) == (record.get(_VERSION), sha, amf_parse.PARSER_VERSION):
         return "current"
     text, pages = read_text()
     notice = amf_parse.parse(text)
     with conn.transaction():
         conn.execute("DELETE FROM amf.notice WHERE notice_id = %s OR numero = %s",
-                     (record["id"], record["numero"]))
+                     (nid, record[_NUMERO]))
         conn.execute(_INSERT_NOTICE, _notice_row(record, notice, text, pages, sha))
-        nid = record["id"]
         with conn.cursor() as cur:
             cur.executemany("INSERT INTO amf.notice_company VALUES (%s, %s, %s, %s)", [
                 (nid, s.get("jeton"), s.get("raisonSociale"), s.get("role"))
@@ -216,17 +222,14 @@ def load_notice(conn: psycopg.Connection, record: dict[str, Any], docs: list[Doc
                 (nid, h.seq, h.shares, h.votes, h.pct_capital, h.pct_votes, h.text)
                 for h in notice.holdings])
             cur.executemany("INSERT INTO amf.position VALUES "
-                            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
-                (nid, p.table, p.row, p.holder, p.footnotes, p.shares, p.pct_capital, p.votes,
-                 p.pct_votes, p.is_total, p.text) for p in notice.positions])
+                            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
+                (nid, p.table, p.row, p.section, p.section_date, p.holder, p.footnotes,
+                 p.shares, p.pct_capital, p.votes, p.pct_votes, p.is_total, p.text)
+                for p in notice.positions])
             cur.executemany("INSERT INTO amf.footnote VALUES (%s, %s, %s)", [
                 (nid, num, note) for num, note in sorted(notice.footnotes.items())])
-            cur.executemany("INSERT INTO amf.document VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", [
-                (nid, d.entry.get("nomFichier"), d.entry.get("path"), d.entry.get("format"),
-                 d.entry.get("accessible"), d.entry.get("docRegulateur"),
-                 len(d.data) if d.data is not None else None,
-                 hashlib.sha256(d.data).hexdigest() if d.data is not None else None)
-                for d in docs])
+            cur.executemany("INSERT INTO amf.document VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                            [_document_row(nid, d) for d in docs])
     return "loaded"
 
 
@@ -237,17 +240,27 @@ _NOTICE_COLUMNS = (
     "date_information", "date_publication", "date_mise_en_ligne", "date_creation", "date_action",
     "relations", "record", "kind", "title", "isin", "isin_suffix", "issuer", "market",
     "notice_date", "received", "complement_of", "declarant", "declarant_form",
-    "declarant_address", "declarant_footnotes", "cause", "intent", "base_shares", "base_votes",
+    "declarant_address", "declarant_capacity", "declarant_footnotes", "cause", "intent",
+    "base_shares", "base_votes",
     "parse_status", "parser_version", "text", "pages", "document_sha256")
 _INSERT_NOTICE = (f"INSERT INTO amf.notice ({', '.join(_NOTICE_COLUMNS)}) VALUES "
                   f"({', '.join(['%s'] * len(_NOTICE_COLUMNS))})")
+
+
+def _document_row(nid: int, doc: Document) -> tuple:
+    entry = doc.entry
+    size = sha = None
+    if doc.data is not None:
+        size, sha = len(doc.data), hashlib.sha256(doc.data).hexdigest()
+    return (nid, entry.get("nomFichier"), entry.get("path"), entry.get("format"),
+            entry.get("accessible"), entry.get("docRegulateur"), size, sha)
 
 
 def _notice_row(record: dict[str, Any], notice: amf_parse.Notice, text: str, pages: int,
                 sha: str) -> tuple:
     r = record
     return (
-        r["id"], r["numero"], r.get("version"), r.get("langue"), r.get("domaine"),
+        r["id"], r[_NUMERO], r.get(_VERSION), r.get("langue"), r.get("domaine"),
         r.get("regulateur"), r.get("roleRegulateur"), _list(r.get("typesInformation")),
         _list(r.get("typesDocument")), _list(r.get("typesOperation")),
         r.get("sousTypeDocument"), r.get("titre"), r.get("numeroSOIF"),
@@ -256,12 +269,17 @@ def _notice_row(record: dict[str, Any], notice: amf_parse.Notice, text: str, pag
         _date(r.get("dateInformation")), _moment(r.get("datePublication")),
         _moment(r.get("dateMiseEnLigne")), _moment(r.get("dateCreation")),
         _moment(r.get("dateAction")),
-        Jsonb(r.get("relations")) if r.get("relations") is not None else None, Jsonb(r),
+        _jsonb(r.get("relations")), Jsonb(r),
         notice.kind, notice.title, notice.isin, notice.isin_suffix, notice.issuer, notice.market,
         notice.date, notice.received, notice.complement_of or None, notice.declarant,
-        notice.declarant_form, notice.declarant_address, notice.declarant_footnotes or None,
+        notice.declarant_form, notice.declarant_address, notice.declarant_capacity,
+        notice.declarant_footnotes or None,
         notice.cause, notice.intent, notice.base_shares, notice.base_votes, notice.status,
         amf_parse.PARSER_VERSION, text, pages, sha)
+
+
+def _jsonb(value: Any) -> Jsonb | None:
+    return None if value is None else Jsonb(value)
 
 
 def _text(value: Any) -> str | None:

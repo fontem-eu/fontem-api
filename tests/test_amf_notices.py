@@ -140,6 +140,39 @@ def test_two_headings_and_two_thirds():
     assert n.crossings[1].thresholds == [66.67] and n.crossings[1].applies_to == "votes"
 
 
+def test_footnotes_at_a_page_foot_without_a_rule():
+    """209C1527: page 1's notes sit under the body with no rule above them."""
+    n = notice("209C1527")
+    assert sorted(n.footnotes) == list(range(1, 11))
+    rows = [(p.holder, p.footnotes) for p in n.positions[:2]]
+    assert rows == [("M. Serge Voltz", []), ("Salariés", [5])]
+    assert ("BHC", [8]) in [(p.holder, p.footnotes) for p in n.positions]
+
+
+def test_a_table_of_dated_situations():
+    """213C1987: one holder's stake at successive dates, in combined columns
+    (actions et droits de vote, % du capital et des droits de vote)."""
+    dated = [p for p in notice("213C1987").positions if p.section_date]
+    assert dated[0].section == "Situation au 20 décembre 2012"
+    assert (dated[0].section_date, dated[0].shares, dated[0].pct_capital) == (
+        "2012-12-20", 142015853, 37.05)
+    assert all(p.shares == p.votes and p.pct_capital == p.pct_votes for p in dated)
+
+
+def test_a_declarant_acting_for_others():
+    """218C2048: the manager declares; on whose behalf is kept apart."""
+    n = notice("218C2048")
+    assert n.declarant == "BlackRock, Inc."
+    assert n.declarant_capacity.startswith("agissant pour le compte de clients et de fonds")
+    assert n.crossings[0].holder == "BlackRock, Inc."
+
+
+def test_a_capitalised_form_is_part_of_the_name():
+    """218C2056: "la Société Générale" is a name, not a form and "Générale"."""
+    n = notice("218C2056")
+    assert (n.declarant, n.declarant_form) == ("Société Générale", None)
+
+
 @pytest.mark.parametrize("numero", [p.stem for p in sorted(FIXTURES.glob("*.txt"))])
 def test_every_percentage_read_is_in_the_notice(numero):
     """No figure is invented: each percentage read appears as written."""

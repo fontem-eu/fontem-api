@@ -81,6 +81,10 @@ def _esef_guarded(column: str, inner: str) -> str:
             f"[1]::text::bigint END AS {column}")
 
 
+#: load_amf_notices creates it on its first run (src/amf/store.py).
+_AMF_NOTICE = "amf.notice"
+
+
 def _stats_guarded(table: str, columns: tuple[str, ...], inner: str) -> str:
     """As _esef_guarded, for any stats-store schema a loader creates on its
     first run, and with several columns: ``inner`` runs once, only when
@@ -1006,7 +1010,7 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "stats.amf_crossings_read", STATS,
         "AMF crossing notices are read in full", WARN, "stats",
-        _stats_guarded("amf.notice", ("covered", "total"),
+        _stats_guarded(_AMF_NOTICE, ("covered", "total"),
                        "SELECT count(*) FILTER (WHERE parse_status = 'full') AS covered, "
                        "count(*) AS total FROM amf.notice WHERE kind = 'crossing'"),
         min_coverage(0.85, "crossing notices read in full (issuer, declarant and a figure)"),
@@ -1017,7 +1021,7 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "stats.amf_percentages_in_range", STATS,
         "AMF percentages are between 0 and 100", BLOCK, "stats",
-        _stats_guarded("amf.notice", ("violations",),
+        _stats_guarded(_AMF_NOTICE, ("violations",),
                        "SELECT (SELECT count(*) FROM amf.crossing WHERE pct_capital NOT BETWEEN 0 "
                        "AND 100 OR pct_votes NOT BETWEEN 0 AND 100) + (SELECT count(*) FROM "
                        "amf.holding WHERE pct_capital NOT BETWEEN 0 AND 100 OR pct_votes NOT "
@@ -1031,7 +1035,7 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "stats.amf_text_present", STATS,
         "Every kept AMF notice has its text", BLOCK, "stats",
-        _stats_guarded("amf.notice", ("violations",),
+        _stats_guarded(_AMF_NOTICE, ("violations",),
                        "SELECT count(*) AS violations FROM amf.notice n WHERE coalesce(n.text, "
                        "'') = '' AND EXISTS (SELECT 1 FROM amf.document d WHERE d.notice_id = "
                        "n.notice_id AND d.bytes > 0)"),
@@ -1042,7 +1046,7 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "stats.amf_years_complete", STATS,
         "Each loaded year holds its AMF notices", WARN, "stats",
-        _stats_guarded("amf.notice", ("violations",),
+        _stats_guarded(_AMF_NOTICE, ("violations",),
                        "SELECT count(*) AS violations FROM (SELECT index_year FROM amf.notice "
                        "WHERE index_year BETWEEN 2006 AND extract(year FROM now())::int - 1 "
                        "GROUP BY index_year HAVING count(*) < 500) thin"),
