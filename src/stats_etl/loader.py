@@ -317,19 +317,10 @@ class EurostatLoader:
 def _new_source(name: str):
     """The client for a catalog row's `source`; None when there is none.
     Looked up at call time, so tests can replace a client class."""
-    if name == "eurostat":
-        return EurostatSource()
-    if name == "wid":
-        return WidSource()
-    if name == "ecb":
-        return EcbSource()
-    if name == "oecd":
-        return OecdSource()
-    if name == "taxobs":
-        return TaxObsSource()
-    if name == "undp":
-        return UndpSource()
-    return None
+    clients = {"eurostat": EurostatSource, "wid": WidSource, "ecb": EcbSource,
+               "oecd": OecdSource, "taxobs": TaxObsSource, "undp": UndpSource}
+    client = clients.get(name)
+    return client() if client is not None else None
 
 
 class _Loaders:
