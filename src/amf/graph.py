@@ -123,7 +123,7 @@ _COMPANY_WORD = re.compile(
     r"Caisse|Banque|Bank|Assurances?|Mutuelle|Finance|Financi[eè]re|Compagnie|Société|Trust|"
     r"Foundation|Fondation|Associés|Equity|Ventures|Industries|International|Corporation|Corp\.?|"
     r"Company|Co\.|FCP|FCPE|FCPI|FCPR|SICAV|SGP|AMF?)\b", re.I)
-_FRAGMENT = re.compile(r"^(?:[a-zà-ÿ]|\d)")         # "agissant …", "de droit …", "20 …"
+_FRAGMENT = re.compile(r"^[a-zà-ÿ\d]")         # "agissant …", "de droit …", "20 …"
 _SEVERAL = re.compile(r"\s(?:et|and|&)\s+(?:M\.|Mme|ses|son|sa|les|la|le)\b|\bconcert\b|"
                       r"\bmembres\b|\bfamill|\bindivision\b", re.I)
 
