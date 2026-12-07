@@ -226,6 +226,17 @@ esefFacts:
   # A first load of ~22k reports is ~10M facts; later runs take only new reports.
   deadlineSeconds: 21600
 
+# AMF threshold-crossing notices (src/etl/load_amf_notices.py, gitops#823):
+# daily, the last 45 days; files kept once under /edgar-data/amf for every
+# environment. A backfill is a one-off Job with --years 2006-2026 (about
+# 23,000 PDFs at one request every 2 s: ~14 h; resumable, nothing fetched twice).
+amfNotices:
+  enabled: false
+  schedule: "40 6 * * *"
+  suspended: false
+  args: []                  # e.g. ["--years", "2025-2026", "--no-fetch"] for a slice
+  deadlineSeconds: 7200
+
 osmPlaces:
   enabled: false
   schedule: "0 1 3 * *"     # monthly, the 3rd at 01:00 UTC

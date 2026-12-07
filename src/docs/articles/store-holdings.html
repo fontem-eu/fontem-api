@@ -1,0 +1,69 @@
+<h1>Who holds French listed companies (AMF notices, SQL)</h1>
+<p>Every notice the French market authority (AMF) publishes when a holder
+crosses 5, 10, 15, 20, 25, 30, 33⅓, 50, 66⅔, 90 or 95% of a listed company's
+capital or votes, since 2006, in the statistics warehouse, read with SQL (the
+<code>sql</code> language). Write the <code>amf.</code> prefix. Credit
+"©Autorité des marchés financiers – droits réservés".</p>
+<h2>Tables</h2>
+<ul>
+  <li><code>amf.notice</code> — one per notice: <code>numero</code>,
+  <code>notice_date</code>, <code>kind</code> (crossing, intent, exemption,
+  pact, correction, other), <code>isin</code> and <code>issuer</code> (the
+  company), <code>declarant</code> with <code>declarant_form</code> and
+  <code>declarant_address</code>, <code>received</code>, <code>cause</code>,
+  <code>intent</code> (the declaration of intent), <code>base_shares</code>
+  and <code>base_votes</code> (the company's capital), <code>text</code> (the
+  whole notice), <code>parse_status</code></li>
+  <li><code>amf.crossing</code> — each crossing: <code>holder</code>,
+  <code>direction</code> (up, down), <code>crossing_date</code>, <code>thresholds</code>,
+  <code>applies_to</code> (capital, votes, both), <code>mode</code>, and the
+  holding after it: <code>shares</code>, <code>votes</code>,
+  <code>pct_capital</code>, <code>pct_votes</code></li>
+  <li><code>amf.position</code> — a concert's table, holder by holder:
+  <code>holder</code>, <code>footnotes</code> (the notes its name points
+  to), the four figures, <code>is_total</code></li>
+  <li><code>amf.holding</code> (holdings stated without a crossing),
+  <code>amf.footnote</code> (<code>num</code>, <code>text</code>: who
+  controls whom), <code>amf.notice_company</code>, <code>amf.document</code>.
+  All join on <code>notice_id</code>.</li>
+</ul>
+<h2>A company's holders, newest first</h2>
+<pre><code>SELECT n.notice_date, n.numero, p.holder, p.pct_capital, p.pct_votes
+FROM amf.position p JOIN amf.notice n USING (notice_id)
+WHERE n.isin = 'FR0000121014' AND NOT p.is_total
+ORDER BY n.notice_date DESC, p.row_no
+LIMIT 50</code></pre>
+<h2>A company's crossings</h2>
+<pre><code>SELECT n.notice_date, n.declarant, c.direction, c.thresholds,
+       c.applies_to, c.pct_capital, c.pct_votes
+FROM amf.crossing c JOIN amf.notice n USING (notice_id)
+WHERE n.isin = 'FR0000121014'
+ORDER BY n.notice_date, c.seq</code></pre>
+<h2>Where a holder crossed thresholds</h2>
+<pre><code>SELECT n.notice_date, n.issuer, n.isin, c.direction, c.thresholds,
+       c.pct_capital
+FROM amf.crossing c JOIN amf.notice n USING (notice_id)
+WHERE c.holder ILIKE '%agache%'
+ORDER BY n.notice_date</code></pre>
+<h2>Who controls whom</h2>
+<pre><code>SELECT n.notice_date, n.numero, f.num, f.text
+FROM amf.footnote f JOIN amf.notice n USING (notice_id)
+WHERE n.isin = 'FR0000121014' AND f.text ILIKE '%contrôl%'
+ORDER BY n.notice_date DESC</code></pre>
+<h2>What the numbers mean</h2>
+<ul>
+  <li>A notice is a snapshot when a threshold is crossed: a holder that
+  stays between two thresholds appears once, and nothing below 5% is
+  declared. The latest notice is the latest known stake.</li>
+  <li>The declarant's word: the AMF does not verify it.</li>
+  <li>Percentages are of capital and of votes; double voting rights make
+  them differ. A table's total line repeats its rows: sum one or the
+  other.</li>
+  <li>In the graph, each holder's latest stake is an <code>OWNS</code> edge
+  (<code>source_dataset</code> amf-bdif, with <code>pct_capital</code>,
+  <code>pct_votes</code>, <code>as_of</code>, <code>notice</code>) from a
+  Company or a Person named with a title to the listed company.</li>
+  <li>Holders are names as written ("Agache", "Famille Arnault"); a family
+  or a concert is a group, not a company. Companies on Euronext Paris and
+  Euronext Growth; ISIN as in the notice's header.</li>
+</ul>

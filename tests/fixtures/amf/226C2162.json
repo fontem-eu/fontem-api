@@ -1,0 +1,52 @@
+{
+ "id": 379422,
+ "titre": null,
+ "numero": "226C2162",
+ "numeroSOIF": null,
+ "numeroConcatene": "226C2162",
+ "domaine": "DOP",
+ "regulateur": "AMF",
+ "roleRegulateur": "Document",
+ "indexYear": 2026,
+ "anneeComptable": null,
+ "marche": null,
+ "instrumentFinancier": null,
+ "sousTypeDocument": null,
+ "langue": "FR",
+ "masque": null,
+ "version": 1,
+ "dateCreation": "2026-11-26T11:54:02.4",
+ "datePublication": "2026-11-26T11:54:03.3947758+01:00",
+ "dateAction": null,
+ "dateMiseEnLigne": "2026-11-26T11:54:02.35",
+ "dateInformation": "2026-11-26T00:00:00",
+ "typesDocument": [
+  "Declarations"
+ ],
+ "typesInformation": [
+  "SPDE"
+ ],
+ "typesOperation": [],
+ "relations": [],
+ "documents": [
+  {
+   "nomFichier": "226C2162.pdf",
+   "numero": null,
+   "accessible": true,
+   "docRegulateur": true,
+   "path": "2026/226C2162/75A2D43839FB1C642B7DA24FA2C21C6D6A48235795FD2E7826EA5FB308B4D11E.pdf",
+   "issuerId": "BdifInterne_sha512",
+   "format": "PDF",
+   "signature": "J82GIK+syL91F4qSaJCIexfsWF+oKm1uKA0FQDlz6dlmz7ObbiIUljfo9KvIIvdqGa10upDMjVIgZulSlDMh9GWsGU8szf19sL97Qi4VT4mozjNjaTc+5aplWEhLG7hc0MqJQ+zzDxvqloHBgI33aiJtojpzBeel3AywAC5ZHJZRnQO2BYlDdvRWX4kBSbZLSFCXDc50ICq0jlaPvRYUvN0/QUKxiMBHrZ7Q8S1fXZbES2O+xhHvpKY3jH4E9XyKmQ6tjpEDoD5HVxEc+emNgQFIKEHr8h54e+/2p46ifKsDcYeiiuVaezGXWil/6f6GelBbgFh9X5euwrPxRsA0FQ==",
+   "dateReception": null,
+   "data": null
+  }
+ ],
+ "societes": [
+  {
+   "jeton": "RS00001689",
+   "raisonSociale": "LVMH MOET HENNESSY-LOUIS VUITTON",
+   "role": "SocieteConcernee"
+  }
+ ]
+}

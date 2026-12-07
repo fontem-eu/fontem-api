@@ -1,0 +1,26 @@
+{{- if .Values.amfNotices.enabled }}
+{{- /*
+src/etl/load_amf_notices.py: the AMF's threshold-crossing notices (BDIF)
+into the stats store's `amf` schema (gitops#823). Daily: a run asks BDIF for
+the last `days` (one or two index pages), fetches only the notices it does
+not keep yet, and loads what changed. The files are kept under
+/edgar-data/amf, the export every environment mounts, so one fetch serves
+all of them. Writes the stats store and that folder, nothing else.
+*/}}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-amf-notices"
+      "schedule"         .Values.amfNotices.schedule
+      "suspend"          (.Values.amfNotices.suspended | default false)
+      "module"           "src.etl.load_amf_notices"
+      "args"             .Values.amfNotices.args
+      "deadlineSeconds"  .Values.amfNotices.deadlineSeconds
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "256Mi"
+      "memLimit"         "768Mi"
+      "extraEnv"         $statsEnv
+      "needsEdgarDataRW" true
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
