@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 from src.amf.text import PAGE_BREAK
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 
 _MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
@@ -286,6 +286,13 @@ def header(lines: list[str], notice: Notice) -> int:
     head = [(i, line.strip()) for i, line in enumerate(lines[:24]) if line.strip()]
     _identity([line for _, line in head], notice)
     title_at = next((i for i, line in head if _TITLE.match(line)), None)
+    if title_at is None:
+        # a title in other words ("Examen de la mise en œuvre éventuelle d'une
+        # offre publique de retrait"): the first line after the date
+        dated = next((n for n, (_, line) in enumerate(head) if re.fullmatch(DATE, line, re.I)),
+                     None)
+        after = head[dated + 1:] if dated is not None else []
+        title_at = next((i for i, line in after if not line.startswith(_DISCLAIMER)), None)
     if title_at is None:
         return 0
     notice.title = lines[title_at].strip()
