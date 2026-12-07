@@ -61,6 +61,17 @@ class ContractDataSource(ABC):
         trusted values only, as every other total on the site."""
 
     @abstractmethod
+    def get_spending_cube(self, since: str, until: str) -> list[dict]:
+        """Contracts published in [since, until) (ISO dates), grouped by
+        buyer country (alpha-3), CPV division (the code's first two
+        characters, '' without one) and the first four characters of the
+        contract's NUTS code ('' without one): ``{country, division,
+        nuts2, contracts, value_eur, with_bids, single}``. Counted once
+        per underlying contract and summed over trusted values, as every
+        other total on the site; ``with_bids`` counts the contracts with a
+        known number of tenders, ``single`` those with exactly one."""
+
+    @abstractmethod
     def get_company_cohesion_grants(
         self, gmr_id: str, limit: int = 50, lang: str | None = None,
     ) -> dict:

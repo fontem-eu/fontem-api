@@ -15,6 +15,7 @@ from .ecb_source import EcbSource
 from .eurostat_source import DatasetMetadata, EurostatSource
 from .oecd_source import OecdSource
 from .taxobs_source import TaxObsSource
+from .undp_source import UndpSource
 from .wid_source import WidSource
 
 logger = logging.getLogger(__name__)
@@ -316,17 +317,10 @@ class EurostatLoader:
 def _new_source(name: str):
     """The client for a catalog row's `source`; None when there is none.
     Looked up at call time, so tests can replace a client class."""
-    if name == "eurostat":
-        return EurostatSource()
-    if name == "wid":
-        return WidSource()
-    if name == "ecb":
-        return EcbSource()
-    if name == "oecd":
-        return OecdSource()
-    if name == "taxobs":
-        return TaxObsSource()
-    return None
+    clients = {"eurostat": EurostatSource, "wid": WidSource, "ecb": EcbSource,
+               "oecd": OecdSource, "taxobs": TaxObsSource, "undp": UndpSource}
+    client = clients.get(name)
+    return client() if client is not None else None
 
 
 class _Loaders:

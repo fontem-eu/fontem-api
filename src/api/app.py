@@ -52,6 +52,7 @@ from src.api.routers.persons import router as persons_router
 from src.api.routers.graph import router as graph_router
 from src.api.routers.geo import router as geo_router
 from src.api.routers.cpv import router as cpv_router
+from src.api.routers.spending import router as spending_router
 from src.api.routers.lobbyists import router as lobbyists_router
 from src.api.routers.countries import router as countries_router
 from src.api.routers.country_events import router as country_events_router
@@ -59,6 +60,7 @@ from src.api.routers.sources import router as sources_router
 from src.api.routers.country_finance import router as country_finance_router
 from src.api.routers.country_ownership import router as country_ownership_router
 from src.api.routers.country_rrf import router as country_rrf_router
+from src.api.routers.country_indicators import router as country_indicators_router
 from src.api.routers.country_wealth import router as country_wealth_router
 from src.api.routers.mentions import router as mentions_router
 from src.api.routers.euro_tracker import router as euro_tracker_router
@@ -174,9 +176,11 @@ app.include_router(persons_router)
 app.include_router(graph_router)
 app.include_router(geo_router)
 app.include_router(cpv_router)
+app.include_router(spending_router)
 app.include_router(lobbyists_router)
 # Before countries_router: its /countries/{code} would otherwise take
 # /countries/wealth for a country code.
+app.include_router(country_indicators_router)
 app.include_router(country_wealth_router)
 app.include_router(country_finance_router)
 app.include_router(countries_router)

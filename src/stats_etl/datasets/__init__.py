@@ -154,6 +154,32 @@ def _taxobs(code: str, label: str, theme: str, citation: str,
     )
 
 
+UNDP_ATTRIBUTION = (
+    "Source: UNDP (United Nations Development Programme), Human Development "
+    "Report Office, https://hdr.undp.org/data-center. Creative Commons "
+    "Attribution 3.0 IGO: credit UNDP wherever these figures are shown.")
+
+
+def _undp(code: str, label: str, notes: str) -> Dataset:
+    """A UNDP Human Development Report dataset (src/stats_etl/undp_source.py):
+    NUTS-0 countries, yearly, refreshed when a report is published (about
+    once a year) by the stats sync."""
+    return Dataset(
+        code=code,
+        label=label,
+        theme="economy",
+        source="undp",
+        source_url="https://hdr.undp.org/data-center/documentation-and-downloads",
+        nuts_levels=[0],
+        dim_ids=[],
+        dim_sizes=[],
+        time_unit="year",
+        update_freq=YEARLY,
+        enabled=True,
+        notes=f"{notes} {UNDP_ATTRIBUTION}",
+    )
+
+
 #: Sources synced by a CronJob of their own (deployment-etl,
 #: cronjob-stats-sources.yaml), so each has an events.etl_run record, a
 #: freshness monitor and a DQ cadence. The stats sync's --all and
@@ -705,6 +731,17 @@ SEED_DATASETS: list[Dataset] = [
                   "national accounts. indicator Capital_tax_rate, "
                   "Labor_tax_rate, Corporate_tax_rate, Total_tax_NDP (all "
                   "taxes over net domestic product)."),
+
+    # ── Human development (NUTS-0, UNDP) ────────────────────────
+    # The countries page's development figure. Each report recomputes the
+    # whole series, so a sync reloads it.
+    _undp("undp_hdi",
+          "Human Development Index (UNDP)",
+          notes="indicator hdi: the Human Development Index, 0 to 1, a "
+                "country's life expectancy, schooling and income per head "
+                "together, every year from 1990; hdi_rank: its rank among "
+                "the countries of the report, for the report's newest year "
+                "only (1 is the highest)."),
 ]
 
 
