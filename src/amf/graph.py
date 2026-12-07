@@ -59,6 +59,10 @@ _DE_DROIT = {
     "suédoise": "SWE", "autrichien": "AUT", "autrichienne": "AUT", "monégasque": "MCO",
     "jersiais": "JEY", "jersiaise": "JEY", "guernesiais": "GGY", "caïmanais": "CYM",
 }
+_DE_DROIT_PLACE = (("iles caïmans", "CYM"), ("îles caïmans", "CYM"), ("jersey", "JEY"),
+                   ("guernesey", "GGY"), ("bermudes", "BMU"), ("delaware", "USA"),
+                   ("luxembourg", "LUX"), ("pays-bas", "NLD"), ("royaume-uni", "GBR"),
+                   ("etats-unis", "USA"), ("états-unis", "USA"), ("suisse", "CHE"))
 _FRENCH_FORM = re.compile(
     r"\b(?:société (?:anonyme|par actions simplifiée|en commandite|civile|à responsabilité "
     r"limitée|européenne)|SAS|SASU|SCA|SARL|SA|SCI|SC|SE|fonds commun de placement|FCP)\b",
@@ -112,7 +116,7 @@ class Stake:  # pylint: disable=too-many-instance-attributes
 def holder_key(name: str) -> str:
     """The same holder written twice ("BlackRock, Inc.", "BlackRock Inc",
     "AGACHE ") -> one key."""
-    return re.sub(r"\s+", " ", re.sub(r"[.,;:'’]", " ", name)).strip().lower()
+    return re.sub(r"\s+", " ", re.sub(r"[,;:'’]", " ", name.replace(".", ""))).strip().lower()
 
 
 _COMPANY_WORD = re.compile(
@@ -155,8 +159,13 @@ def country_of(about: str | None) -> str | None:
     if not about:
         return None
     m = re.search(r"de droit ([a-zéèêïë]+)", about, re.I)
-    if m:
-        return _DE_DROIT.get(m.group(1).lower())
+    if m and m.group(1).lower() in _DE_DROIT:
+        return _DE_DROIT[m.group(1).lower()]
+    low = about.lower()
+    after = low.split("de droit", 1)[1][:40] if "de droit" in low else ""
+    place = next((c for p, c in _DE_DROIT_PLACE if p in after), None)
+    if place or m:
+        return place
     return "FRA" if _FRENCH_FORM.search(about) else None
 
 

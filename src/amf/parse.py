@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 from src.amf.text import PAGE_BREAK
 
-PARSER_VERSION = 3
+PARSER_VERSION = 4
 
 _MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
@@ -264,6 +264,14 @@ def _identity(head: list[str], notice: Notice) -> None:
             notice.date = fr_date(line)
 
 
+def _heading(line: str) -> bool:
+    """A sentence, not a company name: four words or more, mostly lower case
+    ("Examen des conséquences d'une mise en concert …")."""
+    words = line.split()
+    lower = sum(1 for w in words if w[:1].islower())
+    return len(words) >= 4 and lower * 2 > len(words)
+
+
 def _header_line(line: str, notice: Notice) -> None:
     """One header line after the title: a second heading, a reference, the
     issuer or its market."""
@@ -277,6 +285,8 @@ def _header_line(line: str, notice: Notice) -> None:
         notice.title = f"{notice.title} / {line}"        # a second heading
     elif line.startswith("("):
         notice.market = notice.market or line.strip("()")
+    elif notice.issuer is None and _heading(line):
+        notice.title = f"{notice.title} / {line}"        # a heading in other words
     elif notice.issuer is None:
         notice.issuer = line
 
@@ -466,7 +476,11 @@ _DECLARANT = re.compile(
 _FORMS = ("la société en commandite par actions",
           "la société par actions simplifiée unipersonnelle",
           "la société par actions simplifiée", "la société anonyme", "la société européenne",
-          "la société à responsabilité limitée", "la société civile", "la société de droit [^ ]+",
+          "la société à responsabilité limitée", "la société civile",
+          # "de droit des Iles Caïmans", "de droit de Jersey": a capitalised place
+          r"la société de droit (?:des |de l[’']|de la |du |de |d[’'])?"
+          r"(?:(?-i:[A-ZÉÎ])[^ ,]+\s){0,2}(?-i:[A-ZÉÎ])[^ ,]+(?=\s+(?-i:[A-Z0-9]))",
+          "la société de droit [^ ]+",
           "la société", "le fonds commun de placement", "le fonds", "la fondation",
           "l[’']établissement public", "la caisse", "le groupe")
 _CAPACITY = re.compile(r"\bagissant (?:pour le compte|en qualité|de concert)", re.I)
@@ -495,9 +509,9 @@ def strip_form(name: str) -> tuple[str | None, str]:
     """('la société anonyme', 'X') from 'la société anonyme X'."""
     for form in _FORMS:
         m = re.match(rf"^{form}\s+", name, re.I)
-        # "la Société Générale": a capital letter after the article makes
-        # the form part of the name
-        if m and not any(c.isupper() for c in name[1:m.end()]):
+        # "la Société Générale": a capital after the article makes the form
+        # part of the name
+        if m and (name[:m.end()].split() + ["x", "x"])[1][:1].islower():
             return name[:m.end()].strip(), name[m.end():]
     return None, name
 
@@ -574,9 +588,10 @@ def _bullet_subject(before: str, notes: dict[int, str]) -> str | None:
     parts = re.split(r"(?:^|\s)[-–•]\s+", re.sub(r"\([^)]*\)", "", before))
     if len(parts) < 2 or re.match(r"Par (?:un |des )?(?:courrier|lettre)", parts[-1].strip()):
         return None      # "1 - Par courrier …": a numbered paragraph, the declarant's own
-    who = re.sub(r"\s+(?:a|ont)(?: déclaré)?(?: avoir)?(?: franchi)?[\s,]*"
-                 r"(?:individuellement|directement|indirectement|de concert|et|,|\s)*$",
-                 "", parts[-1].strip())
+    who = parts[-1].strip()
+    verb = re.search(r"\s(?:a|ont)\s+(?:déclaré|franchi|précisé|informé)", who)
+    if verb:
+        who = who[:verb.start()]
     return _party(who, notes)[0]
 
 
