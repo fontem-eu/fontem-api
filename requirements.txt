@@ -58,6 +58,9 @@ pyshacl>=0.27
 psycopg[binary]>=3.1
 # Atlas reads share a few connections per process instead of one per request.
 psycopg-pool>=3.2
+# AMF threshold-crossing notices (src/amf): their PDFs as layout text, so
+# the concert tables read row by row. Pure Python.
+pypdf>=6.0
 # OpenStreetMap extracts (src/osm_etl): libosmium's reader, area assembly
 # and node-location indexes, from a manylinux wheel.
 osmium>=4.3

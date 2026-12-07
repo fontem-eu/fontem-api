@@ -581,13 +581,13 @@ def _sql_schema() -> dict:
                 "FROM information_schema.columns "
                 "WHERE (table_schema = current_schema() "
                 "AND table_name !~ '^(pg_|hypopg_)') "  # drop pg_qualstats/hypopg extension views
-                # Written with their schema: OpenStreetMap places and every
-                # fact of the ESEF reports.
-                "OR table_schema IN ('osm', 'esef') "
+                # Written with their schema: OpenStreetMap places, every
+                # fact of the ESEF reports and the AMF notices.
+                "OR table_schema IN ('osm', 'esef', 'amf') "
                 "ORDER BY table_name, ordinal_position"
             )
             for schema, tname, cname, dtype in cur.fetchall():
-                name = f"{schema}.{tname}" if schema in ("osm", "esef") else tname
+                name = f"{schema}.{tname}" if schema in ("osm", "esef", "amf") else tname
                 tables.setdefault(name, []).append({"name": cname, "type": dtype})
     return {"lang": "sql", "tables": [{"name": t, "columns": c} for t, c in sorted(tables.items())]}
 

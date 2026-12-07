@@ -116,6 +116,22 @@
       ]
     },
     {
+      "id": "store-holdings",
+      "section": "Data stores",
+      "title": "Who holds French listed companies (AMF notices, SQL)",
+      "summary": "Every AMF threshold-crossing notice since 2006: the amf tables, each crossing, concerts holder by holder, who controls whom, declarations of intent, and ready queries.",
+      "tags": [
+        "amf",
+        "shareholders",
+        "ownership",
+        "threshold crossing",
+        "france",
+        "listed companies",
+        "concert",
+        "sql"
+      ]
+    },
+    {
       "id": "store-rdf",
       "section": "Data stores",
       "title": "The RDF store (SPARQL)",
