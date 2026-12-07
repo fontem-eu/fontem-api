@@ -157,7 +157,7 @@ def test_after_expiry_the_held_groups_answer_at_once_while_newer_ones_are_read(c
     monkeypatch.setattr(spending, "_HELD", spending.HeldCube(seconds=0))
     release = threading.Event()
 
-    def read(since, until):
+    def read(_since, _until):
         if client.source.get_spending_cube.call_count == 1:
             return CUBE
         release.wait(5)
@@ -184,7 +184,8 @@ def test_a_new_day_answers_with_the_last_window_until_its_own_is_read(client, mo
     first = client.get("/spending/overview").json()
     # The groups it answers with name the window they were read for.
     assert (first["window"]["since"], first["totals"]["contracts"]) == ("2025-12-07", 226)
-    assert _wait_for(lambda: client.get("/spending/overview").json()["window"]["since"] == "2025-12-08")
+    assert _wait_for(
+        lambda: client.get("/spending/overview").json()["window"]["since"] == "2025-12-08")
     assert client.get("/spending/overview").json()["totals"]["contracts"] == 10
 
 
@@ -192,7 +193,7 @@ def test_a_failed_read_behind_keeps_the_held_groups_and_is_tried_again(client, m
     monkeypatch.setattr(spending, "_HELD", spending.HeldCube(seconds=0))
     answers = iter([CUBE, RuntimeError("neo4j unavailable"), NEWER])
 
-    def read(since, until):
+    def read(_since, _until):
         answer = next(answers)
         if isinstance(answer, Exception):
             raise answer

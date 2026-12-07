@@ -102,7 +102,8 @@ class HeldCube:
 
     def _read_behind(self, window_now: tuple[str, str],
                      read: Callable[[str, str], list[dict]]) -> None:
-        if not self._reading.acquire(blocking=False):
+        # Not a `with`: the thread below releases the lock when its read ends.
+        if not self._reading.acquire(blocking=False):  # pylint: disable=consider-using-with
             return  # one is already under way
 
         def run() -> None:
