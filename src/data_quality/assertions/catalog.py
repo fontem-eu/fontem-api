@@ -81,6 +81,21 @@ def _esef_guarded(column: str, inner: str) -> str:
             f"[1]::text::bigint END AS {column}")
 
 
+#: load_amf_notices creates it on its first run (src/amf/store.py).
+_AMF_NOTICE = "amf.notice"
+
+
+def _stats_guarded(table: str, columns: tuple[str, ...], inner: str) -> str:
+    """As _esef_guarded, for any stats-store schema a loader creates on its
+    first run, and with several columns: ``inner`` runs once, only when
+    ``table`` exists; each column reads 0 where it does not."""
+    picks = ", ".join(
+        f"CASE WHEN x IS NULL THEN 0 ELSE (xpath('/row/{c}/text()', x))[1]::text::bigint END "
+        f"AS {c}" for c in columns)
+    return (f"SELECT {picks} FROM (SELECT CASE WHEN to_regclass('{table}') IS NULL THEN NULL "
+            f"ELSE query_to_xml($q${inner}$q$, false, true, '') END AS x) guarded")
+
+
 def zero_violations(label: str = "violations", total_key: str | None = None) -> Evaluator:
     """OK when row['violations'] == 0."""
     def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
@@ -372,6 +387,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-register-lv": 912,
     "etl-source-catalogue": 30,
     "etl-esef-facts": 192,            # weekly, the day after the fetcher
+    "etl-amf-notices": 30,            # daily
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -988,6 +1004,55 @@ ASSERTIONS: list[Assertion] = [
         "France is the slice every environment loads (fontem-shared holds only it). "
         "The kept reports held 1,091 French ones when this was added (2026-12-05), about "
         "five years of ~250 filers. Far below: files not written or not loaded.",
+    ),
+
+    # ---- AMF threshold-crossing notices (load_amf_notices; 2026-12-07) -------
+    Assertion(
+        "stats.amf_crossings_read", STATS,
+        "AMF crossing notices are read in full", WARN, "stats",
+        _stats_guarded(_AMF_NOTICE, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE parse_status = 'full') AS covered, "
+                       "count(*) AS total FROM amf.notice WHERE kind = 'crossing'"),
+        min_coverage(0.85, "crossing notices read in full (issuer, declarant and a figure)"),
+        "The parser reads the AMF's template; a notice it cannot read keeps its text but "
+        "gives no holder or figure. 40 of 45 sampled notices across 2006-2026 read in full "
+        "(gitops#823). A drop means the template changed.",
+    ),
+    Assertion(
+        "stats.amf_percentages_in_range", STATS,
+        "AMF percentages are between 0 and 100", BLOCK, "stats",
+        _stats_guarded(_AMF_NOTICE, ("violations",),
+                       "SELECT (SELECT count(*) FROM amf.crossing WHERE pct_capital NOT BETWEEN 0 "
+                       "AND 100 OR pct_votes NOT BETWEEN 0 AND 100) + (SELECT count(*) FROM "
+                       "amf.holding WHERE pct_capital NOT BETWEEN 0 AND 100 OR pct_votes NOT "
+                       "BETWEEN 0 AND 100) + (SELECT count(*) FROM amf.position WHERE "
+                       "pct_capital NOT BETWEEN 0 AND 100 OR pct_votes NOT BETWEEN 0 AND 100) "
+                       "AS violations"),
+        zero_violations("percentages outside 0..100"),
+        "A percentage of capital or votes above 100 is a misread figure (a share count "
+        "read as a percentage); the parser takes columns by the table's header.",
+    ),
+    Assertion(
+        "stats.amf_text_present", STATS,
+        "Every kept AMF notice has its text", BLOCK, "stats",
+        _stats_guarded(_AMF_NOTICE, ("violations",),
+                       "SELECT count(*) AS violations FROM amf.notice n WHERE coalesce(n.text, "
+                       "'') = '' AND EXISTS (SELECT 1 FROM amf.document d WHERE d.notice_id = "
+                       "n.notice_id AND d.bytes > 0)"),
+        zero_violations("notices with a kept document but no text"),
+        "The text is what the notice is read from and what SQL searches; a kept PDF that "
+        "gave no text is a scanned or broken document to look at.",
+    ),
+    Assertion(
+        "stats.amf_years_complete", STATS,
+        "Each loaded year holds its AMF notices", WARN, "stats",
+        _stats_guarded(_AMF_NOTICE, ("violations",),
+                       "SELECT count(*) AS violations FROM (SELECT index_year FROM amf.notice "
+                       "WHERE index_year BETWEEN 2006 AND extract(year FROM now())::int - 1 "
+                       "GROUP BY index_year HAVING count(*) < 500) thin"),
+        zero_violations("full years with fewer than 500 notices"),
+        "BDIF holds 800 to 1,600 threshold notices a year from 2006 (gitops#823). A loaded "
+        "year far below that was cut short (a fetch that stopped, a window too narrow).",
     ),
 
     Assertion(
