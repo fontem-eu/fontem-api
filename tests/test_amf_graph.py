@@ -175,3 +175,14 @@ def test_an_isin_listed_twice_prefers_the_company_with_an_lei():
                            {"isin": "FR1", "gid": "b", "has_lei": True},
                            {"isin": "FR2", "gid": "c", "has_lei": False}])
     assert graph.isins_in_graph(session, ["FR1", "FR2"]) == {"FR1": "b", "FR2": "c"}
+
+
+def test_an_unnamed_issuer_the_graph_does_not_list_waits():
+    """No listing and no name in the notice: nothing is resolved or minted,
+    and the stake is not remembered, so the next run tries again."""
+    stake = graph.latest_stakes([("FR0010481960", None, "Agache", "société", 1.0, 1.0, 5.0, 5.0,
+                                  "2026-11-19", "226C2107", 9, "crossing")])
+    fake, state = FakeSinks(), MemoryState()
+    out = graph.run(stake, state, fake.sinks())
+    assert (out["emitted"], out["issuers_unknown"]) == (0, 1) and not fake.events
+    assert graph.run(stake, state, FakeSinks().sinks())["unchanged"] == 0

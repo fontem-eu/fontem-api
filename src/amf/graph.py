@@ -307,6 +307,7 @@ class _Run:
         self.issuers: dict[str, str] = {}
         self.holders: dict[str, str] = {}
         self.out = {"emitted": 0, "unchanged": 0, "issuers_listed": 0, "issuers_minted": 0,
+                    "issuers_unknown": 0,
                     "holders_found": 0, "holders_minted": 0, "persons": 0}
 
     def listed(self, stakes: list[Stake]) -> None:
@@ -325,9 +326,14 @@ class _Run:
             self.out[found_counter] += 1
         return gid
 
-    def issuer(self, stake: Stake) -> str:
-        """The issuer's id: listed, resolved, or minted."""
+    def issuer(self, stake: Stake) -> str | None:
+        """The issuer's id: listed, resolved, or minted; None for one the
+        graph does not list and the notice does not name (tried again next
+        run, as the stake is not remembered)."""
         if stake.isin not in self.issuers:
+            if not stake.issuer:
+                self.out["issuers_unknown"] += 1
+                return None
             self.issuers[stake.isin] = self._company(issuer_org(stake), "issuers_minted", None)
         return self.issuers[stake.isin]
 
@@ -346,10 +352,13 @@ class _Run:
                                               "holders_found")
         return self.holders[key]
 
-    def edge(self, stake: Stake) -> str:
-        """Emit the stake's edge; returns the holder's id."""
+    def edge(self, stake: Stake) -> str | None:
+        """Emit the stake's edge; returns the holder's id (None: not emitted)."""
+        issuer = self.issuer(stake)
+        if issuer is None:
+            return None
         hid = self.holder(stake)
-        self.sinks.emit("UpsertRelationship", *edge_event(stake, hid, self.issuer(stake)))
+        self.sinks.emit("UpsertRelationship", *edge_event(stake, hid, issuer))
         self.out["emitted"] += 1
         return hid
 
@@ -366,9 +375,9 @@ def run(stakes: list[Stake], state, sinks: Sinks, batch: int = 500) -> dict[str,
         work.out["unchanged"] += len(todo.unchanged)
         emit_now = [s for s in chunk if s.key not in todo.unchanged]
         work.listed(emit_now)
-        remembered = [(s.key, s.digest(), work.edge(s)) for s in emit_now]
+        emitted = [(s, work.edge(s)) for s in emit_now]
         sinks.checkpoint()
-        state.remember(DATASET, "stake", remembered)
+        state.remember(DATASET, "stake", [(s.key, s.digest(), hid) for s, hid in emitted if hid])
     return {"stakes": len(stakes), **work.out}
 
 

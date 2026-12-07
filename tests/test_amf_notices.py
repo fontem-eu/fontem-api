@@ -173,6 +173,20 @@ def test_a_capitalised_form_is_part_of_the_name():
     assert (n.declarant, n.declarant_form) == ("Société Générale", None)
 
 
+def test_a_title_in_other_words():
+    """226C2107: no "Déclaration…": the title is the line after the date,
+    and the issuer the one after it."""
+    text = ("      226C2107\n      FR0010481960-EX06\n" + " " * 60 + "19 novembre 2026\n\n"
+            "      Examen de la mise en œuvre éventuelle d’une offre publique de retrait\n"
+            "                    (article 236-6 du règlement général)\n\n"
+            "                                  ARGAN\n\n"
+            "                             (Euronext Paris)\n\n"
+            "Par courrier reçu le 18 novembre 2026, la société X a informé l’AMF.\n")
+    n = parse(text)
+    assert n.title.startswith("Examen de la mise en œuvre")
+    assert (n.issuer, n.market, n.isin) == ("ARGAN", "Euronext Paris", "FR0010481960")
+
+
 @pytest.mark.parametrize("numero", [p.stem for p in sorted(FIXTURES.glob("*.txt"))])
 def test_every_percentage_read_is_in_the_notice(numero):
     """No figure is invented: each percentage read appears as written."""
