@@ -21,8 +21,12 @@ picture; ``known_value_eur`` says how much of it they cover.
 """
 from __future__ import annotations
 
+import logging
 import re
+import threading
+import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Iterable
 
@@ -33,7 +37,6 @@ from src.analysis.contract_data_source import ContractDataSource
 from src.api.agent_tools import agent_tool
 from src.api.lang import safe_lang
 from src.api.routers.cpv import divisions_by_lang
-from src.api.ttl_cache import KeyedStore
 from src.data import nuts_gazetteer
 
 router = APIRouter(prefix="/spending", tags=["spending"])
@@ -47,11 +50,76 @@ COUNTRY_TOP = 8
 #: The fewest contracts with a known bid count a single-bid share is given for.
 MIN_BIDS_SAMPLE = 20
 
-#: The groups, per window: they change as the day's notices land, and a
-#: day late is still this year's picture. One computation per window at a
-#: time (KeyedStore), so a cold cache costs one read, not one per visitor.
-_CUBE = KeyedStore(maxsize=4)
+#: How long the groups are fresh: they change as the day's notices land,
+#: and a few hours late is still this year's picture.
 _CUBE_SECONDS = 6 * 3600
+
+logger = logging.getLogger(__name__)
+
+
+class HeldCube:
+    """The groups last read, and at most one read behind them.
+
+    The read takes 4.5 s on prod with Neo4j warm and 16 s cold (2026-12-07,
+    569k contracts once Portugal's register was in). Held per window, a
+    visitor after each expiry, and the first after midnight, waited that
+    long. Now only a process's very first request waits; afterwards the
+    last groups read answer at once, with the window they were read for,
+    while a newer read runs behind them. A read that fails behind keeps
+    the groups held and is tried again on the next request.
+    """
+
+    def __init__(self, seconds: float = _CUBE_SECONDS) -> None:
+        self.seconds = seconds
+        self._lock = threading.Lock()
+        self._reading = threading.Lock()
+        self._entry: tuple[tuple[str, str], float, list[dict]] | None = None
+
+    def get(self, window_now: tuple[str, str],
+            read: Callable[[str, str], list[dict]]) -> tuple[tuple[str, str], list[dict]]:
+        """``(window, groups)``: fresh ones, else the last held (a newer read
+        started behind them), else a first read, waited for."""
+        with self._lock:
+            entry = self._entry
+        if entry is not None:
+            held_window, at, cube = entry
+            if held_window != window_now or time.monotonic() - at >= self.seconds:
+                self._read_behind(window_now, read)
+            return held_window, cube
+        with self._reading:
+            with self._lock:
+                entry = self._entry
+            if entry is not None:
+                return entry[0], entry[2]
+            return window_now, self._read(window_now, read)
+
+    def _read(self, window_now: tuple[str, str],
+              read: Callable[[str, str], list[dict]]) -> list[dict]:
+        cube = read(*window_now)
+        with self._lock:
+            self._entry = (window_now, time.monotonic(), cube)
+        return cube
+
+    def _read_behind(self, window_now: tuple[str, str],
+                     read: Callable[[str, str], list[dict]]) -> None:
+        # Not a `with`: the thread below releases the lock when its read ends.
+        if not self._reading.acquire(blocking=False):  # pylint: disable=consider-using-with
+            return  # one is already under way
+
+        def run() -> None:
+            try:
+                self._read(window_now, read)
+            # A read behind the answer has no caller to fail to: whatever
+            # went wrong, the held groups stay and the next request retries.
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("spending overview: the read behind failed", exc_info=True)
+            finally:
+                self._reading.release()
+
+        threading.Thread(target=run, name="spending-cube", daemon=True).start()
+
+
+_HELD = HeldCube()
 
 _COUNTRY = re.compile(r"^[A-Z]{3}$")
 _DIVISION = re.compile(r"^\d{2}$")
@@ -183,9 +251,7 @@ def spending_overview(
         country = country.upper()
         if not _COUNTRY.match(country):
             raise HTTPException(status_code=422, detail="country must be ISO alpha-3")
-    since, until = window()
-    cube = _CUBE.get_or_compute((since, until), _CUBE_SECONDS,
-                                lambda: source.get_spending_cube(since, until))
+    (since, until), cube = _HELD.get(window(), source.get_spending_cube)
     body = overview(cube, country, sector_names=_sector_names(lang),
                     region_names=_region_names(lang))
     response.headers["Cache-Control"] = "public, max-age=1800"
