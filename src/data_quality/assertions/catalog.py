@@ -1066,7 +1066,7 @@ ASSERTIONS: list[Assertion] = [
         "percentage outside 0..100 is a misread figure that reached the graph.",
     ),
     Assertion(
-        "refs.amf_owns_listed_issuer", REFS,
+        "coverage.amf_owns_listed_issuer", COVERAGE,
         "AMF OWNS edges point at listed companies", WARN, "cypher",
         "MATCH ()-[r:OWNS]->(c:Company) WHERE r.source_dataset = 'amf-bdif' "
         "RETURN count(r) AS total, "
