@@ -147,6 +147,7 @@ loaded:
   ecb: {source_id: ecb, scope: eu, status: loaded}
   stats_oecd: {source_id: oecd-tax-revenue, scope: worldwide, cronjobs: [etl-oecd-tax-revenue]}
   stats_taxobs: {source_id: eu-tax-observatory, scope: worldwide, cronjobs: [etl-tax-observatory]}
+  stats_undp: {source_id: undp-hdr, scope: worldwide, status: loaded}
   frankfurter: {source_id: frankfurter-rates, scope: worldwide, status: loaded}
   share_prices: {source_id: share-prices, scope: worldwide, cronjobs: [usa-stock-price-fetcher, etl-price-universe]}
   wikidata: {source_id: wikidata, scope: worldwide, status: loaded}
