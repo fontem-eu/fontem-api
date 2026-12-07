@@ -158,26 +158,29 @@ def _at(year: str) -> datetime:
     return datetime(int(year), 1, 1, tzinfo=timezone.utc)
 
 
+def _row_observations(geo: str, row: dict[str, str],
+                      columns: dict[str, tuple[str, str]]) -> Iterator[Observation]:
+    """One country's cells as observations: ``columns`` maps a column to
+    its (indicator, year); an empty cell is no observation."""
+    for column, (indicator, year) in columns.items():
+        value = (row.get(column) or "").strip()
+        if value in ("", "..", "NA"):
+            continue
+        yield Observation(time=_at(year), geo_code=geo,
+                          dimensions={"indicator": indicator}, value=float(value))
+
+
 def parse_csv(text: str) -> Iterator[Observation]:
     """The report's HDI and newest rank as observations, for the countries
     the store keys. A file without ``iso3`` or any ``hdi_<year>`` column
     fails loudly."""
     reader = csv.DictReader(io.StringIO(text))
     fields = reader.fieldnames or []
-    years = {c: m.group(1) for c in fields if (m := _HDI_YEAR.match(c))}
-    ranks = {c: m.group(1) for c in fields if (m := _RANK_YEAR.match(c))}
-    if "iso3" not in fields or not years:
+    columns = {c: ("hdi", m.group(1)) for c in fields if (m := _HDI_YEAR.match(c))}
+    if "iso3" not in fields or not columns:
         raise ValueError("the HDR file lacks iso3 or hdi_<year> columns")
+    columns.update({c: ("hdi_rank", m.group(1)) for c in fields if (m := _RANK_YEAR.match(c))})
     for row in reader:
         geo = store_code(row["iso3"]) if len(row["iso3"] or "") == 3 else None
-        if geo is None:
-            continue
-        for column, year in [*years.items(), *ranks.items()]:
-            value = (row.get(column) or "").strip()
-            if value in ("", "..", "NA"):
-                continue
-            yield Observation(
-                time=_at(year), geo_code=geo,
-                dimensions={"indicator": "hdi_rank" if column in ranks else "hdi"},
-                value=float(value),
-            )
+        if geo is not None:
+            yield from _row_observations(geo, row, columns)
