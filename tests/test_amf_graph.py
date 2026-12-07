@@ -36,12 +36,16 @@ def test_holders_are_typed_with_few_false_links(raw, about, expected):
 
 
 def test_one_holder_written_two_ways_is_one_key():
-    """'BlackRock, Inc.' and 'BlackRock Inc' are the same node."""
+    """'BlackRock, Inc.' and 'BlackRock Inc', 'J.P. Morgan' and 'JP Morgan',
+    are the same node."""
     assert graph.holder_key("BlackRock, Inc.") == graph.holder_key("BlackRock Inc")
+    assert graph.holder_key("J.P. Morgan Chase & Co") == graph.holder_key("JP Morgan Chase & Co")
 
 
 @pytest.mark.parametrize("about,country", [
     ("la société de droit suisse UBS Group AG", "CHE"),
+    ("la société de droit des Iles Caïmans JD.com, Inc.", "CYM"),
+    ("société de droit de l’Etat du Delaware", "USA"),
     ("Société de droit luxembourgeois contrôlée par M. X", "LUX"),
     ("Société anonyme contrôlée par Agache SCA", "FRA"),
     ("41 avenue Montaigne, 75008 Paris", None),

@@ -187,6 +187,39 @@ def test_a_title_in_other_words():
     assert (n.issuer, n.market, n.isin) == ("ARGAN", "Euronext Paris", "FR0010481960")
 
 
+def test_a_bullet_subject_ends_at_its_verb():
+    """226C2260: "- EDF Holding3 a déclaré, avoir franchi …" is EDF Holding."""
+    text = ("226C2260\nFR0000031023-FS1\n2 décembre 2026\n"
+            "Déclaration de franchissement de seuils (article L. 233-7 du code de commerce)\n"
+            "ELECTRICITE DE STRASBOURG\n(Euronext Paris)\n"
+            "Par courrier reçu le 1er décembre 2026, l’Autorité des marchés financiers a été "
+            "destinataire des déclarations suivantes :\n"
+            "- la société EDF Holding3 a déclaré, avoir franchi individuellement en hausse, le 1er "
+            "décembre 2026, les seuils de 50% du capital et des droits de vote de la société "
+            "ELECTRICITE DE STRASBOURG et détenir 3 700 000 actions, soit 51,68% du capital et "
+            "des droits de vote de cette société ;\n"
+            "________\n1 Note.\n2 Note.\n3 Société anonyme détenue par EDF.\n")
+    [c] = parse(text).crossings
+    assert (c.holder, c.pct_capital) == ("EDF Holding", 51.68)
+
+
+def test_a_place_in_the_form_is_not_the_name():
+    """"la société de droit des Iles Caïmans JD.com, Inc." is JD.com, Inc."""
+    from src.amf.parse import strip_form  # pylint: disable=import-outside-toplevel
+    assert strip_form("la société de droit des Iles Caïmans JD.com, Inc.")[1] == "JD.com, Inc."
+    assert strip_form("la société de droit suisse UBS Group AG")[1] == "UBS Group AG"
+
+
+def test_a_heading_in_other_words_is_not_the_issuer():
+    """A second heading worded as a sentence stays in the title."""
+    text = ("226C2177\nFR0013451333-DER5\n3 novembre 2026\n"
+            "Déclaration de franchissement de seuils\n"
+            "Examen des conséquences d’une mise en concert et constat de non-lieu à l’obligation\n"
+            "FDJ UNITED\n(Euronext Paris)\nPar courrier reçu le 1er novembre 2026, X a déclaré.\n")
+    n = parse(text)
+    assert n.issuer == "FDJ UNITED" and "Examen des conséquences" in n.title
+
+
 @pytest.mark.parametrize("numero", [p.stem for p in sorted(FIXTURES.glob("*.txt"))])
 def test_every_percentage_read_is_in_the_notice(numero):
     """No figure is invented: each percentage read appears as written."""
