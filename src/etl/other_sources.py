@@ -137,6 +137,31 @@ OTHER_SOURCES: tuple[DataDescription, ...] = (
         ),
     ),
     DataDescription(
+        producer="stats_undp",
+        label="Human Development Index (UNDP)",
+        theme="statistics",
+        summary=("How developed each country is in health, schooling and "
+                 "income per head, as one index from 0 to 1, since 1990."),
+        update_freq="daily check, a new report about once a year",
+        use=(
+            "The development figure on the countries page: the Human "
+            "Development Report's composite-indices file, read into the "
+            "statistics database by the statistics sync for the European "
+            "countries the store keys."
+        ),
+        references=(
+            {
+                "name": "Human Development Report: composite indices time series",
+                "publisher": ("United Nations Development Programme (UNDP), "
+                              "Human Development Report Office"),
+                "url": "https://hdr.undp.org/data-center/documentation-and-downloads",
+                "licence": "Creative Commons Attribution 3.0 IGO (CC BY 3.0 IGO)",
+                "licence_url": "https://creativecommons.org/licenses/by/3.0/igo/",
+                "citation": "Source: UNDP, Human Development Report.",
+            },
+        ),
+    ),
+    DataDescription(
         producer="stats_taxobs",
         label="Tax Havens and Effective Tax Rates (EU Tax Observatory)",
         theme="statistics",

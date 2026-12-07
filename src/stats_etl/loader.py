@@ -15,6 +15,7 @@ from .ecb_source import EcbSource
 from .eurostat_source import DatasetMetadata, EurostatSource
 from .oecd_source import OecdSource
 from .taxobs_source import TaxObsSource
+from .undp_source import UndpSource
 from .wid_source import WidSource
 
 logger = logging.getLogger(__name__)
@@ -326,6 +327,8 @@ def _new_source(name: str):
         return OecdSource()
     if name == "taxobs":
         return TaxObsSource()
+    if name == "undp":
+        return UndpSource()
     return None
 
 

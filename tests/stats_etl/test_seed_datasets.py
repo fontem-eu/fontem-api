@@ -7,6 +7,7 @@ from src.stats_etl.datasets import HEADLINES, OWN_JOB_SOURCES, SEED_DATASETS, fi
 from src.stats_etl.ecb_source import ECB_DATASETS
 from src.stats_etl.oecd_source import OECD_DATASETS
 from src.stats_etl.taxobs_source import TAXOBS_DATASETS
+from src.stats_etl.undp_source import UNDP_DATASETS
 from src.stats_etl.wid_source import WID_DATASETS
 
 
@@ -40,7 +41,7 @@ def test_every_seed_has_nuts_levels():
 
 def test_every_seed_has_a_source_the_loader_has_a_client_for():
     assert {d.source for d in SEED_DATASETS} <= {"eurostat", "wid", "ecb",
-                                                 "oecd", "taxobs"}
+                                                 "oecd", "taxobs", "undp"}
 
 
 def test_public_finance_inputs_are_country_level_seeds():
@@ -62,6 +63,14 @@ def test_oecd_and_tax_observatory_seeds_match_their_sources_and_credit_them():
     for d in taxobs:
         assert "EU Tax Observatory" in (d.notes or "") and d.nuts_levels == [0]
 
+
+
+def test_undp_seeds_match_the_source_and_credit_it():
+    undp = [d for d in SEED_DATASETS if d.source == "undp"]
+    assert {d.code for d in undp} == set(UNDP_DATASETS)
+    for d in undp:
+        assert "Source: UNDP" in (d.notes or "") and "3.0 IGO" in (d.notes or "")
+        assert d.nuts_levels == [0]
 
 def test_every_source_with_its_own_job_has_seeds_and_a_job_name():
     sources = {d.source for d in SEED_DATASETS}
