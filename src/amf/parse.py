@@ -19,13 +19,16 @@ kept notices.
 """
 from __future__ import annotations
 
+# pylint: disable=too-many-lines  # one template, read in one place
+
+import datetime
 import re
 import unicodedata
 from dataclasses import dataclass, field
 
 from src.amf.text import PAGE_BREAK
 
-PARSER_VERSION = 5
+PARSER_VERSION = 6
 
 _MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
@@ -130,14 +133,18 @@ class Notice:  # pylint: disable=too-many-instance-attributes
 
 
 def fr_date(text: str | None) -> str | None:
-    """'1er décembre 2026' -> '2026-12-01'."""
+    """'1er décembre 2026' -> '2026-12-01'; None for a date that does not
+    exist ("29 février 2007", "31 juin 2018": typos in the notices)."""
     if not text:
         return None
     m = re.match(r"(1er|\d{1,2})\s+(\S+)\s+(\d{4})", text.strip())
     if not m or m.group(2).lower() not in MONTH:
         return None
     day = 1 if m.group(1) == "1er" else int(m.group(1))
-    return f"{m.group(3)}-{MONTH[m.group(2).lower()]:02d}-{day:02d}"
+    try:
+        return datetime.date(int(m.group(3)), MONTH[m.group(2).lower()], day).isoformat()
+    except ValueError:
+        return None
 
 
 def number(text: str | None) -> float | None:
@@ -151,6 +158,17 @@ def number(text: str | None) -> float | None:
         return float(raw.replace(",", "."))
     except ValueError:
         return None
+
+
+def possible(key: str, value: float | None) -> float | None:
+    """The figure, or None when it cannot be one: a percentage outside
+    0..100, a count of shares or votes that is negative or not whole (a
+    misread cell: "22 25" for 22,25, "97,489" for 97 489)."""
+    if value is None:
+        return None
+    if key in (PCT_CAPITAL, PCT_VOTES):
+        return value if 0 <= value <= 100 else None
+    return value if value >= 0 and value == int(value) else None
 
 
 def _clean(text: str) -> str:
@@ -347,22 +365,36 @@ def _kind(title: str, suffix: str | None, body: str) -> str:
 
 # ── tables ───────────────────────────────────────────────────────────
 
-_COLUMN_WORDS = (("pct_both", r"%\s*(?:du\s*)?capital\s*et\s*(?:des\s*)?droits\s*de\s*vote"),
-                 ("both", r"actions\s*et\s*droits\s*de\s*vote"),
-                 (PCT_VOTES, r"%\s*(?:des\s*)?droits\s*de\s*vote|%\s*ddv|%\s*droits"),
+_COLUMN_WORDS = (("pct_both", r"%\s*(?:du\s*|en\s*)?capital\s*et\s*(?:des\s*|en\s*)?"
+                              r"droits\s*de\s*vote"),
+                 ("both", r"actions\s*et\s*(?:de\s*|des\s*)?droits\s*de\s*vote"),
+                 (PCT_VOTES, r"%\s*(?:des\s*)?droits|%\s*ddv"),
                  (VOTES, r"droits\s*de\s*vote|ddv"),
-                 (PCT_CAPITAL, r"%\s*(?:du\s*)?capital"),
+                 (PCT_CAPITAL, r"%\s*(?:du\s*|en\s*)?capital|%\s*(?:des\s*)?actions"),
                  (SHARES, _ACTIONS))
-#: What a column fills: a combined column fills two fields.
+_COUNT, _PCT = "count", "pct"
+#: Whether a column holds counts or percentages.
+_KIND = {SHARES: _COUNT, VOTES: _COUNT, "both": _COUNT,
+         PCT_CAPITAL: _PCT, PCT_VOTES: _PCT, "pct_both": _PCT,
+         "skip_count": _COUNT, "skip_pct": _PCT}
+#: What a column fills: a combined column fills two fields; a second votes
+#: column (the extraordinary meeting's, "AGE") fills none.
 _COLUMN_FIELDS = {**{f: (f,) for f in FIGURES}, "both": (SHARES, VOTES),
-                  "pct_both": (PCT_CAPITAL, PCT_VOTES)}
-_FIGURE = re.compile(r"^-?[\d ,.\u00a0\u202f%]+$|^-$|^(?:ns|n\.s\.|nd|n\.d\.|n/a)$", re.I)
+                  "pct_both": (PCT_CAPITAL, PCT_VOTES), "skip_count": (), "skip_pct": ()}
+#: A lone "%" column: the percentage of the column before it.
+_PCT_OF = {SHARES: PCT_CAPITAL, VOTES: PCT_VOTES, "both": "pct_both"}
+_FIGURE = re.compile(r"^-?[\d ,.  %]+$|^-$|^(?:ns|n\.s\.|nd|n\.d\.|n/a)$", re.I)
 _TOTALS = ("total", "sous-total", "sous total")
 _SECTION = re.compile(r"^(situation|avant|après|au \d|à l[’']issue|post|pré)", re.I)
+# "84,06 13 428 025": a percentage run into the next figure by one space
+_RUN_ON = re.compile(r"(?<=\d,\d) (?=\d)|(?<=\d,\d\d) (?=\d)|(?<=\d,\d\d\d) (?=\d)")
+# "779 8069": a count with a footnote mark run into its last group
+_COUNT_MARKED = re.compile(r"\d{1,3}(?: \d{3})* \d{4}")
 
 
 def _columns(header_text: str) -> list[str]:
-    """The table's numeric columns, left to right, from its header text."""
+    """The numeric columns one title names, left to right ("Actions % capital"
+    when a gap was lost: two)."""
     found: list[tuple[int, str]] = []
     taken: list[tuple[int, int]] = []
     for name, pattern in _COLUMN_WORDS:
@@ -374,6 +406,124 @@ def _columns(header_text: str) -> list[str]:
     return [name for _, name in sorted(found)]
 
 
+#: A title's word that the next word continues ("% capital et  droits").
+_GOES_ON = ("%", "et", "de", "des", "du", "en", "d’", "d'")
+
+
+def _spans(line: str) -> list[list]:
+    """A line's cells with where they sit: [start, end, text]. Cells are two
+    spaces or more apart and the words of one cell one space apart, except
+    that a "%" or a word like "et" runs on into the next word in lower case
+    across a wider gap ("%  capital", "% capital et  droits de vote")."""
+    spans: list[list] = []
+    for m in re.finditer(r"\S+", line):
+        gap = m.start() - spans[-1][1] if spans else 0
+        if spans and (gap == 1 or (gap <= 3 and m.group()[:1].islower()
+                                   and spans[-1][2].split()[-1].lower() in _GOES_ON)):
+            spans[-1][1], spans[-1][2] = m.end(), f"{spans[-1][2]} {m.group()}"
+        else:
+            spans.append([m.start(), m.end(), m.group()])
+    return spans
+
+
+def _overlap(span: list, other: list) -> int:
+    """How far two spans share columns; negative: the gap between them."""
+    return min(span[1], other[1]) - max(span[0], other[0])
+
+
+def _under(cols: list[list], span: list) -> list | None:
+    """The title a wrapped cell belongs to. A cell that names a column of its
+    own ("Droits de vote") must sit mostly under it; a word that names none
+    ("vote", "théoriques") joins the title it touches or nearly touches."""
+    best = max(cols, key=lambda c: _overlap(c, span), default=None)
+    if best is None:
+        return None
+    shared = _overlap(best, span)
+    if _columns(span[2]):
+        return best if shared * 2 >= span[1] - span[0] else None
+    return best if shared > -5 else None
+
+
+def _titles(head: list[str]) -> list[str]:
+    """The column titles of a header, left to right, by where they sit. A
+    title wraps over lines ("Actions et / certificats / d'investissement"):
+    a cell joins the title it sits under, or starts a title of its own. The
+    order is the cells' place on the page, not their place in the text:
+    "% des droits de vote" on the first line stays right of "% du capital"
+    on the second."""
+    cols = _spans(head[0])
+    numeric = [c[0] for c in cols if _columns(c[2])]
+    left = min(numeric, default=0) - 12        # the holders' names: not titles
+    for line in head[1:]:
+        for span in _spans(line):
+            if span[0] < left:
+                continue
+            best = _under(cols, span)
+            if best is not None:
+                best[0], best[1] = min(best[0], span[0]), max(best[1], span[1])
+                best[2] = f"{best[2]} {span[2]}"
+            else:
+                cols.append(span)
+    return [text for _, _, text in sorted(cols)]
+
+
+def _meetings(title: str) -> list[str]:
+    """"Droits de vote AGO AGE": a title over two columns, one per meeting."""
+    words = title.split()
+    if words[-2:] == ["AGO", "AGE"]:
+        base = " ".join(words[:-2])
+        return [f"{base} AGO", f"{base} AGE"]
+    return [title]
+
+
+def _named(head: list[str]) -> list[tuple[str, str]]:
+    """(column, title) for each numeric column of a header, left to right."""
+    named: list[tuple[str, str]] = []
+    for title in (t for whole in _titles(head) for t in _meetings(whole)):
+        if title.strip() == "%" and named and named[-1][0] in _PCT_OF:
+            named.append((_PCT_OF[named[-1][0]], title))
+        else:
+            named.extend((name, title) for name in _columns(title))
+    return named
+
+
+def _skip(name: str) -> str:
+    return f"skip_{_KIND[name]}"
+
+
+def _table_columns(head: list[str]) -> list[str]:
+    """The table's numeric columns, left to right. A field named twice is
+    read from the one column not marked AGE (the ordinary meeting's votes
+    beside the extraordinary's); a combined column beside a column of votes
+    of its own counts the shares only. Twins without that mark leave the field
+    unread ("affectation des résultats" or not); several columns of shares
+    (ordinary and preference, full ownership, usufruct and bare ownership)
+    leave the whole table unread: each figure may count one kind only."""
+    named = _named(head)
+    names = [name for name, _ in named]
+    # "Actions et droits de / vote" beside a column of votes of its own: the
+    # shares ("% capital et droits de vote" beside "% droits de vote": the capital)
+    for combined, part, own in (("both", SHARES, VOTES), ("pct_both", PCT_CAPITAL, PCT_VOTES)):
+        if own in names:
+            names = [part if name == combined else name for name in names]
+    for key in FIGURES:
+        twins = [i for i, name in enumerate(names) if key in _COLUMN_FIELDS[name]]
+        if len(twins) > 1:
+            names = _one_of(names, twins, [named[i][1] for i in twins], key)
+    return names
+
+
+def _one_of(names: list[str], twins: list[int], titles: list[str], key: str) -> list[str]:
+    """The columns once the twins that fill ``key`` are settled: the one
+    not marked AGE is read, the others skipped; with no such one, all are
+    skipped, and for shares the whole table is."""
+    plain = [i for i, title in zip(twins, titles) if not re.search(r"\bAGE\b", title)]
+    keep = plain[0] if len(plain) == 1 else None
+    if keep is None and key == SHARES:
+        return [_skip(name) for name in names]
+    return [_skip(name) if i in twins and i != keep else name for i, name in enumerate(names)]
+
+
 def _cells(line: str) -> tuple[str, list[str]] | None:
     """A table line as (label, figures): columns are two spaces apart."""
     parts = [p for p in re.split(r"\s{2,}", line.strip()) if p]
@@ -381,7 +531,8 @@ def _cells(line: str) -> tuple[str, list[str]] | None:
         return None
     if not any(ch.isdigit() for ch in "".join(parts[1:])):
         return None
-    return parts[0], parts[1:]
+    figures = [f for part in parts[1:] for f in _RUN_ON.split(part)]
+    return parts[0], figures
 
 
 def _is_table_header(line: str) -> bool:
@@ -398,27 +549,84 @@ def _is_table_header(line: str) -> bool:
 
 @dataclass
 class _Table:
-    """The table being read: its number, columns and current section."""
+    """The table being read: its number, columns and current section, and
+    each row's figures until the table ends and the columns are settled."""
     number: int
     columns: list[str]
     section: str | None = None
     section_date: str | None = None
     rows: int = 0
+    figures: list[tuple[Position, list[str]]] = field(default_factory=list)
 
 
 def _row(table: _Table, label: str, figures: list[str], line: str,
          notes: dict[int, str]) -> Position:
     name, refs = _footnote_marks(label, notes)
-    values: dict[str, float | None] = dict.fromkeys(FIGURES)
-    if len(figures) == len(table.columns):
-        for col, cell in zip(table.columns, figures):
-            for key in _COLUMN_FIELDS[col]:
-                values[key] = number(cell)
     table.rows += 1
-    return Position(table=table.number, row=table.rows, section=table.section,
-                    section_date=table.section_date, holder=name, footnotes=refs,
-                    is_total=name.lower().startswith(_TOTALS),
-                    text=line.strip(), **values)
+    position = Position(table=table.number, row=table.rows, section=table.section,
+                        section_date=table.section_date, holder=name, footnotes=refs,
+                        is_total=name.lower().startswith(_TOTALS), text=line.strip(),
+                        **dict.fromkeys(FIGURES))
+    table.figures.append((position, figures))
+    return position
+
+
+def _cell_kind(cell: str) -> str | None:
+    """count ("1 179 479", "2 213"), pct ("26,23", "32%"), or None ("ns",
+    "0", "40": either)."""
+    text = cell.strip()
+    if text.endswith("%"):
+        return _PCT
+    if re.fullmatch(r"\d{1,3},\d{1,4}", text):
+        return _PCT if (number(text) or 0) <= 100 else None
+    if re.fullmatch(r"\d{1,3}(?:[ .  ]\d{3})+", text) or \
+            (text.isdigit() and int(text) > 100):
+        return _COUNT
+    return None
+
+
+def _settled(columns: list[str], rows: list[list[str]]) -> list[str]:
+    """The columns as the figures read them. A header can name its columns
+    in another order than its figures run ("Actions, Droits de vote, %
+    capital, % droits de vote" over "2 651 889  57,14  3 788 883  64,30"):
+    where most cells of a column are counts and the header says percentage
+    (or the reverse), and the same columns re-ordered agree, the figures
+    win; the header keeps its order among counts and among percentages."""
+    full = [cells for cells in rows if len(cells) == len(columns)]
+    named = [_KIND[c] for c in columns]
+    if not full:
+        return columns
+    data: list[str] = []
+    for i, kind in enumerate(named):
+        kinds = [k for k in (_cell_kind(cells[i]) for cells in full) if k]
+        top = max((_COUNT, _PCT), key=kinds.count)
+        data.append(top if kinds and kinds.count(top) * 3 >= len(kinds) * 2 else kind)
+    if data == named or sorted(data) != sorted(named):
+        return columns
+    counts = [c for c in columns if _KIND[c] == _COUNT]
+    pcts = [c for c in columns if _KIND[c] == _PCT]
+    return [counts.pop(0) if kind == _COUNT else pcts.pop(0) for kind in data]
+
+
+def _value(key: str, cell: str, notes: dict[int, str]) -> float | None:
+    """A cell's figure (``possible``: none for "22 25" or "-4"); a footnote
+    mark run into a count is dropped ("779 8069": 779 806, note 9)."""
+    text = cell.strip()
+    if key in (SHARES, VOTES) and _COUNT_MARKED.fullmatch(text) and int(text[-1]) in notes:
+        text = text[:-1]
+    return possible(key, number(text))
+
+
+def _fill(table: _Table, notes: dict[int, str]) -> None:
+    """Settle the columns against the figures, then give each row its
+    values (none for a row that has more or fewer figures than columns)."""
+    columns = _settled(table.columns, [cells for _, cells in table.figures])
+    for position, cells in table.figures:
+        if len(cells) != len(columns):
+            continue
+        for col, cell in zip(columns, cells):
+            for key in _COLUMN_FIELDS[col]:
+                setattr(position, key, _value(key, cell, notes))
 
 
 def _section(table: _Table, label: str, notes: dict[int, str]) -> None:
@@ -466,6 +674,19 @@ def _wrapped(label: str, following: list[str]) -> bool:
     return len(label) < 60 and len(label.split()) <= 6 and any(_cells(f) for f in following)
 
 
+def _header(lines: list[str], i: int) -> list[str]:
+    """The header that starts at line i: up to two more lines that hold no
+    figures and no section (a title wraps: "Actions et / certificats /
+    d'investissement"); blank lines are skipped."""
+    head = [lines[i]]
+    for line in lines[i + 1:i + 5]:
+        if len(head) == 3 or _cells(line) or _SECTION.match(line.strip()):
+            break
+        if line.strip():
+            head.append(line)
+    return head
+
+
 def tables(lines: list[str], notes: dict[int, str]) -> list[Position]:
     """Every holder-by-holder table of the body."""
     out: list[Position] = []
@@ -475,15 +696,14 @@ def tables(lines: list[str], notes: dict[int, str]) -> list[Position]:
         if not _is_table_header(lines[i]):
             i += 1
             continue
-        joined = lines[i]
-        if i + 1 < len(lines) and not _cells(lines[i + 1]):
-            joined = f"{joined} {lines[i + 1]}"       # a wrapped header
-        columns = _columns(joined)
+        columns = _table_columns(_header(lines, i))
         if len(columns) < 2:
             i += 1
             continue
         count += 1
-        i = _table_lines(lines, i + 1, _Table(count, columns), notes, out)
+        table = _Table(count, columns)
+        i = _table_lines(lines, i + 1, table, notes, out)
+        _fill(table, notes)
     return out
 
 
@@ -702,8 +922,9 @@ def _crossing_figures(m: re.Match, clause: str) -> tuple[dict[str, float | None]
         return dict.fromkeys(FIGURES, 0.0), clause
     rest = m.group("rest")
     shares = _count(rest, _ACTIONS)
-    return {SHARES: shares, VOTES: _votes(rest, shares),
-            PCT_CAPITAL: _figure(m, "pc"), PCT_VOTES: _votes_pct(m)}, m.group(0)
+    figures = {SHARES: shares, VOTES: _votes(rest, shares),
+               PCT_CAPITAL: _figure(m, "pc"), PCT_VOTES: _votes_pct(m)}
+    return {k: possible(k, v) for k, v in figures.items()}, m.group(0)
 
 
 def _crossing(seq: int, m: re.Match, clause: str, notice: Notice,
@@ -765,8 +986,10 @@ def _holdings(parts: list[str], notice: Notice) -> None:
             shares = number(m.group("sh"))
             dated = re.search(r"\b(?:au|à la date du) (" + DATE + r")", m.group(0))
             notice.holdings.append(Holding(
-                seq=seq, shares=shares, votes=_votes(m.group("rest"), shares),
-                pct_capital=number(m.group("pc")), pct_votes=_votes_pct(m), text=m.group(0),
+                seq=seq, shares=possible(SHARES, shares),
+                votes=possible(VOTES, _votes(m.group("rest"), shares)),
+                pct_capital=possible(PCT_CAPITAL, number(m.group("pc"))),
+                pct_votes=possible(PCT_VOTES, _votes_pct(m)), text=m.group(0),
                 date=fr_date(dated.group(1)) if dated else None))
     zero_crossing = any(_TO_ZERO.search(c.text) for c in notice.crossings)
     if _TO_ZERO.search(notice.body) and not zero_crossing:
