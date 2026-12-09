@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+import requests
 
 from src.amf import bdif, store
 from src.amf.text import pdf_text
@@ -113,7 +114,19 @@ def fetch(client: bdif.Bdif, cache: bdif.Cache, windows: list[tuple[date, date]]
             for doc in bdif.documents(record):
                 if cache.has_document(record, doc):
                     continue
-                cache.save_document(record, doc, client.document(doc["path"]))
+                try:
+                    data = client.document(doc["path"])
+                except requests.HTTPError as exc:
+                    # BDIF lists a document it no longer serves (212C0884's
+                    # .htm: 404; its .pdf is there): skip it, not the run
+                    status = exc.response.status_code if exc.response is not None else None
+                    if status is None or status >= 500:
+                        raise
+                    logger.warning("%s: %s not served (%s)", record.get("numero"),
+                                   doc.get("nomFichier"), status)
+                    outcome["documents_missing"] += 1
+                    continue
+                cache.save_document(record, doc, data)
                 outcome[_FETCHED] += 1
                 if outcome[_FETCHED] % 200 == 0:
                     logger.info("fetched %d documents (%d requests)",
@@ -129,7 +142,7 @@ def _read(cache: bdif.Cache, record: dict[str, Any]) -> list[store.Document]:
 def _text(docs: list[store.Document]) -> tuple[str, int]:
     """The notice's text: its regulator document (the AMF's own), else the
     first PDF it has."""
-    pdfs = [d for d in docs if d.data and (d.entry.get("format") or "PDF").upper() == "PDF"]
+    pdfs = [d for d in docs if d.data and bdif.doc_format(d.entry) == "PDF"]
     pdfs.sort(key=lambda d: not d.entry.get("docRegulateur", False))
     if not pdfs:
         return "", 0
