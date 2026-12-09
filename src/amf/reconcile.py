@@ -12,8 +12,9 @@ never remove anything. A reconcile re-emits every stake, then:
 2. retracts each node at an end of those edges that the run no longer uses,
    that only this loader ever upserted (every UpsertCompany/UpsertPerson
    on its IRI in the event log came from load_amf_notices), and that
-   nothing else holds in the graph: no other relationship, no hard
-   identifier (``RetractMintedEntity``; the sink checks the same again);
+   nothing else holds in the graph: no other relationship (an unreviewed
+   SAME_AS the consolidator drew goes with the node), no hard identifier
+   (``RetractMintedEntity``; the sink checks the same again);
 3. forgets the stakes it no longer reads.
 
 A node another loader upserted, or one something else links to, stays.
@@ -42,7 +43,9 @@ UNWIND $ids AS id
 MATCH (n:{label} {{gmr_id: id}})
 RETURN id,
        {hard} AS hard,
-       COUNT {{ MATCH (n)-[r]-() WHERE NOT (type(r) = 'OWNS' AND r.source_dataset = $ds) }}
+       COUNT {{ MATCH (n)-[r]-()
+               WHERE NOT (type(r) = 'OWNS' AND r.source_dataset = $ds)
+                 AND NOT (type(r) = 'SAME_AS' AND coalesce(r.reviewed, false) = false) }}
            AS others
 """
 

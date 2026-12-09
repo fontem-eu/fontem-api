@@ -143,6 +143,7 @@ def test_the_graph_reads_build_iris_and_reasons():
     assert holds == {f"{ID}Company/h1": "", f"{ID}Company/h2": "identifier",
                      f"{ID}Company/f1": "linked", f"{ID}Person/p1": ""}
     assert all("source_dataset = $ds" in c for c, _ in session.calls[1:])
+    assert all("coalesce(r.reviewed, false) = false" in c for c, _ in session.calls[1:])
 
 
 def test_the_log_is_read_by_iri_never_by_producer():
