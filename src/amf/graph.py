@@ -214,7 +214,7 @@ def _bare_name(raw: str) -> str:
     name = re.sub(r"\([^()]*\)", " ", name)
     name = name.split("(", 1)[0]                        # "Bpifrance (en sa qualité de"
     if ")" in name:                                     # "OncoDNA1 , Belgique)"
-        name = re.split(r"\s*,|\)", name, maxsplit=1)[0]
+        name = name[:min(i for i in (name.find(","), name.find(")")) if i >= 0)]
     name = re.sub(r"\s+", " ", name).strip(" .,;:*&«»\"“”")
     name = re.sub(r"(?<=[^\W\d_]{4})\d{1,2}(?=$|\s*,)", "", name)  # "Limited1": a mark
     name = _FORM_MARK.sub(r"\1", name)
