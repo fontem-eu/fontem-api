@@ -56,6 +56,8 @@ class State(Protocol):
     def set_version(self, dataset: str, version: str, summary: dict) -> None: ...
     def seen(self, dataset: str, kind: str, keys: list[str]) -> dict[str, tuple[str, str]]: ...
     def remember(self, dataset: str, kind: str, rows: list[tuple[str, str, str]]) -> None: ...
+    def keys(self, dataset: str, kind: str) -> list[str]: ...
+    def forget(self, dataset: str, kind: str, keys: list[str]) -> None: ...
 
 
 @dataclass
@@ -80,6 +82,13 @@ class MemoryState:
     def remember(self, dataset: str, kind: str, rows: list[tuple[str, str, str]]) -> None:
         for key, digest, gid in rows:
             self.records[(dataset, kind, key)] = (digest, gid)
+
+    def keys(self, dataset: str, kind: str) -> list[str]:
+        return sorted(k for d, t, k in self.records if (d, t) == (dataset, kind))
+
+    def forget(self, dataset: str, kind: str, keys: list[str]) -> None:
+        for key in keys:
+            self.records.pop((dataset, kind, key), None)
 
 
 _DDL = """
@@ -143,6 +152,18 @@ class PgState:  # pylint: disable=no-member
                 "DO UPDATE SET digest = EXCLUDED.digest, gmr_id = EXCLUDED.gmr_id, "
                 "updated_at = now()",
                 [(dataset, kind, k, d, g) for k, d, g in rows])
+
+    def keys(self, dataset: str, kind: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT record_key FROM events.register_record WHERE dataset = %s AND kind = %s "
+            "ORDER BY record_key", (dataset, kind)).fetchall()
+        return [r[0] for r in rows]
+
+    def forget(self, dataset: str, kind: str, keys: list[str]) -> None:
+        if keys:
+            self._conn.execute(
+                "DELETE FROM events.register_record "
+                "WHERE dataset = %s AND kind = %s AND record_key = ANY(%s)", (dataset, kind, keys))
 
     def close(self) -> None:
         self._conn.close()
