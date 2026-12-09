@@ -624,7 +624,7 @@ def party(raw: str, notes: dict[int, str]) -> _Party:
     m = _CAPACITY.search(name)
     if m:
         out.capacity, name = name[m.start():].strip(" ,"), name[:m.start()].rstrip(" ,")
-    m = re.search(r",?\s+contrôlée?\s+(?:par|à \d+\s?% par)\s+", name)
+    m = re.search(r"\bcontrôlée? (?:par|à \d+\s?% par) ", name)
     if m:
         out.controlled_by, name = name[m.end():].strip(" ,"), name[:m.start()].rstrip(" ,")
     out.form, name = strip_form(name.strip(" ,"))
@@ -736,11 +736,10 @@ def _clause_subject(before: str, notes: dict[int, str]) -> str | None:
     sentence, when it is not the letter's ("Par courrier …, X a déclaré" is
     the declarant's): "Par ailleurs, M. A, M. B et la société C ont déclaré
     avoir franchi de concert …"."""
-    verb = None
-    for verb in re.finditer(r"\s(?:a|ont)\s+(?:déclaré|précisé)", before):
-        pass
-    if verb is None:
+    verbs = list(re.finditer(r"\s(?:a|ont)\s+(?:déclaré|précisé)", before))
+    if not verbs:
         return None
+    verb = verbs[-1]
     who = _SUBJECT_LEAD.sub("", before[:verb.start()].strip())
     if not who or who[0].islower() or re.search(
             r"Par (?:un |deux |des )?(?:courriers?|lettres?|courriel)", who):
