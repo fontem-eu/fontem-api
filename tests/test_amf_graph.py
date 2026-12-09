@@ -40,6 +40,7 @@ def test_one_holder_written_two_ways_is_one_key():
     are the same node."""
     assert graph.holder_key("BlackRock, Inc.") == graph.holder_key("BlackRock Inc")
     assert graph.holder_key("J.P. Morgan Chase & Co") == graph.holder_key("JP Morgan Chase & Co")
+    assert graph.holder_key("JPMorgan Chase & Co.") == graph.holder_key("JP Morgan Chase & Co")
 
 
 @pytest.mark.parametrize("about,country", [
@@ -190,3 +191,16 @@ def test_an_unnamed_issuer_the_graph_does_not_list_waits():
     out = graph.run(stake, state, fake.sinks())
     assert (out["emitted"], out["issuers_unknown"]) == (0, 1) and not fake.events
     assert graph.run(stake, state, FakeSinks().sinks())["unchanged"] == 0
+
+
+def test_an_unlisted_issuer_is_keyed_by_its_isin():
+    """Minted from the notice's name, but identified by the ISIN: the same
+    node whatever name a later notice gives."""
+    stakes = graph.latest_stakes([
+        ("FR00140059B5", "AUDACIA", "Gravitation", "société", 1.0, 1.0, 39.73, 39.73,
+         "2026-11-03", "226C2177", 9, "crossing")])
+    fake = FakeSinks()
+    graph.run(stakes, MemoryState(), fake.sinks())
+    [company] = [e for e in fake.events
+                 if e[0] == "UpsertCompany" and e[2].get("name") == "AUDACIA"]
+    assert company[2]["gmr_id"] == graph.issuer_id("FR00140059B5")

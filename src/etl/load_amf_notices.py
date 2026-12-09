@@ -112,27 +112,31 @@ def fetch(client: bdif.Bdif, cache: bdif.Cache, windows: list[tuple[date, date]]
             outcome["notices"] += 1
             outcome["records_changed"] += cache.save_record(record)
             for doc in bdif.documents(record):
-                if cache.has_document(record, doc):
-                    continue
-                try:
-                    data = client.document(doc["path"])
-                except requests.HTTPError as exc:
-                    # BDIF lists a document it no longer serves (212C0884's
-                    # .htm: 404; its .pdf is there): skip it, not the run
-                    status = exc.response.status_code if exc.response is not None else None
-                    if status is None or status >= 500:
-                        raise
-                    logger.warning("%s: %s not served (%s)", record.get("numero"),
-                                   doc.get("nomFichier"), status)
-                    outcome["documents_missing"] += 1
-                    continue
-                cache.save_document(record, doc, data)
-                outcome[_FETCHED] += 1
-                if outcome[_FETCHED] % 200 == 0:
-                    logger.info("fetched %d documents (%d requests)",
-                                outcome[_FETCHED], client.requests)
+                if not cache.has_document(record, doc):
+                    outcome[_keep_document(client, cache, record, doc)] += 1
+                    if outcome[_FETCHED] and outcome[_FETCHED] % 200 == 0:
+                        logger.info("fetched %d documents (%d requests)",
+                                    outcome[_FETCHED], client.requests)
         logger.info("%s..%s: %s", start, end, dict(outcome))
     return outcome
+
+
+def _keep_document(client: bdif.Bdif, cache: bdif.Cache, record: dict[str, Any],
+                   doc: dict[str, Any]) -> str:
+    """Fetch and keep one document; returns the counter it adds to. A
+    document BDIF lists but no longer serves (212C0884's .htm: 404, its .pdf
+    is there) is skipped, not the run; a 5xx still raises."""
+    try:
+        data = client.document(doc["path"])
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        if status is None or status >= 500:
+            raise
+        logger.warning("%s: %s not served (%s)", record.get("numero"), doc.get("nomFichier"),
+                       status)
+        return "documents_missing"
+    cache.save_document(record, doc, data)
+    return _FETCHED
 
 
 def _read(cache: bdif.Cache, record: dict[str, Any]) -> list[store.Document]:
