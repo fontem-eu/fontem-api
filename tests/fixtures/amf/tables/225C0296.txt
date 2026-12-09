@@ -1,0 +1,222 @@
+      225C0296
+      FR0000039091-EX01-DER02
+                                                                                                                                          12 février 2025
+
+
+                                                Examen des conséquences d’une mise en concert et
+                     dérogation à l’obligation de déposer un projet d’offre publique visant les titres de la société
+                                      (articles 234-7, 1°, 234-8, 234-9, 6° et 234-10 du règlement général)
+
+
+
+                                                                       ROBERTET SA
+
+                                                                        (Euronext Paris)
+
+
+1.    Dans sa séance du 11 février 2025, l'Autorité des marchés financiers a examiné les demandes de dérogation à
+      l’obligation de déposer un projet d’offre publique visant les actions de la société ROBERTET et de constat qu’il n’y a
+      pas matière à déposer un projet d’offre publique, qui s’inscrivent dans le cadre d’une évolution de l’actionnariat de cette
+      société.
+
+      La société ROBERTET est contrôlée par la société Maubert SA1, qui détient, directement et par assimilation2, 948 907
+      actions ROBERTET représentant 1 612 425 droits de vote, soit 41,2% du capital et 57,5% des droits de vote de cette
+      société3:
+
+                                                     Actions et                                                                 % des droits de vote
+                                                     certificats               % du capital             Droits de vote                 théoriques
+                                                 d’investissement
+       Maubert SA                                      737 615                       32%                   1 612 425                      50,9%
+       Auto-détention4                                 211 292                      9,2%                         -                         6,7%
+       Total Maubert SA                                948 907                     41,2%                   1 612 425                      57,5%
+
+      Dans le cadre d’une organisation de la liquidité de la société DSM-Firmenich et dans la perspective d’une amélioration
+      de la lisibilité de l’allocation des actions et des droits de vote entre les actionnaires de la société ROBERTET, il est
+      envisagé5, sous condition suspensive de l’octroi par l’Autorité des marchés financiers d’une dérogation à l’obligation de
+      déposer un projet d’offre publique sur les titres de la société ROBERTET :
+            -    au titre d’un pacte d’actionnaires conclu le 11 novembre 2024 entre le Fonds Stratégique de Participations
+                  (« FSP »)6, Peugeot Invest Assets7 et Maubert SA, consécutivement à la conclusion d’une promesse de cession
+
+
+
+
+      1 Société anonyme dont le capital est intégralement détenu par des membres de la famille Maubert (directement ou par l'intermédiaire
+      de sociétés patrimoniales). Aucun membre de la famille Maubert ne contrôle Maubert SA, seul ou en vertu d’un accord avec d’autres
+      membres de la famille, au sens des dispositions de l’article L. 233-3 du code de commerce.
+      2 Détention incluant les 211 292 actions ROBERTET détenues en propres par la société, représentant 9,2% du capital et autant de
+      droits de vote théoriques, soit 9,2% du capital et 6,7% des droits de vote théoriques de la société, assimilées à la détention de
+      Maubert SA en application des dispositions de l’article L. 233-9 I, 2° du code de commerce.
+      3 Sur la base d’un capital composé de (i) 2 167 745 actions et (ii) 137 844 certificats d’investissement (« CI »), représentant 3
+      169 134 droits de vote théoriques (et 2 957 842 droits de vote effectifs) en incluant les certificats de droit de vote (« CDV ») et les
+      droits de vote double, en application du 2ème alinéa de l’article 223-11 du règlement général.
+      4 Auto-détention agrégée en application de l’article L. 233-9 I, 2° du code de commerce.
+      5 Cf. notamment communiqués de presse en date du 14 et 15 novembre 2024.
+      6 SICAV à compartiments, constituée sous forme d’une société d’investissement professionnelle spécialisée, dont la gestion
+      financière a été déléguée à ISALT.
+                                                                                 1
+
+                                                                                                                    225C0296-FR0000039091-EX01-DER02
+
+                 d’actions et de CI par DSM-Firmenich au FSP et à Peugeot Invest Assets, de mettre en œuvre une action de
+                 concert entre les parties au pacte afin de préserver le contrôle majoritaire de Maubert SA sur ROBERTET ; et
+           -     conformément à la décision du conseil d’administration de ROBERTET prise le 11 décembre 2024, sur
+                 autorisation de l’assemblée générale mixte des actionnaires de la société tenue le 12 juin 2024, d’annuler 136
+                 292 actions auto-détenues, représentant environ 5,9% du capital de ROBERTET, étant rappelé8 la conclusion
+                 de promesses croisées d’achat et de vente par Maubert SA et DSM-Firmenich, portant sur l’acquisition directe
+                 ou indirecte de 15 007 CI (promesse d’achat exerçable par Maubert SA jusqu’au 11 septembre 2025, et
+                 promesse de vente exerçable par DSM-Firmenich entre le 11 septembre et le 11 novembre 2025 en l’absence
+                 d’exercice de la promesse d’achat).
+
+2.    Au résultat de la mise en concert des parties au pacte du fait de l’entrée en vigueur dudit pacte, le concert viendrait à
+      détenir (en incluant les actions ROBERTET détenues en propre par la société, assimilées à la participation de Maubert
+      SA en application de l’article L. 233-9 I 2° du code de commerce) 1 278 231 actions ROBERTET représentant
+      1 839 749 droits de vote, soit 55,4% du capital et 64,7% des droits de vote de la société9, selon la répartition suivante :
+
+                                                   Actions et                                                               % des droits de vote
+                                                   certificats              % du capital             Droits de vote                théoriques
+                                               d’investissement
+       Maubert SA                                    737 615                      32%                   1 612 425                     50,9%
+       Autodétention10                               211 292                      9,2%                       -                        6,7%
+       Total Maubert SA                              948 907                     41,2%                  1 612 425                     57,5%
+       Fonds Stratégique de                          164 662                      7,1%                   113 662                      3,6%
+       Participations
+       Peugeot Invest Assets                         164 662                      7,1%                   113 662                      3,6%
+       Total concert                                1 278 231                    55,4%                  1 839 749                    64,7%
+
+      Ainsi, le FSP et Peugeot Invest Assets viendront à franchir de concert en hausse, du fait de leur mise en concert avec
+      Maubert SA, les seuils de 30% du capital et des droits de vote de la société ROBERTET, se plaçant dans l’obligation de
+      déposer un projet d’offre publique sur l’intégralité des titres de la société ROBERTET, en application de l’article 234-2
+      du règlement général.
+
+      Dans ce contexte, le concert sollicite de l’Autorité des marchés financiers qu’elle constate qu’il n’y a pas matière à
+      déposer un projet d’offre publique portant sur les actions ROBERTET sur le fondement de l’article 234-7, 1° du
+      règlement général, en faisant valoir :
+       (i)       qu’ils agissent de concert avec un actionnaire, Maubert SA, détenant déjà la majorité des droits de vote ;
+       (ii)      ce dernier demeure prédominant arithmétiquement ; et que
+       (iii)     les dispositions du pacte visent précisément à sécuriser cette prédominance de Maubert SA notamment en ne
+                  remettant pas en cause son contrôle de la société ni son implication dans la gestion et la gouvernance de celle-
+                  ci.
+
+      Sur ces bases, l’Autorité des marchés financiers, constatant qu’au résultat de la mise en concert de Maubert SA, FSP et
+      Peugeot Invest Assets du fait de l’entrée en vigueur du pacte, Maubert SA demeurera prédominante au sein du concert
+      tant à raison de sa participation arithmétique, qui demeure majoritaire, que de l’absence de clauses permettant de
+      remettre en cause cette prédominance ou d’induire une modification de la gouvernance au sein de ROBERTET
+      (notamment en l’absence de  droit de veto conféré au FSP et Peugeot Invest), a procédé, au profit de ces concertistes,
+      sur le fondement de l’article 234-7, 1° du règlement général, au constat qu’il n’y a pas matière à déposer un projet
+      d’offre publique obligatoire du fait de l’entrée en vigueur du pacte concertant.
+
+3.    En outre, au résultat de (i) la réduction de capital de la société ROBERTET à intervenir consécutivement à l’annulation
+      de 136 292 actions détenues en propre par la société, et (ii) de l’acquisition directe ou indirecte de 15 007 CI auprès de
+      DSM-Firmenich, Maubert SA, verrait sa détention en capital évoluer :
+           -     individuellement, de 32 % à 34,7 % pour sa détention directe (et en tenant compte des actions auto-détenues de
+                 ROBERTET, assimilées au titre des dispositions de l’article L. 233-9 I, 2° du code de commerce, de 41,2% à
+                 38,2%) ; et
+
+
+
+      7 Société par actions simplifiée détenue à 100% par la société Peugeot Invest, elle-même contrôlée par la société Etablissements
+      Peugeot Frères.
+      8 Cf. notamment D&I224C2363 du 20 novembre 2024.
+      9 Sur la base d’un capital composé de (i) 2 167 745 actions et (ii) 137 844 certificats d’investissement (« CI »), représentant 3
+      169 134 droits de vote théoriques (et 2 957 842 droits de vote effectifs) en incluant les certificats de droit de vote (« CDV ») et les
+      droits de vote double, en application du 2ème alinéa de l’article 223-11 du règlement général.
+      10 Auto-détention agrégée en application de l’article L. 233-9 I, 2° du code de commerce.
+                                                                               2
+
+                                                                                                                225C0296-FR0000039091-EX01-DER02
+
+     -    de concert avec le FSP et Peugeot Invest Assets, de 46,3 % à 49,9 % du capital , au titre de sa détention directe
+          (et en tenant compte des actions auto-détenues, assimilées au titre des dispositions de l’article L. 233-9 I 2° du
+          code de commerce, de 55,4% à 53,3%).
+
+ Ainsi,  Maubert SA, du fait de la réduction de capital de la société à intervenir consécutivement à l’annulation d’actions
+auto détenues, de la potentielle acquisition de CI telle qu’exposée supra, et le cas échéant du fait de sa mise en concert
+avec le FSP et Peugeot Invest Assets augmentera sa participation directe en capital, individuelle et de concert, comprise
+entre 30 % et 50 %, de plus de 1 % sur une période de 12 mois, se plaçant dans obligation de déposer un projet d’offre
+publique sur l’intégralité des titres de la société ROBERTET, conformément aux dispositions de l’article 234-5 du
+règlement général.
+
+Dans ce contexte, Maubert SA, de concert avec le FSP et Peugeot Invest Assets si ce concert est entré en vigueur,
+sollicite de l’Autorité des marchés financiers l’octroi d’une dérogation à l’obligation de déposer un projet d’offre
+publique portant sur les actions ROBERTET, sur le fondement de l’article 234-9, 6° du règlement général, invoquant la
+détention par Maubert SA, avant comme après lesdites opérations, de la majorité des droits de vote de la société
+ROBERTET.
+
+Sur ces bases, l’Autorité des marchés financiers, constatant que Maubert SA conserve, seule et de concert, après comme
+avant l’accroissement de sa participation en capital, la majorité des droits de vote11 de ROBERTET, de sorte que
+l’ « excès de vitesse » en capital réalisé consécutivement à l’annulation des actions auto-détenues conjugué à
+l’acquisition des CI      Maubert SA ne modifie pas le contrôle exercé par Maubert SA sur ROBERTET, a octroyé la
+dérogation demandée sur le fondement réglementaire invoqué.
+
+                                                                  ________
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+11 y compris pour la détention directe sans assimilation des actions détenues en propre par la société ROBERTET.
+                                                                        3
+
+                                                                                                         225C0296-FR0000039091-EX01-DER02
