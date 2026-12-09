@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS amf.notice (
     declarant_form     text,
     declarant_address  text,
     declarant_capacity text,
+    declarant_controlled_by text,
     declarant_footnotes integer[],
     cause              text,
     intent             text,
@@ -114,12 +115,16 @@ CREATE TABLE IF NOT EXISTS amf.crossing (
     applies_to text, mode text, shares numeric, votes numeric,
     pct_capital numeric, pct_votes numeric, text text
 );
+ALTER TABLE amf.crossing ADD COLUMN IF NOT EXISTS thresholds_capital numeric[];
+ALTER TABLE amf.crossing ADD COLUMN IF NOT EXISTS thresholds_votes numeric[];
+ALTER TABLE amf.notice ADD COLUMN IF NOT EXISTS declarant_controlled_by text;
 CREATE INDEX IF NOT EXISTS crossing_notice_idx ON amf.crossing (notice_id);
 CREATE TABLE IF NOT EXISTS amf.holding (
     notice_id bigint NOT NULL REFERENCES amf.notice ON DELETE CASCADE,
     seq integer NOT NULL, shares numeric, votes numeric,
     pct_capital numeric, pct_votes numeric, text text
 );
+ALTER TABLE amf.holding ADD COLUMN IF NOT EXISTS holding_date date;
 CREATE INDEX IF NOT EXISTS holding_notice_idx ON amf.holding (notice_id);
 CREATE TABLE IF NOT EXISTS amf.position (
     notice_id bigint NOT NULL REFERENCES amf.notice ON DELETE CASCADE,
@@ -213,13 +218,19 @@ def load_notice(conn: psycopg.Connection, record: dict[str, Any], docs: list[Doc
             cur.executemany("INSERT INTO amf.notice_company VALUES (%s, %s, %s, %s)", [
                 (nid, s.get("jeton"), s.get("raisonSociale"), s.get("role"))
                 for s in record.get("societes") or []])
-            cur.executemany("INSERT INTO amf.crossing VALUES "
-                            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
+            cur.executemany(
+                "INSERT INTO amf.crossing (notice_id, seq, holder, direction, crossing_date, "
+                "thresholds, applies_to, mode, shares, votes, pct_capital, pct_votes, text, "
+                "thresholds_capital, thresholds_votes) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
                 (nid, c.seq, c.holder, c.direction, c.date, c.thresholds, c.applies_to, c.mode,
                  c.shares,
-                 c.votes, c.pct_capital, c.pct_votes, c.text) for c in notice.crossings])
-            cur.executemany("INSERT INTO amf.holding VALUES (%s, %s, %s, %s, %s, %s, %s)", [
-                (nid, h.seq, h.shares, h.votes, h.pct_capital, h.pct_votes, h.text)
+                 c.votes, c.pct_capital, c.pct_votes, c.text, c.thresholds_capital,
+                 c.thresholds_votes) for c in notice.crossings])
+            cur.executemany(
+                "INSERT INTO amf.holding (notice_id, seq, shares, votes, pct_capital, pct_votes, "
+                "text, holding_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", [
+                (nid, h.seq, h.shares, h.votes, h.pct_capital, h.pct_votes, h.text, h.date)
                 for h in notice.holdings])
             cur.executemany("INSERT INTO amf.position VALUES "
                             "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
@@ -240,7 +251,8 @@ _NOTICE_COLUMNS = (
     "date_information", "date_publication", "date_mise_en_ligne", "date_creation", "date_action",
     "relations", "record", "kind", "title", "isin", "isin_suffix", "issuer", "market",
     "notice_date", "received", "complement_of", "declarant", "declarant_form",
-    "declarant_address", "declarant_capacity", "declarant_footnotes", "cause", "intent",
+    "declarant_address", "declarant_capacity", "declarant_controlled_by", "declarant_footnotes",
+    "cause", "intent",
     "base_shares", "base_votes",
     "parse_status", "parser_version", "text", "pages", "document_sha256")
 _INSERT_NOTICE = (f"INSERT INTO amf.notice ({', '.join(_NOTICE_COLUMNS)}) VALUES "
@@ -273,7 +285,7 @@ def _notice_row(record: dict[str, Any], notice: amf_parse.Notice, text: str, pag
         notice.kind, notice.title, notice.isin, notice.isin_suffix, notice.issuer, notice.market,
         notice.date, notice.received, notice.complement_of or None, notice.declarant,
         notice.declarant_form, notice.declarant_address, notice.declarant_capacity,
-        notice.declarant_footnotes or None,
+        notice.declarant_controlled_by, notice.declarant_footnotes or None,
         notice.cause, notice.intent, notice.base_shares, notice.base_votes, notice.status,
         amf_parse.PARSER_VERSION, text, pages, sha)
 

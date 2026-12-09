@@ -39,6 +39,7 @@ from src.etl import gmr_id
 from src.etl.load_ftm import Org, company_payload, edge_iri, resolve_org
 
 DATASET = "amf-bdif"
+_COMPANY, _PERSON_KIND = "Company", "person"
 IRI = "http://data.fontem.eu/id/"
 
 #: Holders that are groups or remainders, not one legal or natural person.
@@ -114,9 +115,9 @@ class Stake:  # pylint: disable=too-many-instance-attributes
 
 
 def holder_key(name: str) -> str:
-    """The same holder written twice ("BlackRock, Inc.", "BlackRock Inc",
-    "AGACHE ") -> one key."""
-    return re.sub(r"\s+", " ", re.sub(r"[,;:'’]", " ", name.replace(".", ""))).strip().lower()
+    """The same holder written several ways ("BlackRock, Inc.", "BlackRock
+    Inc"; "J.P. Morgan", "JP Morgan", "JPMorgan"; "AGACHE ") -> one key."""
+    return re.sub(r"[\s.,;:'’]", "", name).lower()
 
 
 _COMPANY_WORD = re.compile(
@@ -146,7 +147,7 @@ def clean_holder(raw: str, about: str | None = None) -> tuple[str | None, str | 
     if len(name) < 2 or _GROUP.match(name) or _FRAGMENT.match(name) or _SEVERAL.search(name):
         return None, None
     if _PERSON.match(name):
-        return _PERSON.sub("", name), "person"
+        return _PERSON.sub("", name), _PERSON_KIND
     if _COMPANY_WORD.search(name) or (about and re.search(r"soci[ée]t[ée]|fonds|SAS|SA\b",
                                                          about, re.I)):
         return name, "company"
@@ -190,7 +191,7 @@ def _stake(row: _Row) -> Stake | None:
     name, kind = clean_holder(row.holder or "", row.about)
     if name is None or kind is None:
         return None
-    person = kind == "person"
+    person = kind == _PERSON_KIND
     return Stake(isin=row.isin, issuer=row.issuer, holder=name, person=person,
                  country=None if person else country_of(row.about),
                  shares=_f(row.shares), votes=_f(row.votes), pct_capital=_f(row.pct_capital),
@@ -236,15 +237,22 @@ def consolidator_resolve(client) -> Resolve:
 
 def issuer_org(stake: Stake) -> Org:
     """The issuer as an Org, for a company the graph has no listing of."""
-    return Org(ftm_id=f"amf-issuer:{stake.isin}", schema="Company", name=stake.issuer,
+    return Org(ftm_id=f"amf-issuer:{stake.isin}", schema=_COMPANY, name=stake.issuer,
                country="FRA")
 
 
 def holder_org(stake: Stake) -> Org:
     """A company holder as an Org: keyed by its name, with the country its
     form gives."""
-    return Org(ftm_id=f"amf:{holder_key(stake.holder)}", schema="Company", name=stake.holder,
+    return Org(ftm_id=f"amf:{holder_key(stake.holder)}", schema=_COMPANY, name=stake.holder,
                country=stake.country)
+
+
+def issuer_id(isin: str) -> str:
+    """A company minted for an issuer the graph does not list: keyed by its
+    ISIN, so a better-read name later renames the node instead of minting
+    another (AUDACIA on shared once had a heading for a name)."""
+    return gmr_id.from_ftm(DATASET, f"issuer:{isin}")
 
 
 def person_id(name: str) -> str:
@@ -252,19 +260,19 @@ def person_id(name: str) -> str:
     return gmr_id.from_ftm(DATASET, f"person:{holder_key(name)}")
 
 
-def edge_event(stake: Stake, holder_id: str, issuer_id: str) -> tuple[str, dict]:
+def edge_event(stake: Stake, holder_id: str, company_id: str) -> tuple[str, dict]:
     """The ``owns`` edge's IRI and UpsertRelationship payload."""
     from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
-    label = "Person" if stake.person else "Company"
+    label = "Person" if stake.person else _COMPANY
     current = (stake.pct_capital or 0) > 0 or (stake.pct_votes or 0) > 0
     props = {"shares": stake.shares, "votes": stake.votes, "pct_capital": stake.pct_capital,
              "pct_votes": stake.pct_votes, "as_of": stake.as_of, "notice": stake.notice,
              "basis": stake.basis, "current": current, "source_dataset": DATASET}
     payload = builders.upsert_relationship(
-        src_iri=f"{IRI}{label}/{holder_id}", dst_iri=f"{IRI}Company/{issuer_id}",
+        src_iri=f"{IRI}{label}/{holder_id}", dst_iri=f"{IRI}Company/{company_id}",
         predicate="owns", properties={k: v for k, v in props.items() if v is not None},
         valid_from=None, valid_to=None if current else stake.as_of)
-    return edge_iri(holder_id, "owns", issuer_id), payload
+    return edge_iri(holder_id, "owns", company_id), payload
 
 
 def person_event(stake: Stake) -> tuple[str, dict]:
@@ -343,7 +351,13 @@ class _Run:
             if not stake.issuer:
                 self.out["issuers_unknown"] += 1
                 return None
-            self.issuers[stake.isin] = self._company(issuer_org(stake), "issuers_minted", None)
+            org = issuer_org(stake)
+            gid, minted = self.sinks.resolve(org)
+            if minted:
+                gid = issuer_id(stake.isin)
+                self.sinks.emit("UpsertCompany", *company_event(org, gid))
+                self.out["issuers_minted"] += 1
+            self.issuers[stake.isin] = gid
         return self.issuers[stake.isin]
 
     def holder(self, stake: Stake) -> str:

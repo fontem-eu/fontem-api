@@ -1,0 +1,1988 @@
+{
+ "206C0894": {
+  "numero": "206C0894",
+  "isin": "FR0000079600",
+  "kind": "crossing",
+  "issuer": "GAMELOFT",
+  "market": "Eurolist",
+  "date": "2006-05-12",
+  "received": "2006-05-05",
+  "declarant": "Cominvest Asset Management Gmbh",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   69360386.0,
+   78309084.0
+  ],
+  "crossings": [
+   {
+    "holder": "Cominvest Asset Management Gmbh",
+    "direction": "down",
+    "date": "2006-05-03",
+    "thresholds_capital": [],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "votes",
+    "figures": [
+     5015790.0,
+     3905790.0,
+     7.23,
+     4.99
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "206C1257": {
+  "numero": "206C1257",
+  "isin": "FR0004031763",
+  "kind": "crossing",
+  "issuer": "COHERIS",
+  "market": "Eurolist",
+  "date": "2006-06-27",
+  "received": "2006-06-23",
+  "declarant": "la famille Créput",
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   5613075.0,
+   7064480.0
+  ],
+  "crossings": [
+   {
+    "holder": "la famille Créput",
+    "direction": "down",
+    "date": "2006-06-20",
+    "thresholds_capital": [],
+    "thresholds_votes": [
+     25.0
+    ],
+    "applies_to": "votes",
+    "figures": [
+     884375.0,
+     1762168.0,
+     15.76,
+     24.94
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "207C1441": {
+  "numero": "207C1441",
+  "isin": "FR0004500106",
+  "kind": "crossing",
+  "issuer": "SOLVING INTERNATIONAL",
+  "market": "Eurolist",
+  "date": "2007-07-12",
+  "received": "2007-07-06",
+  "declarant": "Raspor Holding & Finanz AG",
+  "declarant_form": "la société de droit suisse",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   6412016.0,
+   7950431.0
+  ],
+  "crossings": [
+   {
+    "holder": "Raspor Holding & Finanz AG",
+    "direction": "up",
+    "date": "2007-06-29",
+    "thresholds_capital": [
+     5.0,
+     10.0,
+     15.0
+    ],
+    "thresholds_votes": [
+     5.0,
+     10.0
+    ],
+    "applies_to": "mixed",
+    "figures": [
+     1006715.0,
+     1013430.0,
+     15.7,
+     12.75
+    ]
+   },
+   {
+    "holder": "le concert formé entre la société Raspor Holding & Finanz AG, M. Jean Veillon et M. Patrick Liddell",
+    "direction": "up",
+    "date": "2007-06-29",
+    "thresholds_capital": [
+     5.0,
+     10.0,
+     15.0,
+     20.0
+    ],
+    "thresholds_votes": [
+     5.0,
+     10.0,
+     15.0
+    ],
+    "applies_to": "mixed",
+    "figures": [
+     1379651.0,
+     1562690.0,
+     21.52,
+     19.66
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "Raspor Holding & Finanz AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     1006715.0,
+     15.7,
+     1013430.0,
+     12.75
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Jean Veillon",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     189325.0,
+     2.95,
+     189325.0,
+     2.38
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Patrick Liddell",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     183611.0,
+     2.86,
+     359935.0,
+     4.53
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total concert",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     1379651.0,
+     21.52,
+     1562690.0,
+     19.66
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "intent": true,
+  "status": "full"
+ },
+ "207C2624": {
+  "numero": "207C2624",
+  "isin": "FR0000072621",
+  "kind": "crossing",
+  "issuer": "AUSY",
+  "market": "Eurolist",
+  "date": "2007-11-23",
+  "received": "2007-11-23",
+  "declarant": "Alten",
+  "declarant_form": "la société anonyme",
+  "declarant_controlled_by": "la société SGTI",
+  "capacity": false,
+  "base": [
+   3325897.0,
+   4748015.0
+  ],
+  "crossings": [
+   {
+    "holder": "Alten",
+    "direction": "up",
+    "date": "2007-11-20",
+    "thresholds_capital": [],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "votes",
+    "figures": [
+     317876.0,
+     317876.0,
+     9.56,
+     6.69
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "208C0892": {
+  "numero": "208C0892",
+  "isin": "FR0000065765",
+  "kind": "correction",
+  "issuer": "VISIODENT",
+  "market": "Euronext Paris",
+  "date": "2008-05-14",
+  "received": null,
+  "declarant": null,
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   4288170.0,
+   4339704.0
+  ],
+  "crossings": [],
+  "holdings": [
+   {
+    "figures": [
+     1149660.0,
+     1149660.0,
+     26.81,
+     26.49
+    ],
+    "date": null
+   }
+  ],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "partial"
+ },
+ "208C2342": {
+  "numero": "208C2342",
+  "isin": "FR0000120404",
+  "kind": "crossing",
+  "issuer": "ACCOR",
+  "market": "Euronext Paris",
+  "date": "2008-12-29",
+  "received": "2008-12-24",
+  "declarant": "ColDay S.àr.l , la société à responsabilité limitée de droit luxembourgeois ColTime S.àr.l. et la société Legendre Holding 19",
+  "declarant_form": "la société à responsabilité limitée de droit luxembourgeois",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   224407872.0,
+   250618370.0
+  ],
+  "crossings": [
+   {
+    "holder": "ColDay S.àr.l , la société à responsabilité limitée de droit luxembourgeois ColTime S.àr.l. et la société Legendre Holding 19",
+    "direction": "up",
+    "date": "2008-12-23",
+    "thresholds_capital": [],
+    "thresholds_votes": [
+     20.0
+    ],
+    "applies_to": "votes",
+    "figures": [
+     50231228.0,
+     50231228.0,
+     22.38,
+     20.04
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "ColDay",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     6535846.0,
+     2.91,
+     6535846.0,
+     2.61
+    ],
+    "total": false
+   },
+   {
+    "holder": "ColTime",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     20634091.0,
+     9.19,
+     20634091.0,
+     8.23
+    ],
+    "total": false
+   },
+   {
+    "holder": "Sous total Colony Capital",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     27169937.0,
+     12.11,
+     27169937.0,
+     10.84
+    ],
+    "total": true
+   },
+   {
+    "holder": "Legendre Holding 19",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     23061291.0,
+     10.28,
+     23061291.0,
+     9.2
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total de concert",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     50231228.0,
+     22.38,
+     50231228.0,
+     20.04
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "intent": true,
+  "status": "full"
+ },
+ "209C0407": {
+  "numero": "209C0407",
+  "isin": "FR0000054629",
+  "kind": "crossing",
+  "issuer": "COFIDUR",
+  "market": "Euronext Paris",
+  "date": "2009-03-16",
+  "received": "2009-03-13",
+  "declarant": "EMS Finance",
+  "declarant_form": "la société par actions simplifiée",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   9105791.0,
+   10204321.0
+  ],
+  "crossings": [
+   {
+    "holder": "EMS Finance",
+    "direction": "up",
+    "date": "2009-03-06",
+    "thresholds_capital": [
+     15.0,
+     20.0,
+     25.0,
+     33.33,
+     50.0
+    ],
+    "thresholds_votes": [
+     20.0,
+     25.0,
+     33.33,
+     50.0
+    ],
+    "applies_to": "mixed",
+    "figures": [
+     4927730.0,
+     5927730.0,
+     54.12,
+     58.09
+    ]
+   },
+   {
+    "holder": "Messieurs Henri Tranduc, Serge Villard, Philippe Broussard et Thierry Richli et la société EMS Finance",
+    "direction": "up",
+    "date": "2009-03-06",
+    "thresholds_capital": [
+     5.0,
+     10.0,
+     15.0,
+     20.0,
+     25.0,
+     33.33,
+     50.0
+    ],
+    "thresholds_votes": [
+     5.0,
+     10.0,
+     15.0,
+     20.0,
+     25.0,
+     33.33,
+     50.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     5317942.0,
+     6337452.0,
+     58.4,
+     62.11
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "EMS Finance SAS",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     4927730.0,
+     54.12,
+     5927730.0,
+     58.09
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Henri Tranduc",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     110578.0,
+     1.21,
+     130078.0,
+     1.27
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Serge Villard",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     91088.0,
+     1.0,
+     91088.0,
+     0.89
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Philippe Broussard",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     91088.0,
+     1.0,
+     91098.0,
+     0.89
+    ],
+    "total": false
+   },
+   {
+    "holder": "M. Thierry Richli",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     97458.0,
+     1.07,
+     97458.0,
+     0.96
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total concert",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     5317942.0,
+     58.4,
+     6337452.0,
+     62.11
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "209C0804": {
+  "numero": "209C0804",
+  "isin": "FR0000065971",
+  "kind": "crossing",
+  "issuer": "GRAINES VOLTZ",
+  "market": "Euronext Paris",
+  "date": "2009-06-05",
+  "received": "2009-06-03",
+  "declarant": "Monsieur Serge Voltz",
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   1200000.0,
+   1860409.0
+  ],
+  "crossings": [
+   {
+    "holder": "Monsieur Serge Voltz",
+    "direction": "down",
+    "date": "2005-07-11",
+    "thresholds_capital": [
+     50.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     585001.0,
+     1155002.0,
+     48.75,
+     62.08
+    ]
+   }
+  ],
+  "holdings": [
+   {
+    "figures": [
+     565001.0,
+     1130002.0,
+     41.24,
+     55.89
+    ],
+    "date": "2009-06-04"
+   }
+  ],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "210C0119": {
+  "numero": "210C0119",
+  "isin": "FR0000121204",
+  "kind": "pact",
+  "issuer": "WENDEL",
+  "market": "Euronext Paris",
+  "date": "2010-01-29",
+  "received": "2010-01-15",
+  "declarant": null,
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   null,
+   null
+  ],
+  "crossings": [],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "none"
+ },
+ "210C1010": {
+  "numero": "210C1010",
+  "isin": "FR0004500106",
+  "kind": "crossing",
+  "issuer": "SOLVING EFESO INTERNATIONAL",
+  "market": "Euronext Paris",
+  "date": "2010-10-06",
+  "received": "2010-10-04",
+  "declarant": "Partners in Action",
+  "declarant_form": "la société anonyme",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   13426412.0,
+   13838142.0
+  ],
+  "crossings": [
+   {
+    "holder": "Partners in Action",
+    "direction": "up",
+    "date": "2010-09-28",
+    "thresholds_capital": [
+     66.67
+    ],
+    "thresholds_votes": [
+     66.67
+    ],
+    "applies_to": "both",
+    "figures": [
+     10269574.0,
+     10269574.0,
+     76.49,
+     74.21
+    ]
+   }
+  ],
+  "holdings": [
+   {
+    "figures": [
+     10386995.0,
+     10386995.0,
+     77.36,
+     75.06
+    ],
+    "date": null
+   }
+  ],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "211C0099": {
+  "numero": "211C0099",
+  "isin": "FR0000078859",
+  "kind": "crossing",
+  "issuer": "EBIZCUSS.COM",
+  "market": "Euronext Paris",
+  "date": "2011-01-26",
+  "received": "2011-01-21",
+  "declarant": "M. Philippe Gasy",
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   15043813.0,
+   22057034.0
+  ],
+  "crossings": [
+   {
+    "holder": "M. Philippe Gasy",
+    "direction": "down",
+    "date": "2010-12-20",
+    "thresholds_capital": [
+     20.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     2832952.0,
+     5670781.0,
+     18.83,
+     25.71
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "211C1448": {
+  "numero": "211C1448",
+  "isin": "FR0000064123",
+  "kind": "crossing",
+  "issuer": "BACCARAT",
+  "market": "Euronext Paris",
+  "date": "2011-08-04",
+  "received": "2011-07-29",
+  "declarant": "Groupe du Louvre",
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   647380.0,
+   647380.0
+  ],
+  "crossings": [],
+  "holdings": [
+   {
+    "figures": [
+     552693.0,
+     552693.0,
+     85.37,
+     85.37
+    ],
+    "date": null
+   },
+   {
+    "figures": [
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "date": null
+   }
+  ],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "212C0906": {
+  "numero": "212C0906",
+  "isin": "FR0010313833",
+  "kind": "crossing",
+  "issuer": "ARKEMA",
+  "market": "Euronext Paris",
+  "date": "2012-07-11",
+  "received": "2012-07-10",
+  "declarant": "BlackRock Inc.",
+  "declarant_form": "la société de droit américain",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   62524215.0,
+   66881423.0
+  ],
+  "crossings": [
+   {
+    "holder": "BlackRock Inc.",
+    "direction": "down",
+    "date": "2012-07-05",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     3105748.0,
+     3105748.0,
+     4.97,
+     4.64
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "212C1026": {
+  "numero": "212C1026",
+  "isin": "FR0000054314",
+  "kind": "crossing",
+  "issuer": "LACIE SA",
+  "market": "Euronext Paris",
+  "date": "2012-08-08",
+  "received": "2012-08-08",
+  "declarant": "Seagate Singapore International Headquarters Pte. Ltd",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   36243653.0,
+   36243653.0
+  ],
+  "crossings": [
+   {
+    "holder": "Seagate Singapore International Headquarters Pte. Ltd",
+    "direction": "up",
+    "date": "2012-08-03",
+    "thresholds_capital": [
+     5.0,
+     10.0,
+     15.0,
+     20.0,
+     25.0,
+     30.0,
+     33.33,
+     50.0
+    ],
+    "thresholds_votes": [
+     5.0,
+     10.0,
+     15.0,
+     20.0,
+     25.0,
+     30.0,
+     33.33,
+     50.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     23383444.0,
+     23383444.0,
+     64.52,
+     64.52
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": true,
+  "status": "full"
+ },
+ "213C1581": {
+  "numero": "213C1581",
+  "isin": "FR0000063323",
+  "kind": "crossing",
+  "issuer": "MEDEA",
+  "market": "Euronext Paris",
+  "date": "2013-10-18",
+  "received": "2013-10-17",
+  "declarant": "Metrovacesa",
+  "declarant_form": "la société anonyme de droit espagnol",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   null,
+   null
+  ],
+  "crossings": [
+   {
+    "holder": "Metrovacesa",
+    "direction": "down",
+    "date": "2013-10-16",
+    "thresholds_capital": [
+     95.0,
+     90.0,
+     66.67,
+     50.0,
+     33.33,
+     30.0,
+     25.0,
+     20.0,
+     15.0,
+     10.0,
+     5.0
+    ],
+    "thresholds_votes": [
+     95.0,
+     90.0,
+     66.67,
+     50.0,
+     33.33,
+     30.0,
+     25.0,
+     20.0,
+     15.0,
+     10.0,
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "214C2006": {
+  "numero": "214C2006",
+  "isin": "FR0010667147",
+  "kind": "crossing",
+  "issuer": "COFACE SA",
+  "market": "Euronext Paris",
+  "date": "2014-09-29",
+  "received": "2014-09-29",
+  "declarant": "Allianz Global Investors Europe GmbH",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   157248232.0,
+   157248232.0
+  ],
+  "crossings": [
+   {
+    "holder": "Allianz Global Investors Europe GmbH",
+    "direction": "up",
+    "date": "2014-09-24",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     7956589.0,
+     7956589.0,
+     5.06,
+     5.06
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "215C1676": {
+  "numero": "215C1676",
+  "isin": "FR0004527638",
+  "kind": "crossing",
+  "issuer": "EXEL INDUSTRIES",
+  "market": "Euronext Paris",
+  "date": "2015-11-13",
+  "received": "2015-11-12",
+  "declarant": "Financière de l’Echiquier",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   6787900.0,
+   11882055.0
+  ],
+  "crossings": [
+   {
+    "holder": "Financière de l’Echiquier",
+    "direction": "down",
+    "date": "2015-11-09",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     333580.0,
+     333580.0,
+     4.91,
+     2.81
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "216C2464": {
+  "numero": "216C2464",
+  "isin": "FR0013153541",
+  "kind": "crossing",
+  "issuer": "MAISONS DU MONDE",
+  "market": "Euronext Paris",
+  "date": "2016-10-28",
+  "received": "2016-10-28",
+  "declarant": "Sycomore Asset Management",
+  "declarant_form": "la société anonyme",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   45241894.0,
+   45241894.0
+  ],
+  "crossings": [
+   {
+    "holder": "Sycomore Asset Management",
+    "direction": "up",
+    "date": "2016-10-27",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     2468050.0,
+     2468050.0,
+     5.46,
+     5.46
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "217C2513": {
+  "numero": "217C2513",
+  "isin": "FR0000120354",
+  "kind": "pact",
+  "issuer": "VALLOUREC",
+  "market": "Euronext Paris",
+  "date": "2017-10-26",
+  "received": "2017-10-25",
+  "declarant": "VALLOUREC",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   null,
+   null
+  ],
+  "crossings": [],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "partial"
+ },
+ "218C1760": {
+  "numero": "218C1760",
+  "isin": "FR0000051807",
+  "kind": "crossing",
+  "issuer": "TELEPERFORMANCE",
+  "market": "Euronext Paris",
+  "date": "2018-11-02",
+  "received": "2018-11-01",
+  "declarant": "BlackRock Inc.",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   57780000.0,
+   58848422.0
+  ],
+  "crossings": [
+   {
+    "holder": "BlackRock Inc.",
+    "direction": "up",
+    "date": "2018-10-31",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     2891833.0,
+     2891833.0,
+     5.005,
+     4.91
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "219C2324": {
+  "numero": "219C2324",
+  "isin": "FR0011742329",
+  "kind": "crossing",
+  "issuer": "MC PHY ENERGY",
+  "market": "Euronext Paris",
+  "date": "2019-11-15",
+  "received": "2019-11-15",
+  "declarant": "Caisse des dépôts et consignations",
+  "declarant_form": null,
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   17325851.0,
+   17374414.0
+  ],
+  "crossings": [
+   {
+    "holder": "Caisse des dépôts et consignations",
+    "direction": "up",
+    "date": "2019-11-12",
+    "thresholds_capital": [
+     10.0
+    ],
+    "thresholds_votes": [
+     10.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     1835303.0,
+     1835303.0,
+     10.59,
+     10.56
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "CDC (à titre direct)",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "total": false
+   },
+   {
+    "holder": "CDC Croissance",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     506608.0,
+     2.92,
+     506608.0,
+     2.92
+    ],
+    "total": false
+   },
+   {
+    "holder": "Bpifrance Investissement (en qualité de société de gestion du fonds Ecotechnologies)",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     1328695.0,
+     7.67,
+     1328695.0,
+     7.65
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total CDC",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     1835303.0,
+     10.59,
+     1835303.0,
+     10.56
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": true,
+  "status": "full"
+ },
+ "220C5002": {
+  "numero": "220C5002",
+  "isin": "FR0012938884",
+  "kind": "crossing",
+  "issuer": "SOLOCAL GROUP",
+  "market": "Euronext Paris",
+  "date": "2020-11-16",
+  "received": "2020-11-16",
+  "declarant": "GoldenTree Asset Management LP",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   12950061512.0,
+   12955040485.0
+  ],
+  "crossings": [
+   {
+    "holder": "GoldenTree Asset Management LP",
+    "direction": "down",
+    "date": "2020-11-10",
+    "thresholds_capital": [
+     25.0
+    ],
+    "thresholds_votes": [
+     25.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     3166180080.0,
+     3166180080.0,
+     24.45,
+     24.44
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "221C2715": {
+  "numero": "221C2715",
+  "isin": "GB00BDSFG982",
+  "kind": "crossing",
+  "issuer": "TECHNIPFMC PLC",
+  "market": "Euronext Paris",
+  "date": "2021-10-13",
+  "received": "2021-10-13",
+  "declarant": "T. Rowe Price Associates, Inc.",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   450700480.0,
+   450700480.0
+  ],
+  "crossings": [
+   {
+    "holder": "T. Rowe Price Associates, Inc.",
+    "direction": "up",
+    "date": "2021-10-07",
+    "thresholds_capital": [
+     10.0
+    ],
+    "thresholds_votes": [
+     10.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     45703562.0,
+     45703562.0,
+     10.14,
+     10.14
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "222C2323": {
+  "numero": "222C2323",
+  "isin": "FR0000124141",
+  "kind": "crossing",
+  "issuer": "VEOLIA ENVIRONNEMENT",
+  "market": "Euronext Paris",
+  "date": "2022-10-06",
+  "received": "2022-10-06",
+  "declarant": "BlackRock, Inc.",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   700571716.0,
+   715078316.0
+  ],
+  "crossings": [
+   {
+    "holder": "BlackRock, Inc.",
+    "direction": "down",
+    "date": "2022-10-05",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     33648518.0,
+     33648518.0,
+     4.8,
+     4.71
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "223C1619": {
+  "numero": "223C1619",
+  "isin": "FR0000051732",
+  "kind": "crossing",
+  "issuer": "ATOS SE",
+  "market": "Euronext Paris",
+  "date": "2023-10-13",
+  "received": "2023-10-12",
+  "declarant": "The Goldman Sachs Group, Inc.",
+  "declarant_form": "la société de droit de l’état du Delaware",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   111439307.0,
+   111439307.0
+  ],
+  "crossings": [
+   {
+    "holder": "The Goldman Sachs Group, Inc.",
+    "direction": "up",
+    "date": "2023-10-06",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     7653624.0,
+     7653624.0,
+     6.87,
+     6.87
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "Goldman Sachs International",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     5601646.0,
+     5.03,
+     5601646.0,
+     5.03
+    ],
+    "total": false
+   },
+   {
+    "holder": "Goldman Sachs & Co LLC",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     1537843.0,
+     1.38,
+     1537843.0,
+     1.38
+    ],
+    "total": false
+   },
+   {
+    "holder": "Goldman Sachs Bank Europe SE",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     305077.0,
+     0.27,
+     305077.0,
+     0.27
+    ],
+    "total": false
+   },
+   {
+    "holder": "Goldman Sachs Asset Management Holdings B.V.",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     169710.0,
+     0.15,
+     169710.0,
+     0.15
+    ],
+    "total": false
+   },
+   {
+    "holder": "Goldman Sachs Asset Management, L.P.",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     38338.0,
+     0.03,
+     38338.0,
+     0.03
+    ],
+    "total": false
+   },
+   {
+    "holder": "Goldman Sachs Asset Management International",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     999.0,
+     null,
+     999.0,
+     null
+    ],
+    "total": false
+   },
+   {
+    "holder": "Folio Investments, Inc.",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     11.0,
+     null,
+     11.0,
+     null
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total The Goldman Sachs Group, Inc.",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     7653624.0,
+     6.87,
+     7653624.0,
+     6.87
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "224C2029": {
+  "numero": "224C2029",
+  "isin": "FR0011289040",
+  "kind": "crossing",
+  "issuer": "SQLI",
+  "market": "Euronext Paris",
+  "date": "2024-10-21",
+  "received": "2024-10-21",
+  "declarant": "Synsion BidCo",
+  "declarant_form": "la société par actions simplifiée",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   4667856.0,
+   4817775.0
+  ],
+  "crossings": [
+   {
+    "holder": "Synsion BidCo",
+    "direction": "up",
+    "date": "2024-10-18",
+    "thresholds_capital": [
+     90.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     4223163.0,
+     4223163.0,
+     90.47,
+     87.66
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "225C1861": {
+  "numero": "225C1861",
+  "isin": "FR0011981968",
+  "kind": "crossing",
+  "issuer": "WORLDLINE",
+  "market": "Euronext Paris",
+  "date": "2025-11-04",
+  "received": "2025-11-03",
+  "declarant": "UBS Group AG",
+  "declarant_form": "la société de droit suisse",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   283964175.0,
+   328718342.0
+  ],
+  "crossings": [
+   {
+    "holder": "UBS Group AG",
+    "direction": "down",
+    "date": "2025-10-29",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     49789.0,
+     49789.0,
+     0.02,
+     0.02
+    ]
+   },
+   {
+    "holder": "Par les mêmes courriers, la société de droit suisse UBS Group AG",
+    "direction": "up",
+    "date": "2025-10-30",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     18203421.0,
+     18203421.0,
+     6.41,
+     5.54
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "UBS Switzerland AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     49789.0,
+     0.02,
+     49789.0,
+     0.02
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total UBS Group AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     49789.0,
+     0.02,
+     49789.0,
+     0.02
+    ],
+    "total": true
+   },
+   {
+    "holder": "UBS AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     11759950.0,
+     4.14,
+     11759950.0,
+     3.58
+    ],
+    "total": false
+   },
+   {
+    "holder": "UBS Switzerland AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     6238687.0,
+     2.2,
+     6238687.0,
+     1.9
+    ],
+    "total": false
+   },
+   {
+    "holder": "UBS Europe SE",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     204784.0,
+     0.07,
+     204784.0,
+     0.06
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total UBS Group AG",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     18203421.0,
+     6.41,
+     18203421.0,
+     5.54
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "226C1915": {
+  "numero": "226C1915",
+  "isin": "FR0000062671",
+  "kind": "crossing",
+  "issuer": "EXAIL TECHNOLOGIES",
+  "market": "Euronext Paris",
+  "date": "2026-10-29",
+  "received": "2026-10-28",
+  "declarant": "BNP Paribas",
+  "declarant_form": "la société anonyme",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   17044747.0,
+   23056746.0
+  ],
+  "crossings": [
+   {
+    "holder": "BNP Paribas",
+    "direction": "down",
+    "date": "2026-10-26",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     812009.0,
+     812009.0,
+     4.76,
+     3.52
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [
+   {
+    "holder": "BNP Paribas Financial Markets Paris",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     808734.0,
+     4.74,
+     808734.0,
+     3.51
+    ],
+    "total": false
+   },
+   {
+    "holder": "BNP Paribas Portzamparc",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     168.0,
+     null,
+     168.0,
+     null
+    ],
+    "total": false
+   },
+   {
+    "holder": "BNP Paribas Cardif",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     3107.0,
+     0.02,
+     3107.0,
+     0.01
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total BNP Paribas",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     812009.0,
+     4.76,
+     812009.0,
+     3.52
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "226C2102": {
+  "numero": "226C2102",
+  "isin": "FR0000121147",
+  "kind": "crossing",
+  "issuer": "FORVIA",
+  "market": "Euronext Paris",
+  "date": "2026-11-19",
+  "received": "2026-11-17",
+  "declarant": "The Goldman Sachs Group, Inc.",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   197089340.0,
+   227994552.0
+  ],
+  "crossings": [
+   {
+    "holder": "The Goldman Sachs Group, Inc.",
+    "direction": "down",
+    "date": "2026-11-11",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [],
+    "applies_to": "capital",
+    "figures": [
+     9038179.0,
+     9038179.0,
+     4.59,
+     3.96
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "226C2103": {
+  "numero": "226C2103",
+  "isin": "FR0000044448",
+  "kind": "crossing",
+  "issuer": "NEXANS",
+  "market": "Euronext Paris",
+  "date": "2026-11-19",
+  "received": "2026-11-17",
+  "declarant": "BlackRock Inc.",
+  "declarant_form": "la société",
+  "declarant_controlled_by": null,
+  "capacity": true,
+  "base": [
+   43746793.0,
+   43746793.0
+  ],
+  "crossings": [
+   {
+    "holder": "BlackRock Inc.",
+    "direction": "down",
+    "date": "2026-11-16",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     2171411.0,
+     2171411.0,
+     4.96,
+     4.96
+    ]
+   }
+  ],
+  "holdings": [],
+  "positions": [],
+  "footnotes": [
+   1,
+   2,
+   3
+  ],
+  "intent": false,
+  "status": "full"
+ },
+ "226C2162": {
+  "numero": "226C2162",
+  "isin": "FR0000121014",
+  "kind": "crossing",
+  "issuer": "LVMH MOET HENNESSY-LOUIS VUITTON",
+  "market": "Euronext Paris",
+  "date": "2026-11-26",
+  "received": "2026-11-20",
+  "declarant": "Agache",
+  "declarant_form": "la société en commandite par actions",
+  "declarant_controlled_by": null,
+  "capacity": false,
+  "base": [
+   494606080.0,
+   743358184.0
+  ],
+  "crossings": [
+   {
+    "holder": "Agache",
+    "direction": "up",
+    "date": "2026-11-20",
+    "thresholds_capital": [
+     5.0
+    ],
+    "thresholds_votes": [
+     5.0
+    ],
+    "applies_to": "both",
+    "figures": [
+     36009560.0,
+     68149199.0,
+     7.28,
+     9.17
+    ]
+   }
+  ],
+  "holdings": [
+   {
+    "figures": [
+     248935157.0,
+     492597589.0,
+     50.33,
+     66.27
+    ],
+    "date": "2026-11-20"
+   }
+  ],
+  "positions": [
+   {
+    "holder": "Famille Arnault",
+    "footnotes": [
+     3
+    ],
+    "section_date": null,
+    "figures": [
+     2825597.0,
+     0.57,
+     5338640.0,
+     0.72
+    ],
+    "total": false
+   },
+   {
+    "holder": "Agache",
+    "footnotes": [
+     1
+    ],
+    "section_date": null,
+    "figures": [
+     36009560.0,
+     7.28,
+     68149199.0,
+     9.17
+    ],
+    "total": false
+   },
+   {
+    "holder": "Christian Dior",
+    "footnotes": [
+     4
+    ],
+    "section_date": null,
+    "figures": [
+     210100000.0,
+     42.48,
+     419109750.0,
+     56.38
+    ],
+    "total": false
+   },
+   {
+    "holder": "Total groupe familial Arnault",
+    "footnotes": [],
+    "section_date": null,
+    "figures": [
+     248935157.0,
+     50.33,
+     492597589.0,
+     66.27
+    ],
+    "total": true
+   }
+  ],
+  "footnotes": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "intent": false,
+  "status": "full"
+ }
+}
