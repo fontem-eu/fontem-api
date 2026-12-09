@@ -131,5 +131,5 @@ def test_possible_figures():
 
 
 def test_parser_version_moved():
-    """v6 rereads every kept notice on the next load."""
-    assert amf_parse.PARSER_VERSION == 6
+    """v6 (these tables) and v7 (holder names) reread every kept notice."""
+    assert amf_parse.PARSER_VERSION >= 6

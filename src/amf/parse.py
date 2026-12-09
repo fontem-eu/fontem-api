@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from src.amf.text import PAGE_BREAK
 
-PARSER_VERSION = 6
+PARSER_VERSION = 7
 
 _MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
@@ -61,6 +61,7 @@ class Crossing:  # pylint: disable=too-many-instance-attributes
     text: str
     thresholds_capital: list[float] = field(default_factory=list)
     thresholds_votes: list[float] = field(default_factory=list)
+    holder_form: str | None = None      # "la société par actions simplifiée", as written
 
 
 @dataclass
@@ -259,17 +260,36 @@ def split_pages(text: str) -> tuple[list[str], dict[int, str]]:
     return body, notes
 
 
-def _footnote_marks(name: str, notes: dict[int, str]) -> tuple[str, list[int]]:
-    """'Agache1' -> ('Agache', [1]) when footnote 1 exists; '(1)' marks too."""
+def _marks(digits: str, notes: dict[int, str]) -> list[int]:
+    """The footnotes a run of digits marks: "1" or "12" when the notice has
+    that note, else "12" as notes 1 and 2 run together; [] for none."""
+    if int(digits) in notes:
+        return [int(digits)]
+    if len(digits) == 2 and all(int(d) in notes for d in digits) and digits[0] != digits[1]:
+        return [int(d) for d in digits]
+    return []
+
+
+def _footnote_marks(name: str, notes: dict[int, str],
+                    spaced: bool = False) -> tuple[str, list[int]]:
+    """'Agache1' -> ('Agache', [1]) when footnote 1 exists; '(1)', 'Dior2&'
+    and, with ``spaced``, 'BlackRock Inc. 1' mark too. A mark run into a
+    word of four letters or more goes even when its note was not read
+    ("Limited1", "Natixis1": no name ends so)."""
     refs: list[int] = []
     name = name.strip()
     while True:
-        m = re.search(r"\((\d{1,2})\)$", name) or re.search(r"(?<=[^\d\s])(\d{1,2})$", name)
-        if not m or int(m.group(1)) not in notes:
+        name = name.rstrip(" *&")
+        m = (re.search(r"\((\d{1,2})\)$", name) or re.search(r"(?<=[^\d\s])(\d{1,2})$", name)
+             or (re.search(r"(?<=\S)\s(\d)$", name) if spaced else None))
+        if not m:
             break
-        refs.insert(0, int(m.group(1)))
-        name = name[:m.start()].rstrip().rstrip(" *")
-    return name.rstrip(" *"), refs
+        marks = _marks(m.group(1), notes)
+        if not marks and not re.search(r"[^\W\d_]{4}\d{1,2}$", name):
+            break
+        refs[:0] = marks
+        name = name[:m.start()].rstrip()
+    return name.rstrip(" *&"), refs
 
 
 # ── header ───────────────────────────────────────────────────────────
@@ -617,11 +637,24 @@ def _value(key: str, cell: str, notes: dict[int, str]) -> float | None:
     return possible(key, number(text))
 
 
+def _marked(position: Position, cells: list[str], columns: list[str],
+            notes: dict[int, str]) -> list[str]:
+    """The figures of a row whose footnote mark stands in a column of its own
+    ("Christian Dior    1    208 212 746   41,25 …"): the mark goes to the row."""
+    if len(cells) == len(columns) + 1 and re.fullmatch(r"\d{1,2}", cells[0]) \
+            and int(cells[0]) in notes:
+        position.footnotes.append(int(cells[0]))
+        return cells[1:]
+    return cells
+
+
 def _fill(table: _Table, notes: dict[int, str]) -> None:
     """Settle the columns against the figures, then give each row its
     values (none for a row that has more or fewer figures than columns)."""
-    columns = _settled(table.columns, [cells for _, cells in table.figures])
-    for position, cells in table.figures:
+    rows = [(position, _marked(position, cells, table.columns, notes))
+            for position, cells in table.figures]
+    columns = _settled(table.columns, [cells for _, cells in rows])
+    for position, cells in rows:
         if len(cells) != len(columns):
             continue
         for col, cell in zip(columns, cells):
@@ -638,9 +671,31 @@ def _section(table: _Table, label: str, notes: dict[int, str]) -> None:
     table.section_date = fr_date(next(iter(re.findall(DATE, label)), None))
 
 
+_FIGURE_WORD = re.compile(r"\d[\d,.]*%?|ns|n\.s\.|-")
+
+
+def _run_together(line: str) -> str | None:
+    """The name of a row whose figures are one space apart, which no column
+    can be told from ("Magelio 291 514 10,80", "Hervé Giaoui 1 ns 1 ns"); None
+    for any other line. Short lines only: prose ends on a figure too."""
+    words = line.split()
+    if len(line.strip()) > 100:
+        return None
+    tail = 0
+    while tail < len(words) and _FIGURE_WORD.fullmatch(words[-1 - tail]):
+        tail += 1
+    name = words[:len(words) - tail]
+    figures = words[len(words) - tail:]
+    if tail < 2 or not name or len(name) > 8 or not any(w[0].isdigit() for w in figures):
+        return None
+    return " ".join(name)
+
+
 def _table_lines(lines: list[str], start: int, table: _Table, notes: dict[int, str],
                  out: list[Position]) -> int:
-    """Read rows after a header; returns the index after the table."""
+    """Read rows after a header; returns the index after the table. A row
+    whose figures run together is a row of its own, without figures: never
+    the end of the row before's name."""
     j = start
     while j < len(lines):
         line = lines[j]
@@ -652,18 +707,24 @@ def _table_lines(lines: list[str], start: int, table: _Table, notes: dict[int, s
                 out.append(_row(table, "", cells[1], line, notes))
         elif cells:
             out.append(_row(table, cells[0], cells[1], line, notes))
-        elif label and table.rows and not _name_goes_on(out[-1], label, lines[j + 1:j + 4]):
+        elif label and _run_together(line):
+            out.append(_row(table, _run_together(line) or "", [], line, notes))
+        elif label and table.rows and not _name_goes_on(out[-1], label, lines[j + 1:j + 4],
+                                                         notes):
             return j
         j += 1
     return j
 
 
-def _name_goes_on(last: Position, label: str, following: list[str]) -> bool:
+def _name_goes_on(last: Position, label: str, following: list[str],
+                  notes: dict[int, str]) -> bool:
     """A short line inside a table, before another row, ends the last row's
-    name ("Sous total Colony" / "Capital"); True when it did."""
+    name ("Sous total Colony" / "Capital", "Ltd8": its footnote mark too);
+    True when it did."""
     if not _wrapped(label, following):
         return False
-    last.holder = f"{last.holder} {label}"
+    last.holder, refs = _footnote_marks(f"{last.holder} {label}", notes)
+    last.footnotes.extend(refs)
     last.is_total = last.holder.lower().startswith(_TOTALS)
     return True
 
@@ -671,7 +732,8 @@ def _name_goes_on(last: Position, label: str, following: list[str]) -> bool:
 def _wrapped(label: str, following: list[str]) -> bool:
     """A short line inside a table, before another row: the end of the last
     row's name ("Capital", "(en qualité de société de")."""
-    return len(label) < 60 and len(label.split()) <= 6 and any(_cells(f) for f in following)
+    return len(label) < 60 and len(label.split()) <= 6 and \
+        any(_cells(f) or _run_together(f) for f in following)
 
 
 def _header(lines: list[str], i: int) -> list[str]:
@@ -731,9 +793,10 @@ _DECLARANT = re.compile(
     r"(?:a|ont) (?:déclaré|précisé|effectué)",
     re.S)
 _FORMS = ("la société en commandite par actions",
-          "la société par actions simplifiée unipersonnelle",
-          "la société par actions simplifiée", "la société anonyme", "la société européenne",
-          "la société à responsabilité limitée", "la société civile",
+          "la société par actions? simplifiée unipersonnelle",
+          "la société par actions? simplifiée", "la société anonyme", "la société européenne",
+          "la société à responsabilité limitée", "la société civile immobilière",
+          "la société civile",
           "la société", "le fonds commun de placement", "le fonds", "la fondation",
           "l[’']établissement public", "la caisse", "le groupe")
 # "de droit suisse", "de droit des Iles Caïmans", "de droit de l'état du
@@ -839,7 +902,7 @@ def party(raw: str, notes: dict[int, str]) -> _Party:
     name = re.sub(r"\([^)]*\)", " ", raw)
     if re.search(r":\s*[-–•]|\s•\s|destinataire.*:", name):
         name = re.split(r":\s*|\s•\s*", name)[-1]      # the last bullet's subject
-    name = re.sub(r"^\s*(?:\d\.|[-–•])\s*", "", _clean(name))
+    name = re.sub(r"^\s*(?:\d\.|[-–•\xad])\s*", "", _clean(name))
     out = _Party(None)
     m = _CAPACITY.search(name)
     if m:
@@ -849,7 +912,7 @@ def party(raw: str, notes: dict[int, str]) -> _Party:
         out.controlled_by, name = name[m.end():].strip(" ,"), name[:m.start()].rstrip(" ,")
     out.form, name = strip_form(name.strip(" ,"))
     name = re.sub(r"^(?:la|le|les|l[’'])\s*(?=[A-ZÉÈÀ])", "", name.strip(" ,"))
-    name, out.footnotes = _footnote_marks(name, notes)
+    name, out.footnotes = _footnote_marks(name, notes, spaced=True)
     out.name = name[:300] or None
     return out
 
@@ -866,23 +929,26 @@ def _declarant(body: str, notice: Notice) -> None:
     address = next((g for g in re.findall(r"\(([^()]*)\)", d.group("who"))
                     if re.search(r"\d{4,5}", g)), None)
     notice.declarant_address = _clean(address) if address else None
-    who = party(d.group("who"), notice.footnotes)
+    raw = d.group("who")
+    inner = _INNER_VERB.search(raw)     # "Amundi Group a informé l'AMF qu'elle …"
+    who = party(raw[:inner.start()] if inner else raw, notice.footnotes)
     (notice.declarant, notice.declarant_form, notice.declarant_capacity,
      notice.declarant_controlled_by, notice.declarant_footnotes) = (
         who.name, who.form, who.capacity, who.controlled_by, who.footnotes)
 
 
-def _bullet_subject(before: str, notes: dict[int, str]) -> str | None:
+def _bullet_subject(before: str, notes: dict[int, str]) -> _Party | None:
     """The subject of a crossing listed as a bullet ("- M. X a déclaré
     avoir franchi …"), or None when the crossing is the declarant's own."""
-    parts = re.split(r"(?:^|\s)[-–•]\s+", re.sub(r"\([^)]*\)", "", before))
+    parts = re.split(r"(?:^|\s)[-–•\xad]\s+", re.sub(r"\([^)]*\)", "", before))
     if len(parts) < 2 or re.match(r"Par (?:un |des )?(?:courrier|lettre)", parts[-1].strip()):
         return None      # "1 - Par courrier …": a numbered paragraph, the declarant's own
-    who = parts[-1].strip()
+    who = _SUBJECT_LEAD.sub("", parts[-1].strip())
     verb = re.search(r"\s(?:a|ont)\s+(?:déclaré|franchi|précisé|informé)", who)
     if verb:
         who = who[:verb.start()]
-    return party(who, notes).name
+    found = party(who, notes)
+    return found if found.name else None
 
 
 def _applies_to(what: str) -> str:
@@ -938,21 +1004,34 @@ def _crossing(seq: int, m: re.Match, clause: str, notice: Notice,
     if len(capital) + len(votes) > first:      # more groups followed the first
         applies = "both" if capital == votes else "mixed"
     before = clause[:m.start()]
+    subject = _bullet_subject(before, notice.footnotes) or _clause_subject(before, notice.footnotes)
     return Crossing(
         seq=seq,
-        holder=(_bullet_subject(before, notice.footnotes)
-                or _clause_subject(before, notice.footnotes) or notice.declarant),
+        holder=subject.name if subject else notice.declarant,
+        holder_form=subject.form if subject else notice.declarant_form,
         direction="up" if m.group("dir").lower() == "hausse" else "down",
         date=fr_date(m.group("date")) or fallback,
         thresholds=both, applies_to=applies, thresholds_capital=capital, thresholds_votes=votes,
         mode=_clean(mode) if mode else None, text=text, **figures)
 
 
-_SUBJECT_LEAD = re.compile(r"^(?:Par ailleurs|En outre|De plus|De même|Par le même courrier)"
-                           r"\s*,\s*", re.I)
+_SUBJECT_LEAD = re.compile(
+    r"^(?:Par ailleurs|En outre|De plus|De même|Au total|Par conséquent|"
+    r"[AÀ] cette (?:même )?(?:occasion|date)|Dans ces conditions[^,]{0,120}|"
+    r"Par suite d[^,]{0,120}|Au résultat d[^,]{0,60}|"
+    r"Par (?:le|les|ce|ces|un|une) [^,]{0,30}?(?:courriers?|lettres?)[^,]{0,80}?"
+    r"(?:,\s*complétée? par [^,]{0,60})?)"
+    r"(?:\s*,\s*|\s+(?=(?:la société|le fonds|le groupe)\b))", re.I)
+#: A verb inside a subject: the subject ends before it ("Amundi Group a
+#: informé l'AMF qu'elle n'avait pas franchi …").
+_INNER_VERB = re.compile(r"\s(?:a|ont|n[’']a|n[’']ont|avait|avaient)\s+"
+                         r"(?:informé|déclaré|précisé|rectifié|franchi|pas)\b")
+#: Where a second subject starts after a first one's sentence ("X a déclaré
+#: avoir franchi …, et Y ont déclaré"): its "et".
+_NEXT_SUBJECT = re.compile(r"(?:,\s*|\s)et\s+(?=(?:la |le |les |l[’']|M\.|Mme|[A-ZÉÈÀ]))")
 
 
-def _clause_subject(before: str, notes: dict[int, str]) -> str | None:
+def _clause_subject(before: str, notes: dict[int, str]) -> _Party | None:
     """The subject of "<X> a/ont déclaré avoir franchi" in the crossing's own
     sentence, when it is not the letter's ("Par courrier …, X a déclaré" is
     the declarant's): "Par ailleurs, M. A, M. B et la société C ont déclaré
@@ -962,10 +1041,15 @@ def _clause_subject(before: str, notes: dict[int, str]) -> str | None:
         return None
     verb = verbs[-1]
     who = _SUBJECT_LEAD.sub("", before[:verb.start()].strip())
-    if not who or who[0].islower() or re.search(
+    inner = _INNER_VERB.search(who)
+    if inner:        # two statements: the second subject, else the first
+        later = list(_NEXT_SUBJECT.finditer(who, inner.end()))
+        who = who[later[-1].end():] if later else who[:inner.start()]
+    if not who or (who[0].islower() and strip_form(who)[0] is None) or re.search(
             r"Par (?:un |deux |des )?(?:courriers?|lettres?|courriel)", who):
         return None      # the letter's own declarant, or a sentence cut short
-    return party(who, notes).name
+    found = party(who, notes)
+    return found if found.name else None
 
 
 def _crossings(parts: list[str], notice: Notice) -> None:

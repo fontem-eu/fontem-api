@@ -16,8 +16,9 @@ Identity, few false links (the owner's rule for SAME_AS):
   France; else a new company keyed by that name;
 - a company holder by the consolidator's exact matches (name, and the
   country its legal form says: "de droit suisse", a French form); fuzzy
-  candidates are never taken; else a new company keyed by its name, so the
-  same name in two notices is one node;
+  candidates are never taken; else a new company keyed by its name
+  (``holder_key``: case, accents and a trailing legal form aside), so the
+  same name in two notices, however spelt, is one node;
 - a person by name (the notices give no other identifier); families,
   concerts, totals and "public" lines are groups, not holders, and stay in
   SQL only.
@@ -30,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
@@ -42,11 +44,14 @@ DATASET = "amf-bdif"
 _COMPANY, _PERSON_KIND = "Company", "person"
 IRI = "http://data.fontem.eu/id/"
 
-#: Holders that are groups or remainders, not one legal or natural person.
+#: Holders that are groups or remainders, not one legal or natural person
+#: ("Total S.A." and "Groupe Industriel Marcel Dassault" are companies).
 _GROUP = re.compile(
-    r"^(?:total|sous-total|famille|groupe|concert|public|flottant|autodétention|"
+    r"^(?:total(?!\s+(?:S\.?A\.?|SE)\s*$|\s+Gas & Power)|sous-total|famille|"
+    r"groupe(?=\s+(?:famil|de concert|d[’']actionnaires|"
+    r"\w[’']?\s*$)|\s*$)|concert|public|flottant|autodétention|"
     r"auto-détention|actions? (?:propres|auto-détenues)|autocontrôle|salariés|personnel|"
-    r"divers|autres|dont|fonds gérés|fcpe|flottant|nominatif|porteur|investisseurs|"
+    r"divers|autres|dont|fonds gérés|fcpe|flottant|nominatif|porteur|investisseurs|assimilation|"
     r"autorité des marchés)\b", re.I)
 _PERSON = re.compile(r"^(?:M\.|Mme|Mmes|MM\.|Mlle|Monsieur|Madame|Mademoiselle)\s+", re.I)
 _DE_DROIT = {
@@ -70,8 +75,9 @@ _FRENCH_FORM = re.compile(
     re.I)
 
 LATEST_SQL = """
-SELECT n.isin, n.issuer, c.holder, concat_ws(' ', n.declarant_form, n.declarant_address)
-       AS about, c.shares, c.votes, c.pct_capital, c.pct_votes,
+SELECT n.isin, n.issuer, c.holder,
+       coalesce(c.holder_form, concat_ws(' ', n.declarant_form, n.declarant_address)) AS about,
+       c.shares, c.votes, c.pct_capital, c.pct_votes,
        coalesce(c.crossing_date, n.notice_date)::text AS as_of, n.numero, n.notice_id,
        'crossing' AS basis
 FROM amf.crossing c JOIN amf.notice n USING (notice_id)
@@ -114,10 +120,37 @@ class Stake:  # pylint: disable=too-many-instance-attributes
                                          default=str).encode()).hexdigest()
 
 
+#: Legal forms that end a name, by where they come from. A French one does
+#: not tell two holders apart ("FINANCIERE AGACHE", "Financière Agache SA");
+#: a foreign one stays in the key as its country's family, so "… Asset
+#: Management B.V." and "… Asset Management L.P." stay two. "S.à r.l." reads
+#: "sa rl" once its dots and accents go.
+_FORM_FAMILY = {
+    **dict.fromkeys(("sa", "sas", "sasu", "sca", "scs", "se", "sarl", "rl"), ""),
+    # partnerships and civil companies are vehicles of their own beside the
+    # company of the same name ("Apax Partners SA", "Apax Partners SNC")
+    "snc": "snc", "sc": "sc", "sci": "sci", "lp": "lp", "llp": "llp",
+    **dict.fromkeys(("bv", "nv"), "nl"),
+    **dict.fromkeys(("llc", "inc", "corp", "corporation"), "us"),
+    **dict.fromkeys(("ltd", "limited", "plc"), "uk"),
+    **dict.fromkeys(("ag", "gmbh"), "de"), **dict.fromkeys(("spa", "srl"), "it"),
+    "ab": "se", "asa": "no"}
+
+
 def holder_key(name: str) -> str:
-    """The same holder written several ways ("BlackRock, Inc.", "BlackRock
-    Inc"; "J.P. Morgan", "JP Morgan", "JPMorgan"; "AGACHE ") -> one key."""
-    return re.sub(r"[\s.,;:'’]", "", name).lower()
+    """The same holder written several ways -> one key: case, accents, dots
+    and a trailing French legal form aside ("FINANCIERE AGACHE", "Financière
+    Agache SA"; "BlackRock, Inc.", "BlackRock Inc"; "J.P. Morgan", "JPMorgan").
+    Other words count ("Agache" and "Financière Agache" are two), and so does
+    a foreign form's country ("Goldman Sachs Asset Management B.V." and "… L.P.")
+    and a partnership's form ("Apax Partners SA" and "Apax Partners SNC")."""
+    bare = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    words = [w for w in re.split(r"[\s,;:'’]+", bare.replace(".", "")) if w]
+    family = ""
+    while len(words) > 1 and words[-1] in _FORM_FAMILY:
+        form = words.pop()
+        family = family or _FORM_FAMILY[form]
+    return "".join(words) + (f"|{family}" if family else "")
 
 
 _COMPANY_WORD = re.compile(
@@ -127,31 +160,95 @@ _COMPANY_WORD = re.compile(
     r"Capital|Partners|Gestion|Management|Fund|Funds|Fonds|Asset|Advisors|Advisers|Group|Groupe|"
     r"Caisse|Banque|Bank|Assurances?|Mutuelle|Finance|Financi[eè]re|Compagnie|Société|Trust|"
     r"Foundation|Fondation|Associés|Equity|Ventures|Industries|International|Corporation|Corp\.?|"
-    r"Company|Co\.|FCP|FCPE|FCPI|FCPR|SICAV|SGP|AMF?)\b", re.I)
+    r"Company|Co\.|FCP|FCPE|FCPI|FCPR|SICAV|SGP|AMF?|[ÉE]tat français)\b", re.I)
 _FRAGMENT = re.compile(r"^[a-zà-ÿ\d]")         # "agissant …", "de droit …", "20 …"
-_SEVERAL = re.compile(r"\s(?:et|and|&)\s+(?:M\.|Mme|ses|son|sa|les|la|le)\b|\bconcert\b|"
-                      r"\bmembres\b|\bfamill|\bindivision\b", re.I)
+_SEVERAL = re.compile(r"\s(?:et|and|&)\s+(?:M\.|Mme|Madame|Monsieur|ses|son|sa|les|la|le)\b|"
+                      r"\bconcert\b|\bmembres\b|\bfamill|\bindivision\b|"
+                      r"^(?:les|des|chacune des) sociétés\b|,[^,]{1,60}\set\s+(?-i:[A-ZÉ])|"
+                      r",\s*et\s+(?-i:[A-ZÉ])", re.I)
+#: Two table lines run into one name: a legal form, or a total, then another
+#: name ("Bpifrance Participations SA Bpifrance Investissement", "Morgan
+#: Stanley & Co. LLC Total Morgan Stanley"); a branch's name is one.
+_TWO_NAMES = re.compile(r"\S\s+(?:(?-i:Ltd|Limited|LLC|Inc|SA|SAS|plc|PLC|GmbH|BV|B\.V|L\.P|LP)"
+                        r"\.?\s+(?-i:[A-Z])\w+\s+(?-i:[A-Z])(?!.*\bBranch\b)|"
+                        r"(?-i:Total|Sous-total)\s+\S)")
+#: What starts a sentence about the holder, not its name: "Par un second
+#: courrier reçu le …, la société X", "A cette occasion, la société X",
+#: "C) a- La société X", a bullet.
+_PREAMBLE = re.compile(
+    r"^(?:[A-Za-z]\)\s*(?:[a-z]-\s*)?|[-–•\xad]\s*|"
+    r"(?:Par (?:le|les|ce|ces|un|une) [^,]{0,30}?(?:courriers?|lettres?)[^,]{0,80}?"
+    r"(?:,\s*complétée? par [^,]{0,60})?|Par suite d[^,]{0,120}|Au résultat d[^,]{0,60}|"
+    r"[AÀ] cette (?:même )?(?:occasion|date)|Au total|Par ailleurs|Il est (?:précisé|rappelé) que|"
+    r"En outre|Par conséquent)(?:\s*,\s*|\s+(?=(?:la société|le fonds|le groupe)\b)))", re.I)
+#: Where a name ends inside a sentence: its verb, a correction's heading.
+_NAME_ENDS = re.compile(r"\s(?:a|ont|n[’']a|n[’']ont)\s+(?:informé|déclaré|précisé|rectifié|"
+                        r"franchi|pas)\b|\s(?:Rectificatif|Complément)\b|\sIl est rappelé|"
+                        r"\squ[’'](?:elle|il)s? contrôl|\sdéclaré avoir\b")
+#: Words no name holds: the name is a sentence, or figures ran into it.
+_NOT_A_NAME = re.compile(r"\b(?:résult\w*|franchissement|détien\w*|détenai\w*|détention|"
+                         r"représentant|soit|susvisée?|conséquence|acquis|appartenant|"
+                         r"composée?|dirigeants|suivante|fallait)\b|courrier reçu|\d,\d|\d \d{3}\b|"
+                         r"^(?:P\.?\s?O\.?\s)?Box\s+\d", re.I)
+#: What follows a name: its role (", agissant …", ", directement …", ",
+#: société d'investissement …"), its address (", 1209 Orange Street", "103
+#: rue de Grenelle").
+_NAME_TAIL = re.compile(
+    r",\s+(?:agissant|contrôlée?|détenue?|filiale|directement|indirectement|"
+    r"individuellement|de concert|par l[’']intermédiaire|représentée?|"
+    r"société d[’']|appartenant|établissement public)\b|"
+    r"\s+\d{1,4}(?:\s?bis|\s?ter)?,?\s+(?:rue|avenue|boulevard|bd|place|quai|allée)\b|"
+    r"\s+agissant\b|\s+pour le compte\b|,\s+(?=\d|rue\b|avenue\b|bd\b|"
+    r"boulevard\b|place\b|quai\b|c/o\b|Corporation Trust)")
+#: A legal form with a footnote mark run into it ("Plc1", "Ltd8", "r.l1").
+_FORM_MARK = re.compile(r"\b(Plc|PLC|Ltd|LLC|LLP|Inc|SAS|SCA|SARL|GmbH|AG|SE|SA|NV|BV|r\.l|S\.A|"
+                        r"L\.P)\d{1,2}$")
+
+
+def _bare_name(raw: str) -> str:
+    """The name in a holder's text: no preamble, address, parenthesis, role
+    ("agissant …", ", directement et indirectement …") or footnote mark."""
+    name = _PREAMBLE.sub("", raw.strip())
+    name = _NAME_ENDS.split(name, maxsplit=1)[0]
+    name = _NAME_TAIL.split(name, maxsplit=1)[0]
+    name = re.sub(r"\([^()]*\)", " ", name)
+    name = name.split("(", 1)[0]                        # "Bpifrance (en sa qualité de"
+    if ")" in name:                                     # "OncoDNA1 , Belgique)"
+        name = re.split(r"\s*,|\)", name, maxsplit=1)[0]
+    name = re.sub(r"\s+", " ", name).strip(" .,;:*&«»\"“”")
+    name = re.sub(r"(?<=[^\W\d_]{4})\d{1,2}(?=$|\s*,)", "", name)  # "Limited1": a mark
+    name = _FORM_MARK.sub(r"\1", name)
+    _, name = amf_parse.strip_form(name)
+    return re.sub(r"^(?:la|le|les|l[’'])\s*(?=[A-ZÉÈÀ])", "", name.strip(" ,"))
 
 
 def clean_holder(raw: str, about: str | None = None) -> tuple[str | None, str | None]:
     """A holder's name as a node takes it and its kind ("person", "company"),
-    or (name, None) when it cannot be told: groups, families, fragments and
-    names with no sign of either stay in SQL only (few false links)."""
-    name = re.split(r",\s+(?:agissant|contrôlée?|détenue?|filiale)\b|\s+agissant\b|"
-                    r"\s+pour le compte\b|,\s+(?=\d|rue\b|avenue\b|bd\b|boulevard\b|place\b|"
-                    r"quai\b|c/o\b|Corporation Trust)", raw, maxsplit=1)[0]
-    name = re.sub(r"\([^)]*\)", " ", name)
-    name = re.sub(r"\s+", " ", name).strip(" .,;:*")
-    _, name = amf_parse.strip_form(name)
-    name = name.strip()
-    if len(name) < 2 or _GROUP.match(name) or _FRAGMENT.match(name) or _SEVERAL.search(name):
+    or (name, None) when it cannot be told: groups, families, fragments,
+    sentences, several holders in one and names with no sign of either stay
+    in SQL only (few false links)."""
+    name = _bare_name(raw)
+    if _not_one_holder(name):
         return None, None
     if _PERSON.match(name):
-        return _PERSON.sub("", name), _PERSON_KIND
+        person = _PERSON.sub("", name)
+        # "de Salaberry" is a name; "et Madame …", "ou Mme …" are not
+        particle = re.match(r"(?:de|du|des|d[’']|van|von|le|la)\s", person)
+        if re.match(r"(?:et|ou|and)\b", person) or (_not_one_holder(person) and not particle):
+            return None, None
+        return person, _PERSON_KIND
     if _COMPANY_WORD.search(name) or (about and re.search(r"soci[ée]t[ée]|fonds|SAS|SA\b",
                                                          about, re.I)):
         return name, "company"
     return name, None
+
+
+def _not_one_holder(name: str) -> bool:
+    """Too short or too long for a name, a group, a fragment, a sentence,
+    figures, several holders, or two names run together."""
+    return (len(name) < 2 or len(name) > 120 or bool(_GROUP.match(name))
+            or bool(_FRAGMENT.match(name)) or bool(_SEVERAL.search(name))
+            or bool(_NOT_A_NAME.search(name)) or bool(_TWO_NAMES.search(name)))
 
 
 def country_of(about: str | None) -> str | None:
@@ -255,6 +352,13 @@ def issuer_id(isin: str) -> str:
     return gmr_id.from_ftm(DATASET, f"issuer:{isin}")
 
 
+def minted_holder_id(stake: Stake) -> str:
+    """A company holder this loader mints: keyed by its holder key and
+    country, so another spelling of the name later ("FINANCIERE AGACHE",
+    "Financière Agache SA") lands on the same node."""
+    return gmr_id.from_ftm(DATASET, f"holder:{holder_key(stake.holder)}|{stake.country or ''}")
+
+
 def person_id(name: str) -> str:
     """A person the notices name: keyed by the name they give."""
     return gmr_id.from_ftm(DATASET, f"person:{holder_key(name)}")
@@ -334,9 +438,11 @@ class _Run:
         self.issuers.update(found)
         self.out["issuers_listed"] += len(found)
 
-    def _company(self, org: Org, minted_counter: str, found_counter: str | None) -> str:
+    def _company(self, org: Org, minted_counter: str, found_counter: str | None,
+                 minted_id: str | None = None) -> str:
         gid, minted = self.sinks.resolve(org)
         if minted:
+            gid = minted_id or gid
             self.sinks.emit("UpsertCompany", *company_event(org, gid))
             self.out[minted_counter] += 1
         elif found_counter:
@@ -372,7 +478,7 @@ class _Run:
         key = f"{holder_key(stake.holder)}|{stake.country}"
         if key not in self.holders:
             self.holders[key] = self._company(holder_org(stake), "holders_minted",
-                                              "holders_found")
+                                              "holders_found", minted_holder_id(stake))
         return self.holders[key]
 
     def edge(self, stake: Stake) -> str | None:

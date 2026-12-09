@@ -16,7 +16,8 @@ Tables (a notice's rows go and come back together, in one transaction):
                      (full, partial, none) and the whole ``text``.
 ``amf.notice_company``  the companies BDIF files it under (``jeton`` is the
                      AMF's id for a company, ``role`` SocieteConcernee...).
-``amf.crossing``     each crossing declared: by whom (``holder``), direction (up/down), date,
+``amf.crossing``     each crossing declared: by whom (``holder``, and ``holder_form``
+                     as written: "la société par actions simplifiée"), direction (up/down), date,
                      ``thresholds`` (5, 10...), of the capital, the votes or
                      both, how (directly, in concert...), and the holding
                      after it: shares, votes, % capital, % votes.
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS amf.crossing (
 );
 ALTER TABLE amf.crossing ADD COLUMN IF NOT EXISTS thresholds_capital numeric[];
 ALTER TABLE amf.crossing ADD COLUMN IF NOT EXISTS thresholds_votes numeric[];
+ALTER TABLE amf.crossing ADD COLUMN IF NOT EXISTS holder_form text;
 ALTER TABLE amf.notice ADD COLUMN IF NOT EXISTS declarant_controlled_by text;
 CREATE INDEX IF NOT EXISTS crossing_notice_idx ON amf.crossing (notice_id);
 CREATE TABLE IF NOT EXISTS amf.holding (
@@ -221,12 +223,12 @@ def load_notice(conn: psycopg.Connection, record: dict[str, Any], docs: list[Doc
             cur.executemany(
                 "INSERT INTO amf.crossing (notice_id, seq, holder, direction, crossing_date, "
                 "thresholds, applies_to, mode, shares, votes, pct_capital, pct_votes, text, "
-                "thresholds_capital, thresholds_votes) VALUES "
-                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
+                "thresholds_capital, thresholds_votes, holder_form) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", [
                 (nid, c.seq, c.holder, c.direction, c.date, c.thresholds, c.applies_to, c.mode,
                  c.shares,
                  c.votes, c.pct_capital, c.pct_votes, c.text, c.thresholds_capital,
-                 c.thresholds_votes) for c in notice.crossings])
+                 c.thresholds_votes, c.holder_form) for c in notice.crossings])
             cur.executemany(
                 "INSERT INTO amf.holding (notice_id, seq, shares, votes, pct_capital, pct_votes, "
                 "text, holding_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", [
