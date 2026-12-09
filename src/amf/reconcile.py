@@ -89,19 +89,34 @@ def _by_segment(iris: list[str]) -> dict[str, list[str]]:
 _LABELS = {"Company": ("Company", "InvestmentFund"), "Person": ("Person",)}
 
 
-def holds_in_graph(session, iris: list[str], batch: int = 500) -> dict[str, str]:
-    """IRI -> "identifier" (it has a hard identifier), "linked" (a relationship
-    other than an AMF OWNS edge) or "" (nothing holds it); IRIs not in the
-    graph are left out."""
-    out: dict[str, str] = {}
-    hard = " OR ".join(f"n.{p} IS NOT NULL" for p in _HARD_IDS)
+def _why(record) -> str:
+    """Why a node must stay: "identifier", "linked", or "" (nothing holds it)."""
+    if record["hard"]:
+        return "identifier"
+    if record["others"]:
+        return "linked"
+    return ""
+
+
+def _lookups(iris: list[str], batch: int):
+    """(label, segment, gmr_ids) per query: each segment's ids in batches,
+    under each label its node may carry."""
     for segment, ids in _by_segment(iris).items():
         for label in _LABELS.get(segment, ()):
-            cypher = _HOLDS_CYPHER.format(label=label, hard=hard)
             for start in range(0, len(ids), batch):
-                for r in session.run(cypher, ids=ids[start:start + batch], ds=graph.DATASET):
-                    why = "identifier" if r["hard"] else "linked" if r["others"] else ""
-                    out[f"{graph.IRI}{segment}/{r['id']}"] = why
+                yield label, segment, ids[start:start + batch]
+
+
+def holds_in_graph(session, iris: list[str], batch: int = 500) -> dict[str, str]:
+    """IRI -> "identifier" (it has a hard identifier), "linked" (a relationship
+    other than an AMF OWNS edge or an unreviewed SAME_AS) or "" (nothing
+    holds it); IRIs not in the graph are left out."""
+    hard = " OR ".join(f"n.{p} IS NOT NULL" for p in _HARD_IDS)
+    out: dict[str, str] = {}
+    for label, segment, ids in _lookups(iris, batch):
+        cypher = _HOLDS_CYPHER.format(label=label, hard=hard)
+        for record in session.run(cypher, ids=ids, ds=graph.DATASET):
+            out[f"{graph.IRI}{segment}/{record['id']}"] = _why(record)
     return out
 
 
