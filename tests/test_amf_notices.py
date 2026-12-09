@@ -386,6 +386,38 @@ def test_fetch_never_asks_twice_for_a_document(tmp_path):
     assert len(client.fetched) == 1
 
 
+class MissingDocBdif(FakeBdif):
+    """A Bdif stand-in whose .htm document is gone (404)."""
+
+    def document(self, path):
+        """404 for the .htm, a PDF otherwise."""
+        if path.endswith(".htm"):
+            response = requests.Response()
+            response.status_code = 404
+            raise requests.HTTPError("404", response=response)
+        return super().document(path)
+
+
+def test_a_document_bdif_no_longer_serves_is_skipped(tmp_path):
+    """212C0884 lists an .htm (404) and a .pdf: the run keeps the PDF and
+    goes on; the .htm is counted missing."""
+    record = {**_record(), "numero": "212C0884", "indexYear": 2012, "documents": [
+        {"nomFichier": "212C0884.htm", "path": "2012/212C0884/A.htm", "format": None,
+         "accessible": True, "docRegulateur": True},
+        {"nomFichier": "212C0884.pdf", "path": "2012/212C0884/B.pdf", "format": None,
+         "accessible": True, "docRegulateur": True}]}
+    out = load_amf_notices.fetch(MissingDocBdif([record]), bdif.Cache(tmp_path),
+                                 [(date(2012, 1, 1), date(2012, 12, 31))])
+    assert (out["documents_fetched"], out["documents_missing"]) == (1, 1)
+
+
+def test_the_format_comes_from_the_name_when_bdif_leaves_it_empty():
+    """An empty format reads from the file's extension."""
+    assert bdif.doc_format({"format": None, "nomFichier": "212C0884.htm"}) == "HTM"
+    assert bdif.doc_format({"format": "PDF", "nomFichier": "x"}) == "PDF"
+    assert bdif.doc_format({"format": None, "path": "2012/212C0884/X.pdf"}) == "PDF"
+
+
 def test_years_read_as_ranges_and_lists():
     """--years 2006-2008,2026."""
     assert load_amf_notices._years("2006-2008,2026") == [2006, 2007, 2008, 2026]  # pylint: disable=protected-access

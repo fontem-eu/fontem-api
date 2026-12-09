@@ -183,6 +183,16 @@ class Cache:
                     yield json.loads(path.read_text(encoding=_UTF8))
 
 
+def doc_format(doc: dict[str, Any]) -> str:
+    """PDF, HTM...: BDIF's format, else the file's extension (a few
+    records leave the format empty: 212C0884 lists an .htm and a .pdf)."""
+    given = doc.get("format")
+    if given:
+        return str(given).upper()
+    name = doc.get("nomFichier") or doc.get("path") or ""
+    return os.path.splitext(name)[1].lstrip(".").upper()
+
+
 def documents(record: dict[str, Any]) -> list[dict[str, Any]]:
     """The record's documents that can be fetched (accessible, with a path)."""
     return [d for d in record.get("documents") or []
