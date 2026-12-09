@@ -383,7 +383,7 @@ _COLUMN_FIELDS = {**{f: (f,) for f in FIGURES}, "both": (SHARES, VOTES),
                   "pct_both": (PCT_CAPITAL, PCT_VOTES), "skip_count": (), "skip_pct": ()}
 #: A lone "%" column: the percentage of the column before it.
 _PCT_OF = {SHARES: PCT_CAPITAL, VOTES: PCT_VOTES, "both": "pct_both"}
-_FIGURE = re.compile(r"^-?[\d ,.  %]+$|^-$|^(?:ns|n\.s\.|nd|n\.d\.|n/a)$", re.I)
+_FIGURE = re.compile(r"^-?[\d ,.\u00a0\u202f%]+$|^-$|^(?:ns|n\.s\.|nd|n\.d\.|n/a)$", re.I)
 _TOTALS = ("total", "sous-total", "sous total")
 _SECTION = re.compile(r"^(situation|avant|après|au \d|à l[’']issue|post|pré)", re.I)
 # "84,06 13 428 025": a percentage run into the next figure by one space
@@ -579,7 +579,7 @@ def _cell_kind(cell: str) -> str | None:
         return _PCT
     if re.fullmatch(r"\d{1,3},\d{1,4}", text):
         return _PCT if (number(text) or 0) <= 100 else None
-    if re.fullmatch(r"\d{1,3}(?:[ .  ]\d{3})+", text) or \
+    if re.fullmatch(r"\d{1,3}(?:[ .\u00a0\u202f]\d{3})+", text) or \
             (text.isdigit() and int(text) > 100):
         return _COUNT
     return None
