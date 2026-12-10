@@ -427,6 +427,8 @@ class _Run:
         self.sinks = sinks
         self.issuers: dict[str, str] = {}
         self.holders: dict[str, str] = {}
+        #: (holder IRI, issuer IRI) of every edge this run emitted.
+        self.edges: set[tuple[str, str]] = set()
         self.out = {"emitted": 0, "unchanged": 0, "issuers_listed": 0, "issuers_minted": 0,
                     "issuers_unknown": 0,
                     "holders_found": 0, "holders_minted": 0, "persons": 0}
@@ -487,26 +489,35 @@ class _Run:
         if issuer is None:
             return None
         hid = self.holder(stake)
-        self.sinks.emit("UpsertRelationship", *edge_event(stake, hid, issuer))
+        iri, payload = edge_event(stake, hid, issuer)
+        self.sinks.emit("UpsertRelationship", iri, payload)
+        self.edges.add((payload["src_iri"], payload["dst_iri"]))
         self.out["emitted"] += 1
         return hid
 
 
-def run(stakes: list[Stake], state, sinks: Sinks, batch: int = 500) -> dict[str, int]:
+def run(stakes: list[Stake], state, sinks: Sinks, batch: int = 500, *,
+        produced: set | None = None) -> dict[str, int]:
     """Emit the stakes that are new or changed since this environment's
     last run: their holders and issuers first, then the edge; each batch
-    commits before the run remembers it."""
+    commits before the run remembers it. Given ``produced`` (a reconcile),
+    every stake is emitted and each edge's (holder IRI, issuer IRI) is
+    collected into it."""
     from src.etl.registers import common  # pylint: disable=import-outside-toplevel
     work = _Run(sinks)
     for start in range(0, len(stakes), batch):
         chunk = stakes[start:start + batch]
         todo = common.plan(state, DATASET, "stake", [(s.key, s.digest()) for s in chunk])
+        if produced is not None:
+            todo.unchanged.clear()
         work.out["unchanged"] += len(todo.unchanged)
         emit_now = [s for s in chunk if s.key not in todo.unchanged]
         work.listed(emit_now)
         emitted = [(s, work.edge(s)) for s in emit_now]
         sinks.checkpoint()
         state.remember(DATASET, "stake", [(s.key, s.digest(), hid) for s, hid in emitted if hid])
+    if produced is not None:
+        produced.update(work.edges)
     return {"stakes": len(stakes), **work.out}
 
 
@@ -525,7 +536,7 @@ class Committer:
         if self._batch is None:
             self._open = self._log.batch(uuid.uuid4(), producer="load_amf_notices", chunk=1000)
             self._batch = self._open.__enter__()  # pylint: disable=unnecessary-dunder-call
-        domain = "person" if event_type == "UpsertPerson" else "company"
+        domain = "person" if event_type == "UpsertPerson" or "/Person/" in iri else "company"
         self._batch.upsert(event_type, iri=iri, domain=domain, payload=payload)
 
     def checkpoint(self) -> None:
