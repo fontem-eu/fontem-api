@@ -139,9 +139,11 @@ def test_a_run_emits_holders_issuers_and_edges():
 def test_a_stake_sold_down_to_nothing_ends_the_edge():
     """Prigest at 0%: the edge says so, and ends at that date."""
     fake = FakeSinks()
-    graph.run(_stakes(), MemoryState(), fake.sinks())
+    stakes = _stakes()
+    graph.run(stakes, MemoryState(), fake.sinks())
+    prigest = graph.minted_holder_id(next(s for s in stakes if s.holder == "Prigest"))
     [edge] = [e[2] for e in fake.events if e[0] == "UpsertRelationship"
-              and e[2]["src_iri"].endswith("minted:Prigest")]
+              and e[2]["src_iri"].endswith(prigest)]
     assert edge["properties"]["current"] is False and edge["valid_to"] == "2010-12-17"
 
 
