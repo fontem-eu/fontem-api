@@ -174,10 +174,34 @@ def load(dsn: str, cache: bdif.Cache, records: list[dict[str, Any]]) -> Counter:
     return outcome
 
 
-def emit_graph(stats_dsn: str) -> dict[str, int]:
+def _events_dsn() -> str:
+    """The environment's events database, as psycopg takes it."""
+    return os.environ["EVENTS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+
+
+def _latest_stakes(stats_dsn: str) -> list:
+    """Each holder's latest stake, from the store."""
+    from src.amf import graph  # pylint: disable=import-outside-toplevel
+    with psycopg.connect(stats_dsn) as conn:
+        return graph.latest_stakes(conn.execute(graph.LATEST_SQL).fetchall())
+
+
+def _reconcile(stakes, state, sinks, session) -> dict[str, int]:
+    """The graph step's --reconcile, reading the graph and the event log."""
+    from src.amf import reconcile  # pylint: disable=import-outside-toplevel
+    with psycopg.connect(_events_dsn()) as events:
+        return reconcile.reconcile(stakes, state, sinks, reconcile.Graph(
+            owns=lambda: reconcile.owns_in_graph(session),
+            holds=lambda iris: reconcile.holds_in_graph(session, iris),
+            minters=lambda iris: reconcile.minters_in_log(events, iris)))
+
+
+def emit_graph(stats_dsn: str, reconcile: bool = False) -> dict[str, int]:
     """Each holder's latest stake into the graph (src/amf/graph.py): OWNS
     edges from the holder to the issuer, identities resolved through the
-    consolidator (exact matches only), issuers found by ISIN in the graph."""
+    consolidator (exact matches only), issuers found by ISIN in the graph.
+    ``reconcile``: every stake again, then retract what this reading no
+    longer makes (src/amf/reconcile.py)."""
     # pylint: disable=import-outside-toplevel
     import httpx
     from fontem_events import EventLog
@@ -187,10 +211,8 @@ def emit_graph(stats_dsn: str) -> dict[str, int]:
     from src.etl._http import HTTP_HEADERS
     from src.etl.registers import common
 
-    with psycopg.connect(stats_dsn) as conn:
-        stakes = graph.latest_stakes(conn.execute(graph.LATEST_SQL).fetchall())
-    state = common.PgState(os.environ["EVENTS_DATABASE_URL"].replace(
-        "postgresql+asyncpg://", "postgresql://"))
+    stakes = _latest_stakes(stats_dsn)
+    state = common.PgState(_events_dsn())
     driver = GraphDatabase.driver(os.environ["NEO4J_URI"], auth=(
         os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
     try:
@@ -201,7 +223,9 @@ def emit_graph(stats_dsn: str) -> dict[str, int]:
                 resolve=graph.consolidator_resolve(client),
                 listed=lambda isins: graph.isins_in_graph(session, isins),
                 emit=committer.emit, checkpoint=committer.checkpoint)
-            return graph.run(stakes, state, sinks)
+            if not reconcile:
+                return graph.run(stakes, state, sinks)
+            return _reconcile(stakes, state, sinks, session)
     finally:
         driver.close()
         state.close()
@@ -223,6 +247,10 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-loca
     parser.add_argument("--limit", type=int, default=0, help="at most N notices (trials)")
     parser.add_argument("--no-graph", action="store_true",
                         help="load the store only; emit no holder -> company edges")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="emit every stake, then retract the AMF edges and AMF-minted "
+                             "nodes this reading no longer makes (needs neo4j-sink and "
+                             "embedding-sink that know RetractRelationship/RetractMintedEntity)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -257,11 +285,19 @@ def main(argv: list[str] | None = None) -> int:  # pylint: disable=too-many-loca
                     f"{outcome['held_notices']} notices ({outcome['held_full']} fully read) on "
                     f"{outcome['held_issuers']} issuers")
     if not args.no_graph:
-        edges = emit_graph(dsn)
+        edges = emit_graph(dsn, reconcile=args.reconcile)
         LAST_SUMMARY += (f"; graph: {edges['emitted']} stakes emitted, {edges['unchanged']} "
                          f"unchanged, {edges['issuers_listed']} issuers by ISIN, "
                          f"{edges['issuers_minted']} minted, {edges['holders_found']} holders "
                          f"found, {edges['holders_minted']} minted, {edges['persons']} persons")
+        if args.reconcile:
+            LAST_SUMMARY += (f"; reconcile: {edges['edges_retracted']} edges and "
+                             f"{edges['entities_retracted']} nodes retracted, kept "
+                             f"{edges['kept_other_producer']} another loader's, "
+                             f"{edges['kept_identifier']} with an identifier, "
+                             f"{edges['kept_linked']} linked elsewhere, "
+                             f"{edges['not_in_graph']} not in the graph; "
+                             f"{edges['stakes_forgotten']} stakes forgotten")
     logger.info("summary: %s", LAST_SUMMARY)
     if records and outcome[_FAILED] > MAX_FAILED_SHARE * len(records):
         return 1
