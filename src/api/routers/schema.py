@@ -81,10 +81,11 @@ CONVENTIONS = (
     "entity. SAME_AS_CANDIDATE is NOT the same edge: it is mostly "
     "unreviewed proposals and must never be traversed as identity.",
     "Who owns a company: GLEIF parents are (child)-[:SUBSIDIARY_OF]->(parent); "
-    "national-register shareholdings are (owner)-[:OWNS]->(owned). Ask both, and "
-    "traverse SAME_AS first: the same company often holds an LEI node and a "
-    "register node. Owners that are people are never in the graph, so no owner "
-    "found does not mean the company has none.",
+    "shareholdings are (owner)-[:OWNS]->(owned), the owner a :Company, :InvestmentFund "
+    "or :Person (national registers name their shareholders; France's AMF the holders "
+    "of declared stakes in listed companies). Ask both, and traverse SAME_AS first: "
+    "the same company often holds an LEI node and a register node. Coverage is per "
+    "country, so no owner found does not mean the company has none.",
     "CLIENT_OF and SUPPLIER_OF are retired summary edges; any survivors are "
     "stale. Use the per-contract AWARDED / AWARDED_TO edges, which carry a "
     "time dimension.",
@@ -167,18 +168,23 @@ RELATIONSHIP_NOTES: dict[str, str] = {
         "Accounting consolidation reported to GLEIF: (child)-[:SUBSIDIARY_OF]->(parent), "
         "consolidation_type 'direct' or 'ultimate'. Only companies with an LEI."),
     "OWNS": (
-        "A company holds shares in another, as a national company register states it: "
-        "(owner)-[:OWNS]->(owned). Properties: role, shares_count, shares_value, "
-        "shares_currency, percentage (when given), valid_from (since when), "
-        "source_dataset (the register). Company-to-company only: people are never "
-        "loaded, so a company owned by a person has no OWNS edge."),
+        "A company, fund or person holds shares in a company: (owner)-[:OWNS]->(owned). "
+        "source_dataset says who states it: a national register (lv_business_register: "
+        "role, shares_count, shares_value, shares_currency, percentage when given, "
+        "valid_from) or AMF's threshold declarations (amf-bdif: pct_capital, pct_votes, "
+        "shares, votes, as_of, notice, current). Read a stake as "
+        "coalesce(r.pct_capital, r.percentage) and coalesce(r.shares, r.shares_count); "
+        "docs/ownership-model.md is the vocabulary new sources write."),
     "CONTROLS": (
         "Control not stated as share ownership (voting agreements, appointment rights): "
         "(controller)-[:CONTROLS]->(controlled), from a national register."),
     "DIRECTOR_OF": (
         "A company holds a board or management seat in another, per a national register: "
-        "(company)-[:DIRECTOR_OF]->(company), with role and valid_from. People's "
-        "directorships are not in the graph."),
+        "(company)-[:DIRECTOR_OF]->(company), with role and valid_from. A person's seat "
+        "is DIRECTS."),
+    "DIRECTS": (
+        "A person holds a board or management seat in a company, per a national register: "
+        "(:Person)-[:DIRECTS]->(company), with role, valid_from, valid_to and current."),
     "REPRESENTATIVE_OF": (
         "A company acts as registered agent or representative of another, per a "
         "national register or leak dataset: (agent)-[:REPRESENTATIVE_OF]->(client). "

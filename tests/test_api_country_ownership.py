@@ -89,6 +89,8 @@ class _Session:
             "UNWIND $ids": [{"gid": "g-1", "members": ["g-1"], "authority_id": None}],
             "AS owners": [{"country": "EST", "owners": 14, "companies": 15}],
             "DIRECTOR_OF": [{"companies": 617, "directors": 826}],
+            "AS shareholders": [{"companies_owned": 11800, "shareholders": 20500,
+                                 "companies_directed": 12000, "board_members": 15900}],
             "source_dataset AS dataset": [
                 {"dataset": "lv_business_register", "links": 15815, "companies": 12594}],
         }
@@ -132,7 +134,7 @@ def api():
 def test_each_query_finds_its_answer():
     """The phrases the fake keys on are each in exactly one query."""
     queries = [own._COMPANIES, own._COVERAGE, own._CANDIDATES, own._CLASSES,
-               own._FOREIGN, own._DIRECTORS, own._REGISTERS]
+               own._FOREIGN, own._DIRECTORS, own._PEOPLE, own._REGISTERS]
     for phrase in _Session().answers:
         assert sum(phrase in q for q in queries) == 1, phrase
 
@@ -145,6 +147,8 @@ def test_the_endpoint_returns_the_profile(api):
     assert body["code"] == "LVA" and body["companies"] == 24328
     assert body["owned"]["register"] == 12590 and body["owned"]["unknown"] == 4428
     assert body["directed"] == {"companies": 617, "directors": 826}
+    assert body["people"] == {"companies_owned": 11800, "shareholders": 20500,
+                              "companies_directed": 12000, "board_members": 15900}
     assert body["groups"][0]["name"] == "SIA Mintos Capital Management"
     assert body["foreign_parents"] == [{"country": "EST", "owners": 14, "companies": 15,
                                         "iso2": "EE"}]
@@ -168,3 +172,10 @@ def test_the_code_must_be_alpha_3(api):
 def test_the_route_is_an_agent_tool():
     op = app.openapi()["paths"]["/countries/{code}/ownership"]["get"]
     assert op["x-agent-tool"]["name"] == "country_company_ownership"
+
+
+def test_amf_is_named_as_a_declared_stake_source_not_a_register():
+    out = own.sources(["amf-bdif"])
+    assert {"name": "AMF, threshold-crossing notices (BDIF)",
+            "url": "https://bdif.amf-france.org/"} in out
+    assert not any("opensanctions.org/datasets/amf-bdif" in (s.get("url") or "") for s in out)

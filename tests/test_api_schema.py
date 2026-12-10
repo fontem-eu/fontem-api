@@ -88,9 +88,10 @@ def test_direction_is_explicit_in_every_relationship():
 
 
 def test_register_links_carry_what_they_mean():
-    # OWNS / DIRECTOR_OF come from company registers, company-to-company
-    # only (Zucman Z1). Without the note a model reads "no OWNS edge" as
-    # "nobody owns it", when the owner is simply a person the graph omits.
+    # OWNS comes from national registers and AMF's declarations, its owner a
+    # company, fund or person (people since 2026-11-25); DIRECTOR_OF is a
+    # company's board seat. The note tells a model how to read a stake in
+    # either source's spelling (docs/ownership-model.md).
     def handler(query, **_):
         query = _text(query)
         if "db.labels" in query:
@@ -112,7 +113,8 @@ def test_register_links_carry_what_they_mean():
     body = resp.json()
     by_type = {r["type"]: r for r in body["relationships"]}
     assert by_type["OWNS"]["pattern"] == "(Company)-[:OWNS]->(Company)"
-    assert "people are never loaded" in by_type["OWNS"]["description"]
+    assert "person" in by_type["OWNS"]["description"]
+    assert "coalesce(r.pct_capital, r.percentage)" in by_type["OWNS"]["description"]
     assert "board" in by_type["DIRECTOR_OF"]["description"]
     assert any("[:OWNS]" in c and "SUBSIDIARY_OF" in c for c in body["conventions"])
 

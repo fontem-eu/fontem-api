@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import psycopg
+from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from src.api.ttl_cache import cached_by_args
@@ -248,6 +249,16 @@ class FontemStatsSource:
                 )
         with self._pool.connection() as conn:
             yield conn
+
+    def read_rows(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """One read-only query's rows as dicts, on the pooled connection.
+
+        For readers of a source's own schema (``amf`` …) that have no typed
+        method here; the role is read-only and autocommit, so nothing a query
+        does can stay open."""
+        with self._read() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(sql, params or {})
+            return list(cur.fetchall())
 
     # ── Health ───────────────────────────────────────────────────────
 
