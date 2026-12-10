@@ -123,6 +123,10 @@ def test_roles_cover_board_seats_and_shareholdings():
     GraphPersonSource(neo4j).get_person_roles("p-1")
     query, params = neo4j.queries[0]
     assert "DIRECTS" in query and "OWNS" in query and params["pid"] == "p-1"
+    # AMF's declared stakes in the canonical vocabulary, a register's in its own
+    for field in ("coalesce(r.pct_capital, r.percentage) AS pct_capital", "AS pct_votes",
+                  "coalesce(r.shares, r.shares_count) AS shares", "AS as_of"):
+        assert field in query
 
 
 def test_a_name_search_seeks_the_index():

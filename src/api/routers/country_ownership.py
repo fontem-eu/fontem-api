@@ -12,9 +12,11 @@ knows, and from which source each link comes:
              (``load_gleif_relationships``): the direct or ultimate
              accounting parent a company with an LEI reported.
 
-Company-only by design: owners who are people are not loaded, so every
-count here is a lower bound on how much of a country's ownership is known,
-and a chain stops at the last legal entity.
+The corporate groups below are company-to-company. People a register names
+as shareholders or board members (loaded since the owner's decision of
+2026-11-25, shown since 2026-12-10) are counted apart, under ``people``:
+how many companies a person owns a stake in or sits on the board of, and
+how many such people. Every count is a lower bound on what is known.
 
 Identity classes (``:SAME_AS``) are respected both ways. An owned company
 held as two records (its LEI record and its register record) is counted
@@ -40,6 +42,7 @@ from fastapi import APIRouter
 from src.api.agent_tools import agent_tool
 from src.api.routers.countries import _cached, _normalise, iso2
 from src.data.graph.neo4j_client import Neo4jClient
+from src.data.ownership_declared import SOURCES as DECLARED_SOURCES
 from src.etl.registry import discover
 
 router = APIRouter(prefix="/countries", tags=["countries"])
@@ -121,9 +124,22 @@ MATCH (d:Company)-[:DIRECTOR_OF]->(c:Company {country: $code}) WHERE d <> c
 RETURN count(DISTINCT c) AS companies, count(DISTINCT d) AS directors
 """
 
+#: People a register names: shareholders (OWNS) and board members (DIRECTS).
+_PEOPLE = """
+CALL () { MATCH (:Person)-[:OWNS]->(c:Company {country: $code})
+          RETURN count(DISTINCT c) AS companies_owned }
+CALL () { MATCH (p:Person)-[:OWNS]->(:Company {country: $code})
+          RETURN count(DISTINCT p) AS shareholders }
+CALL () { MATCH (:Person)-[:DIRECTS]->(c:Company {country: $code})
+          RETURN count(DISTINCT c) AS companies_directed }
+CALL () { MATCH (p:Person)-[:DIRECTS]->(:Company {country: $code})
+          RETURN count(DISTINCT p) AS board_members }
+RETURN companies_owned, shareholders, companies_directed, board_members
+"""
+
 _REGISTERS = """
-MATCH (:Company)-[r:OWNS]->(c:Company {country: $code})
-WHERE r.source_dataset IS NOT NULL
+MATCH (o)-[r:OWNS]->(c:Company {country: $code})
+WHERE r.source_dataset IS NOT NULL AND (o:Company OR o:Person)
 RETURN r.source_dataset AS dataset, count(r) AS links, count(DISTINCT c) AS companies
 ORDER BY links DESC
 """
@@ -141,7 +157,11 @@ def sources(datasets: list[str]) -> list[dict]:
     found = _descriptions()
     out = list(getattr(found.get("load_gleif_relationships"), "references", ()))
     ftm = getattr(found.get("load_ftm"), "references", ())
+    declared = {d.dataset: d for d in DECLARED_SOURCES}
     for dataset in datasets:
+        if dataset in declared:      # a declared-stake source (AMF), not a register
+            out.append({"name": declared[dataset].name, "url": declared[dataset].url})
+            continue
         page = f"https://www.opensanctions.org/datasets/{dataset}/"
         ref = next((r for r in ftm if r.get("url") == page), None)
         out.append(ref or {"name": f"{dataset}, via OpenSanctions", "url": page})
@@ -195,6 +215,7 @@ def _profile(session, code: str) -> dict[str, Any]:
         _CLASSES, ids=[c["gmr_id"] for c in candidates]).data()} if candidates else {}
     foreign = session.run(_FOREIGN, code=code, limit=FOREIGN).data()
     directors = session.run(_DIRECTORS, code=code).single().data()
+    people = session.run(_PEOPLE, code=code).single().data()
     registers = session.run(_REGISTERS, code=code).data()
     return {
         "code": code, "iso2": iso2(code),
@@ -202,6 +223,7 @@ def _profile(session, code: str) -> dict[str, Any]:
         "owned": {k: coverage[k] or 0
                   for k in ("owned", "register", "gleif", "foreign", "unknown")},
         "directed": directors,
+        "people": people,
         "groups": merge_groups(candidates, classes)[:GROUPS],
         "foreign_parents": [{**f, "iso2": iso2(f["country"])} for f in foreign],
         "registers": registers,
@@ -225,9 +247,9 @@ def country_ownership(code: str, *, neo4j: FromDishka[Neo4jClient]) -> dict[str,
     companies have a known corporate owner (from a national register's
     shareholders or GLEIF's accounting parents), how many of those owners
     are abroad, the largest owners by companies owned there (twins merged),
-    the foreign owners' countries, and companies the register names as
-    board members. Owners who are people are not loaded: counts are lower
-    bounds."""
+    the foreign owners' countries, companies the register names as board
+    members, and (under ``people``) how many companies people own a stake in
+    or sit on the board of. Counts are lower bounds."""
     code = _normalise(code)
 
     def compute():
