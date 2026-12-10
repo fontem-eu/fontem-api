@@ -159,6 +159,12 @@ def test_amf_notices_come_back_in_the_common_shape():
                                  "limit": declared.LIMIT}
 
 
+def test_the_stored_direction_is_kept():
+    """amf.crossing stores up / down, as the parser writes it."""
+    rows = declared.declared_changes(_Stats([{**AMF_ROW, "direction": "down"}]), ["X"], [])
+    assert rows[0]["direction"] == "down"
+
+
 def test_no_store_no_keys_or_no_schema_give_no_history():
     assert not declared.declared_changes(None, ["X"], [])
     assert not declared.declared_changes(_Stats([AMF_ROW]), [], [])

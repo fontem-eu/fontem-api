@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 LIMIT = 300
 
 _AMF_DOCUMENTS = "https://bdif.amf-france.org/back/api/v1/documents/"
-_DIRECTIONS = {"hausse": "up", "baisse": "down"}
+#: amf.crossing stores "up" / "down" (src/amf/parse.py); the notice's own words map too.
+_DIRECTIONS = {"up": "up", "down": "down", "hausse": "up", "baisse": "down"}
 
 _AMF_SQL = """
 WITH target AS (
