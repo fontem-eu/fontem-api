@@ -84,6 +84,15 @@ def _esef_guarded(column: str, inner: str) -> str:
 #: load_amf_notices creates it on its first run (src/amf/store.py).
 _AMF_NOTICE = "amf.notice"
 
+#: load_inpi_accounts creates it on its first run (src/inpi/accounts.py).
+_INPI_ACCOUNT = "inpi.account"
+#: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
+_INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
+#: Least share of public filings in a sample (measured: see the assertion).
+_INPI_PUBLIC_FLOOR = 0.6
+#: Most balance sheets in a sample whose totals differ by over 1%.
+_INPI_UNBALANCED_MAX = 0.05
+
 
 def _stats_guarded(table: str, columns: tuple[str, ...], inner: str) -> str:
     """As _esef_guarded, for any stats-store schema a loader creates on its
@@ -184,6 +193,18 @@ def year_within(key: str, max_years: int, label: str) -> Evaluator:
             return False, f"{label}: nothing loaded yet"
         age = date.today().year - int(year)
         return age <= max_years, f"{label}: {year}, {age} years back (limit {max_years})"
+    return _ev
+
+
+def year_within_once_loaded(key: str, max_years: int, label: str) -> Evaluator:
+    """As year_within, but an environment that has not loaded the source
+    (row[key] 0 or missing) passes, as in_band_once_loaded."""
+    within = year_within(key, max_years, label)
+
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        if not row.get(key):
+            return True, f"{label}: not loaded in this environment"
+        return within(row)
     return _ev
 
 
@@ -388,6 +409,9 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-source-catalogue": 30,
     "etl-esef-facts": 192,            # weekly, the day after the fetcher
     "etl-amf-notices": 30,            # daily
+    # Monthly (the 12th); a week of slack. A run with no new stock still
+    # succeeds, so this watches the job; stats.inpi_accounts_recent the data.
+    "etl-inpi-accounts": 912,
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -1053,6 +1077,63 @@ ASSERTIONS: list[Assertion] = [
         zero_violations("full years with fewer than 500 notices"),
         "BDIF holds 800 to 1,600 threshold notices a year from 2006 (gitops#823). A loaded "
         "year far below that was cut short (a fetch that stopped, a window too narrow).",
+    ),
+
+    # ---- INPI filed annual accounts (load_inpi_accounts; 2026-12-11) ---------
+    Assertion(
+        "stats.inpi_accounts_keys", STATS,
+        "Every INPI filing has a SIREN and a closing date", BLOCK, "stats",
+        _stats_guarded(_INPI_ACCOUNT, ("violations",),
+                       f"SELECT count(*) AS violations FROM inpi.account WHERE {_INPI_BAD_KEYS}"),
+        zero_violations("filings without a 9-digit SIREN or a closing date"),
+        "A filing is found by its company's SIREN and read by its closing date; without "
+        "either it is unreachable. The loader skips such filings, so one here is a loader "
+        "fault. A partial index answers the count (src/inpi/accounts.py BAD_KEYS).",
+    ),
+    Assertion(
+        "stats.inpi_accounts_public_share", STATS,
+        "Most INPI filings are public", WARN, "stats",
+        _stats_guarded(_INPI_ACCOUNT, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE code_confidentialite = 0) AS covered, "
+                       "count(*) AS total FROM inpi.account TABLESAMPLE SYSTEM (0.5) "
+                       "WHERE NOT deleted"),
+        min_coverage(_INPI_PUBLIC_FLOOR,
+                     "sampled filings public in full (codeConfidentialite 0)"),
+        "Small companies may withhold the income statement (code 2) or the auditor's report "
+        "(4); those that file confidentially are not in the stock at all. The stock of "
+        "2026-03-20: 76% of 6.6M filings public in full, 23% code 2, 0.7% code 4. Far "
+        "fewer means codes misread or INPI changed what it publishes. A 0.5% sample of "
+        "pages.",
+    ),
+    Assertion(
+        "stats.inpi_balance_sheets_balance", STATS,
+        "INPI balance sheets balance", WARN, "stats",
+        _stats_guarded(_INPI_ACCOUNT, ("hits", "total"),
+                       "WITH s AS (SELECT CASE type_bilan WHEN 'S' THEN "
+                       "inpi.item(items, '110', 3) ELSE inpi.item(items, 'CO', 3) END AS assets, "
+                       "CASE type_bilan WHEN 'S' THEN inpi.item(items, '180', 3) "
+                       "ELSE inpi.item(items, 'EE', 1) END AS liabilities "
+                       "FROM inpi.account TABLESAMPLE SYSTEM (0.5) "
+                       "WHERE NOT deleted AND type_bilan IN ('C', 'S', 'K')) "
+                       "SELECT count(*) FILTER (WHERE abs(assets - liabilities) > "
+                       "greatest(1000, 0.01 * abs(assets))) AS hits, count(*) AS total "
+                       "FROM s WHERE assets IS NOT NULL AND liabilities IS NOT NULL"),
+        max_ratio(_INPI_UNBALANCED_MAX, "sampled balance sheets whose totals differ by over 1%"),
+        "Total assets (net, this year) equal liabilities and equity: inpi.key_figures reads "
+        "them from different codes and columns (C and K: CO m3 against EE m1; S: 110 m3 "
+        "against 180 m3), so a sheet that does not balance is a misread column or a "
+        "keying error at the registry. A 0.5% sample of pages.",
+    ),
+    Assertion(
+        "stats.inpi_accounts_recent", STATS,
+        "INPI holds recent accounts", WARN, "stats",
+        _stats_guarded(_INPI_ACCOUNT, ("newest_year",),
+                       "SELECT extract(year FROM max(date_cloture))::int AS newest_year "
+                       "FROM inpi.account WHERE date_cloture <= current_date"),
+        year_within_once_loaded("newest_year", 2, "newest closing year held"),
+        "Companies file within seven months of closing and INPI publishes a new stock "
+        "about yearly; a newest closing more than two years back means the stock was not "
+        "refreshed (the CronJob's --fetch, INPI's FTP).",
     ),
 
     Assertion(

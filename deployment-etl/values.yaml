@@ -237,6 +237,20 @@ amfNotices:
   args: []                  # e.g. ["--years", "2025-2026", "--no-fetch"] for a slice
   deadlineSeconds: 7200
 
+# INPI's filed annual accounts (src/etl/load_inpi_accounts.py, gitops#817):
+# monthly at 02:30 Paris (INPI's FTP is left alone 07:00-20:00). Prod passes
+# ["--fetch"] and holds the inpi-credentials Secret: a new stock (~4 GiB,
+# about yearly) is kept once under /edgar-data/inpi/stock for every
+# environment; a stock already loaded whole is not read again. Elsewhere,
+# a slice: ["--entries", "20"] or ["--siren", "314685454,775670417"].
+inpiAccounts:
+  enabled: false
+  schedule: "30 1 12 * *"
+  suspended: false
+  args: []
+  # A first full load reads 1,437 entries, 6.6M filings: about an hour.
+  deadlineSeconds: 14400
+
 osmPlaces:
   enabled: false
   schedule: "0 1 3 * *"     # monthly, the 3rd at 01:00 UTC

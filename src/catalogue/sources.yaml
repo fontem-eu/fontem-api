@@ -122,6 +122,15 @@ loaded:
     country: FRA
     cronjobs: [etl-amf-notices]
     access: "Published notices (PDF), indexed in BDIF; read and kept whole"
+  load_inpi_accounts:
+    source_id: fr-annual-accounts
+    name: Comptes annuels (INPI)
+    scope: national
+    category: annual_accounts
+    country: FRA
+    cronjobs: [etl-inpi-accounts]
+    issue: fontem/gitops#817
+    access: "FTP stock with an INPI account; structured where keyed in, otherwise PDF only; confidential filers absent"
   register_lv:
     source_id: lv-company-register
     scope: national
@@ -340,7 +349,6 @@ sources:
 
   # ---- Statistical business registers, filed accounts, major holdings ------
   - {source_id: fr-sirene, name: SIRENE, scope: national, category: statistical_business_register, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INSEE, url: "https://www.sirene.fr/", licence: Licence Ouverte 2.0, access: "Monthly bulk files and an API"}
-  - {source_id: fr-annual-accounts, name: Comptes annuels (INPI), scope: national, category: annual_accounts, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INPI, url: "https://data.inpi.fr/", licence: Licence Ouverte 2.0, access: "API or SFTP with an INPI account; structured where keyed in, otherwise PDF; confidential filers missing"}
   - {source_id: ee-annual-accounts, name: Annual report figures (e-Business Register), scope: national, category: annual_accounts, country: EST, status: not_loaded, publisher: Centre of Registers and Information Systems (RIK), licence: CC BY 4.0, access: "Revenue, profit and employees, 2019 onwards"}
   - {source_id: nl-major-holdings, name: Substantial holdings register (AFM), scope: national, category: major_holdings, country: NLD, status: planned, issue: fontem/gitops#773, publisher: Autoriteit Financiële Markten, url: "https://www.afm.nl/en/sector/registers/meldingenregisters/substantiele-deelnemingen", access: "Full CSV/XML export, every 3%+ notification since 2006"}
   - {source_id: de-major-holdings, name: Voting rights notifications (BaFin), scope: national, category: major_holdings, country: DEU, status: planned, issue: fontem/gitops#773, publisher: BaFin, access: "CSV export of current holdings"}

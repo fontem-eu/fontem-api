@@ -1,0 +1,37 @@
+{{- if .Values.inpiAccounts.enabled }}
+{{- /*
+src/etl/load_inpi_accounts.py: the annual accounts French companies file
+(INPI, "comptes annuels") into the stats store's `inpi` schema (gitops#817).
+Monthly: with --fetch (prod) a run lists INPI's FTP and keeps a new stock
+file under /edgar-data/inpi/stock, once, off-peak, one paced connection;
+then it loads the newest kept stock unless it was loaded whole already.
+Every other environment reads the file prod kept (no --fetch, no account).
+
+The FTP account comes from the inpi-credentials Secret (prod's
+VaultStaticSecret, Vault secret/fontem-prod/inpi), optional so the job
+starts where it is not seeded. Writes the stats store and that folder.
+*/}}
+{{- $inpiEnv := list
+      (dict "name" "INPI_HOST" "valueFrom" (dict "secretKeyRef" (dict
+          "name" "inpi-credentials" "key" "host" "optional" true)))
+      (dict "name" "INPI_USER" "valueFrom" (dict "secretKeyRef" (dict
+          "name" "inpi-credentials" "key" "username" "optional" true)))
+      (dict "name" "INPI_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict
+          "name" "inpi-credentials" "key" "password" "optional" true))) }}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-inpi-accounts"
+      "schedule"         .Values.inpiAccounts.schedule
+      "suspend"          (.Values.inpiAccounts.suspended | default false)
+      "module"           "src.etl.load_inpi_accounts"
+      "args"             .Values.inpiAccounts.args
+      "deadlineSeconds"  .Values.inpiAccounts.deadlineSeconds
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "768Mi"
+      "memLimit"         "2Gi"
+      "extraEnv"         (concat $statsEnv $inpiEnv)
+      "needsEdgarDataRW" true
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
