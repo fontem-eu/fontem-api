@@ -249,7 +249,7 @@ def _trim(values: list[int | None]) -> list[int | None]:
 
 
 @dataclass(frozen=True)
-class Items:
+class Liasse:
     """A filing's liasse lines."""
     items: dict[str, list[int | None]]
     pages: list[int]
@@ -265,7 +265,7 @@ def _line(line: dict[str, Any]) -> tuple[list[int | None], list[str]]:
     return values, odd
 
 
-def read_items(filing: dict[str, Any]) -> Items:
+def read_items(filing: dict[str, Any]) -> Liasse:
     """{code: [m1, m2, m3, m4]} of every line with an amount (trailing
     empty columns left out), the pages present, and any value that is not
     an amount, kept as written. A code met twice keeps its first amounts."""
@@ -283,7 +283,7 @@ def read_items(filing: dict[str, Any]) -> Items:
         if any(v is not None for v in values):
             items[code] = _trim(values)
     numbers = {number(page.get("numero")) for page in pages}
-    return Items(items, sorted(n for n in numbers if n is not None), odd)
+    return Liasse(items, sorted(n for n in numbers if n is not None), odd)
 
 
 def siren(value: Any) -> str | None:
