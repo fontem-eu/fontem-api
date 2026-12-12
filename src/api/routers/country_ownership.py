@@ -145,6 +145,11 @@ ORDER BY links DESC
 """
 
 
+#: Registers a loader of their own brings, by dataset: their source is that
+#: loader's, not an OpenSanctions export.
+_OWN_REGISTERS = {"inpi-rne": "register_fr"}
+
+
 @functools.lru_cache(maxsize=1)
 def _descriptions() -> dict[str, Any]:
     return {d.producer: d for d in discover()}
@@ -159,6 +164,9 @@ def sources(datasets: list[str]) -> list[dict]:
     ftm = getattr(found.get("load_ftm"), "references", ())
     declared = {d.dataset: d for d in DECLARED_SOURCES}
     for dataset in datasets:
+        if dataset in _OWN_REGISTERS:
+            out += getattr(found.get(_OWN_REGISTERS[dataset]), "references", ())
+            continue
         if dataset in declared:      # a declared-stake source (AMF), not a register
             out.append({"name": declared[dataset].name, "url": declared[dataset].url})
             continue

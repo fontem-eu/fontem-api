@@ -323,6 +323,16 @@ registerLv:
   # At most this many events a second (null: as fast as the sinks take them).
   pace: null
 
+# What is done once for each entity that comes to matter (src/triggers):
+# INPI's register for a French company, the first of them.
+triggers:
+  enabled: false
+  schedule: "*/10 * * * *"
+  suspended: false
+  # A run starts no new step after this long. A full first run is a Job made
+  # by hand from this CronJob, with --seed and its own --minutes.
+  minutes: 45
+
 # The source catalogue (src/etl/load_source_catalogue.py): every dataset and
 # data source the platform uses or has assessed, into the graph. Off by
 # default: an environment opts in once its neo4j-sink renders the catalogue

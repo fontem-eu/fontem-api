@@ -1,0 +1,29 @@
+{{- if .Values.triggers.enabled }}
+{{- /*
+src/triggers: watches the event log for entities that qualify, and does each
+trigger's work for them, once. The first is INPI's business register for a
+company whose French number the graph has just learnt (src/inpi_rne).
+
+Every ten minutes; a run that finds another at work ends at once. Reads the
+register's stock kept on edgar-data by etl-inpi-accounts' folder
+(/edgar-data/inpi/stock) and writes the index beside it, once per stock.
+
+First load, by hand: a Job from this CronJob with the command
+  python -m src.etl._run_wrapper src.etl.registers.fr --minutes 300
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-triggers"
+      "schedule"         .Values.triggers.schedule
+      "suspend"          (.Values.triggers.suspended | default false)
+      "module"           "src.triggers.__main__"
+      "args"             (list "--minutes" (toString .Values.triggers.minutes))
+      "deadlineSeconds"  21600
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "3Gi"
+      "extraEnv"         (list)
+      "needsEdgarDataRW" true
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

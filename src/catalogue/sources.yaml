@@ -131,6 +131,15 @@ loaded:
     cronjobs: [etl-inpi-accounts]
     issue: fontem/gitops#817
     access: "FTP stock with an INPI account; structured where keyed in, otherwise PDF only; confidential filers absent"
+  register_fr:
+    source_id: fr-company-register
+    scope: national
+    category: company_register
+    country: FRA
+    cronjobs: [etl-triggers]
+    dataset_keys: [inpi-rne]
+    issue: fontem/gitops#817
+    access: "FTP stock with an INPI account; officers and a sole-shareholder flag, no shareholders; some companies object to republication"
   register_lv:
     source_id: lv-company-register
     scope: national
@@ -296,7 +305,6 @@ sources:
     url: https://e-justice.europa.eu/topics/registers-business-insolvency-land/beneficial-ownership-registers-interconnection-system-boris/general-information-finding-beneficial-owners_en
 
   # ---- National company registers ------------------------------------------
-  - {source_id: fr-company-register, name: Registre national des entreprises (RNE), scope: national, category: company_register, country: FRA, status: planned, issue: fontem/gitops#817, publisher: INPI, url: "https://data.inpi.fr/", licence: "INPI RNE licence (free, commercial use allowed)", access: "API or SFTP with an INPI account; officers and a sole-shareholder flag, no shareholders"}
   - {source_id: pl-company-register, name: National Court Register (KRS), scope: national, category: company_register, country: POL, status: planned, status_note: Paused until the France validation is done., issue: fontem/gitops#767, publisher: Ministry of Justice, url: "https://ekrs.ms.gov.pl/", licence: CC0 1.0, access: "Free per-company API and daily change bulletins; no bulk download; natural persons masked"}
   - {source_id: ee-company-register, name: e-Business Register (äriregister), scope: national, category: company_register, country: EST, status: planned, status_note: Paused until the France validation is done., issue: fontem/gitops#767, publisher: Centre of Registers and Information Systems (RIK), url: "https://ariregister.rik.ee/", licence: CC BY 4.0, access: "Daily open data (JSON/XML), shareholders included"}
   - {source_id: cz-company-register, name: Public register (veřejný rejstřík), scope: national, category: company_register, country: CZE, status: planned, status_note: Paused until the France validation is done., issue: "fontem/gitops#767, fontem/gitops#799", publisher: Ministry of Justice, url: "https://dataor.justice.cz/", access: "Daily open data (XML/CSV), s.r.o. shareholders included"}
