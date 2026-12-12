@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import itertools
 import logging
 import os
 import sys
@@ -78,7 +79,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--minutes", type=float, default=50.0,
                         help="start no new step after this long")
     parser.add_argument("--limit", type=int, default=BATCH,
-                        help="run at most this many tasks (a rehearsal)")
+                        help="seed and run at most this many (a sample, for shared)")
     parser.add_argument("--dry-run", action="store_true",
                         help="run what waits; send nothing and mark nothing")
     return parser.parse_args(argv)
@@ -87,7 +88,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
 def _prepare(args: argparse.Namespace, triggers: dict[str, Trigger], queue: TaskQueue) -> None:
     if args.seed:
         logger.info("%s: %d seeded", args.seed,
-                    queue.add(args.seed, triggers[args.seed].seed()))
+                    queue.add(args.seed, itertools.islice(triggers[args.seed].seed(), args.limit)))
     if args.again:
         logger.info("%s: %d queued again", args.again, queue.due_again(args.again))
 

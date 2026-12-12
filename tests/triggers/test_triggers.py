@@ -156,6 +156,15 @@ def test_a_dry_run_sends_and_marks_nothing():
     assert not queue.ended and not queue.asked_again
 
 
+def test_a_sample_queues_no_more_than_it_runs():
+    """What is seeded and not run would be run by the next ordinary run."""
+    trigger, queue = Numbered(), Queue()
+    trigger.seed = lambda: [Subject(str(n)) for n in range(9)]
+    args = cli._args(["--seed", "inpi-rne", "--limit", "2"])  # pylint: disable=protected-access
+    cli._prepare(args, {"inpi-rne": trigger}, queue)  # pylint: disable=protected-access
+    assert len(queue.rows) == 2
+
+
 def test_a_run_out_of_time_stops_between_steps():
     queue = Queue([Task("1", {}), Task("2", {})])
     trigger = Numbered([Step([], [Done("1", "loaded")]), Step([], [Done("2", "loaded")])])
