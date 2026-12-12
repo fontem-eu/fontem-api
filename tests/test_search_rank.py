@@ -109,8 +109,9 @@ def test_companies_carry_their_nuts_3_region_and_others_none():
     assert "(n)-[:LOCATED_IN]->(r:NUTSRegion) WHERE r.level = 3 | r.code][0] AS nuts" in company
     authority = sr.page_query(next(s for s in sr.SPECS if s.entity_type == "authority"))
     assert "null AS nuts" in authority
-    apply = next(s for s in sr._apply_sql() if "rank_nuts" in s)  # pylint: disable=protected-access
-    assert "SET nuts = r.nuts" in apply and "IS DISTINCT FROM r.nuts" in apply
+    change = next(s for s in sr._score_sql() if "rank_nuts" in s)  # pylint: disable=protected-access
+    assert "coalesce(r.nuts, l.nuts)" in change
+    assert "nuts = coalesce(c.nuts, l.nuts)" in sr._APPLY_CHUNK_SQL  # pylint: disable=protected-access
 
 
 def test_a_wikidata_item_joins_the_one_entity_it_describes():
@@ -129,16 +130,56 @@ def test_a_wikidata_item_joins_the_one_entity_it_describes():
     assert uf.find("wikidata:Q3") == "wikidata:Q3"
 
 
-def test_apply_sql_excludes_contracts_from_the_reset_and_ranks_them_by_value():
-    stmts = sr._apply_sql()  # pylint: disable=protected-access
-    reset = next(s for s in stmts if "lost all its relationships" in s or "SET importance = 0" in s)
-    assert "entity_type <> 'contract'" in reset
-    by_value = stmts[-1]
-    assert "entity_type = 'contract'" in by_value
-    assert str(sr.CONTRACT_VALUE_UNIT) in by_value
-    # Only rows whose rank moved are written.
-    assert all("IS DISTINCT FROM" in s for s in stmts if s.lstrip().startswith("UPDATE")
-               and "SET importance = 0" not in s)
+def test_the_changes_are_worked_out_without_a_lock():
+    stmts = sr._score_sql()  # pylint: disable=protected-access
+    assert not [s for s in stmts if "UPDATE" in s]
+    change = next(s for s in stmts if "rank_change AS" in s)
+    assert "l.entity_type = 'contract' THEN v.by_value" in change
+    assert str(sr.CONTRACT_VALUE_UNIT) in change
+    assert "IS DISTINCT FROM" in change  # only rows whose rank moved are written
+
+
+class _Conn:
+    """A connection whose UPDATE deadlocks the first ``deadlocks`` times."""
+
+    def __init__(self, deadlocks):
+        self.deadlocks = deadlocks
+        self.log = []
+        self.rowcount = 7
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return None
+
+    def execute(self, _stmt, params):
+        if self.deadlocks:
+            self.deadlocks -= 1
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        self.log.append((params["after"], params["upto"]))
+
+    def commit(self):
+        self.log.append("commit")
+
+    def rollback(self):
+        self.log.append("rollback")
+
+
+def test_a_deadlocked_range_is_written_again(monkeypatch):
+    monkeypatch.setattr(sr.time, "sleep", lambda _s: None)
+    conn = _Conn(deadlocks=2)
+    assert sr._apply_chunk(conn, 0, 5000) == 7  # pylint: disable=protected-access
+    assert conn.log == ["rollback", "rollback", (0, 5000), "commit"]
+
+
+def test_a_range_that_never_stops_deadlocking_fails_the_run(monkeypatch):
+    monkeypatch.setattr(sr.time, "sleep", lambda _s: None)
+    with pytest.raises(psycopg.errors.DeadlockDetected):
+        sr._apply_chunk(_Conn(deadlocks=99), 0, 5000)  # pylint: disable=protected-access
 
 
 def test_main_waits_for_the_backfill_before_ranking(monkeypatch):

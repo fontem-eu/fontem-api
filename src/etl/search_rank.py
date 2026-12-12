@@ -24,10 +24,11 @@ Nightly, in two steps (deployment-etl/templates/cronjob-search-rank.yaml):
    record a search result shows. Contracts are not ranked by the graph
    (two edges each) but by value: ln(1 + value_eur / €1M).
 
-   The counts are written to an unlogged staging table, the scores
-   computed in SQL, and search.entity_lex updated in one transaction —
-   only the rows whose rank changed. ``lex_state['ranks']`` records when;
-   /search/health reports its age and Uptime Kuma alerts past 30 hours.
+   The counts are written to an unlogged staging table and the scores
+   computed in SQL; search.entity_lex is then updated in short
+   transactions, only the rows whose rank changed. ``lex_state['ranks']``
+   records when; /search/health reports its age and Uptime Kuma alerts
+   past 30 hours.
 
 3. **Figures.** The contracts each company won and each public body
    awarded, and their value, for the result cards: src/etl/search_figures.py,
@@ -91,6 +92,11 @@ RANK_TYPES: tuple[str, ...] = (
 #: Values past the cap are data errors, not the largest contracts in Europe.
 CONTRACT_VALUE_UNIT = 1_000_000.0
 CONTRACT_VALUE_CAP = 1e10
+
+# Rows of search.entity_lex written per transaction, and how often one range
+# is tried when the embedding sink is writing the same rows.
+_APPLY_CHUNK = 5_000
+_DEADLOCK_TRIES = 6
 
 LAST_SUMMARY: str | None = None
 
@@ -533,15 +539,19 @@ def join_wikidata(uf: UnionFind, wiki: dict[str, list[str]]) -> int:
     return joined
 
 
-def _apply_sql() -> list[str]:
+def _score_sql() -> list[str]:
+    """Temp tables with every row whose rank, cluster or region changes, in
+    key order (``rank_change``). Reads search.entity_lex and locks nothing."""
     sums = ", ".join(f"sum({c}) AS {c}" for c in _COUNT_COLS)
     own = " + ".join(f"ln(1 + s.{c})" for c in _COUNT_COLS)
     cluster = " + ".join(f"ln(1 + a.{c})" for c in _COUNT_COLS)
     zero = ", ".join(f"0 AS {c}" for c in _COUNT_COLS)
     staged_cols = ", ".join(f"s.{c}" for c in _COUNT_COLS)
     return [
+        "DROP TABLE IF EXISTS pg_temp.rank_member, pg_temp.rank_cluster_sum,"
+        " pg_temp.rank_new, pg_temp.rank_change",
         # Every ranked entity: those with counts, and cluster members without.
-        f"""CREATE TEMP TABLE rank_member ON COMMIT DROP AS
+        f"""CREATE TEMP TABLE rank_member AS
             SELECT s.entity_type, s.entity_id, c.cluster_id, {staged_cols}
             FROM search.rank_stage s
             LEFT JOIN search.rank_cluster c USING (entity_type, entity_id)
@@ -551,10 +561,10 @@ def _apply_sql() -> list[str]:
             WHERE NOT EXISTS (SELECT 1 FROM search.rank_stage s
                                WHERE s.entity_type = c.entity_type
                                  AND s.entity_id = c.entity_id)""",
-        f"""CREATE TEMP TABLE rank_cluster_sum ON COMMIT DROP AS
+        f"""CREATE TEMP TABLE rank_cluster_sum AS
             SELECT cluster_id, {sums}
             FROM rank_member WHERE cluster_id IS NOT NULL GROUP BY cluster_id""",
-        f"""CREATE TEMP TABLE rank_new ON COMMIT DROP AS
+        f"""CREATE TEMP TABLE rank_new AS
             SELECT s.entity_type, s.entity_id, s.cluster_id,
                    ({own})::real AS member_importance,
                    (CASE WHEN s.cluster_id IS NULL THEN {own}
@@ -563,39 +573,43 @@ def _apply_sql() -> list[str]:
             LEFT JOIN rank_cluster_sum a ON a.cluster_id = s.cluster_id""",
         "CREATE INDEX ON rank_new (entity_type, entity_id)",
         "ANALYZE rank_new",
-        """UPDATE search.entity_lex l
-              SET importance = n.importance, member_importance = n.member_importance,
-                  cluster_id = n.cluster_id
-             FROM rank_new n
-            WHERE l.entity_type = n.entity_type AND l.entity_id = n.entity_id
-              AND (l.importance, l.member_importance, l.cluster_id)
-                  IS DISTINCT FROM (n.importance, n.member_importance, n.cluster_id)""",
-        # Whatever lost all its relationships since the last run.
-        """UPDATE search.entity_lex l
-              SET importance = 0, member_importance = 0, cluster_id = NULL
-            WHERE l.entity_type <> 'contract'
-              AND (l.importance <> 0 OR l.member_importance <> 0 OR l.cluster_id IS NOT NULL)
-              AND NOT EXISTS (SELECT 1 FROM rank_new n
-                               WHERE n.entity_type = l.entity_type
-                                 AND n.entity_id = l.entity_id)""",
-        # The region the graph knows where the sink knew none (companies).
-        """UPDATE search.entity_lex l
-              SET nuts = r.nuts
-             FROM search.rank_nuts r
-            WHERE l.entity_type = r.entity_type AND l.entity_id = r.entity_id
-              AND l.nuts IS DISTINCT FROM r.nuts""",
-        # Contracts by value.
-        f"""UPDATE search.entity_lex
-               SET importance = v.imp, member_importance = v.imp
-              FROM (SELECT entity_type, entity_id,
-                           coalesce(ln(1 + least(greatest(value_eur, 0), {CONTRACT_VALUE_CAP})
-                                           / {CONTRACT_VALUE_UNIT}), 0)::real AS imp
-                      FROM search.entity_lex WHERE entity_type = 'contract') v
-             WHERE entity_lex.entity_type = v.entity_type
-               AND entity_lex.entity_id = v.entity_id
-               AND (entity_lex.importance, entity_lex.member_importance)
-                   IS DISTINCT FROM (v.imp, v.imp)""",
+        # Contracts rank by value. Anything else ranks by its relationships,
+        # at 0 when it has lost them all since the last run. nuts is the
+        # region the graph knows; where it knows none the row keeps its own.
+        f"""CREATE TEMP TABLE rank_change AS
+            SELECT row_number() OVER (ORDER BY l.entity_type, l.entity_id) AS n,
+                   l.entity_type, l.entity_id,
+                   w.importance, w.member_importance, w.cluster_id, r.nuts
+              FROM search.entity_lex l
+              LEFT JOIN rank_new g
+                ON g.entity_type = l.entity_type AND g.entity_id = l.entity_id
+              LEFT JOIN search.rank_nuts r
+                ON r.entity_type = l.entity_type AND r.entity_id = l.entity_id
+             CROSS JOIN LATERAL (
+                   SELECT coalesce(ln(1 + least(greatest(l.value_eur, 0), {CONTRACT_VALUE_CAP})
+                                          / {CONTRACT_VALUE_UNIT}), 0)::real AS by_value) v
+             CROSS JOIN LATERAL (
+                   SELECT CASE WHEN l.entity_type = 'contract' THEN v.by_value
+                               ELSE coalesce(g.importance, 0) END AS importance,
+                          CASE WHEN l.entity_type = 'contract' THEN v.by_value
+                               ELSE coalesce(g.member_importance, 0) END AS member_importance,
+                          CASE WHEN l.entity_type = 'contract' THEN l.cluster_id
+                               ELSE g.cluster_id END AS cluster_id) w
+             WHERE (l.importance, l.member_importance, l.cluster_id, l.nuts)
+                   IS DISTINCT FROM
+                   (w.importance, w.member_importance, w.cluster_id, coalesce(r.nuts, l.nuts))""",
+        "ALTER TABLE rank_change ADD PRIMARY KEY (n)",
+        "ANALYZE rank_change",
     ]
+
+
+_APPLY_CHUNK_SQL = """
+UPDATE search.entity_lex l
+   SET importance = c.importance, member_importance = c.member_importance,
+       cluster_id = c.cluster_id, nuts = coalesce(c.nuts, l.nuts)
+  FROM rank_change c
+ WHERE c.n > %(after)s AND c.n <= %(upto)s
+   AND l.entity_type = c.entity_type AND l.entity_id = c.entity_id"""
 
 
 def _stage(conn: psycopg.Connection, driver, page: int) -> tuple[int, list[tuple]]:
@@ -611,15 +625,44 @@ def _stage(conn: psycopg.Connection, driver, page: int) -> tuple[int, list[tuple
     return staged, members
 
 
+def _apply_chunk(conn: psycopg.Connection, after: int, upto: int) -> int:
+    """Write one range of rank_change and commit it. Returns rows changed."""
+    for attempt in range(1, _DEADLOCK_TRIES + 1):
+        try:
+            with conn.cursor() as cur:
+                cur.execute(_APPLY_CHUNK_SQL, {"after": after, "upto": upto})
+                changed = cur.rowcount
+            conn.commit()
+            return changed
+        except psycopg.errors.DeadlockDetected:
+            conn.rollback()
+            if attempt == _DEADLOCK_TRIES:
+                raise
+            logger.warning("ranks: rows %d-%d deadlocked with another writer, try %d",
+                           after + 1, upto, attempt)
+            time.sleep(attempt)
+    raise AssertionError("unreachable")
+
+
 def _apply(conn: psycopg.Connection) -> int:
-    """Score from the staging tables into search.entity_lex. Returns rows changed."""
-    changed = 0
+    """Score from the staging tables into search.entity_lex. Returns rows changed.
+
+    The changes are worked out first, without a lock, then written a few
+    thousand rows at a time, each range its own transaction. The embedding
+    sink writes the same rows (its trigger keeps entity_lex in step), in the
+    order its events came. One UPDATE over the whole table held every row it
+    had passed for minutes, and the two deadlocked three nights running
+    (2026-12-10 to 12-12). While this runs a search sees some ranks from this
+    run and some from the last.
+    """
     with conn.cursor() as cur:
-        for stmt in _apply_sql():
+        for stmt in _score_sql():
             cur.execute(stmt)
-            if stmt.lstrip().startswith("UPDATE"):
-                changed += cur.rowcount or 0
-    return changed
+        cur.execute("SELECT count(*) FROM rank_change")
+        total = cur.fetchone()[0]
+    conn.commit()
+    return sum(_apply_chunk(conn, after, min(after + _APPLY_CHUNK, total))
+               for after in range(0, total, _APPLY_CHUNK))
 
 
 def ranks(dsn: str, page: int) -> dict:
@@ -633,7 +676,7 @@ def ranks(dsn: str, page: int) -> dict:
         with psycopg.connect(dsn) as conn:
             _require_schema(conn)
             staged, members = _stage(conn, driver, page)
-            # The scores and the state that dates them land together.
+            # The state that dates the scores is written after the last of them.
             state = {
                 "rows_changed": _apply(conn),
                 "computed_at": _now_iso(),
