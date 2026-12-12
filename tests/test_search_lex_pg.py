@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 import os
 import textwrap
-import threading
-import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -276,46 +274,35 @@ def test_ranks_reset_what_lost_its_links(ranked_db):
     assert imp["k1"] > 0  # contracts are ranked by value, not reset
 
 
-def test_ranks_survive_the_sink_writing_the_same_rows(ranked_db, caplog):
-    """The two deadlocks of 2026-12-12: the sink holds a late row and asks for
-    an early one while the ranks hold the early one and ask for the late one."""
+def test_ranks_wait_for_no_row_the_sink_is_writing(ranked_db, monkeypatch, caplog):
+    """The sink holds one row all through the first pass. The other rows are
+    written meanwhile, and the held one once the sink lets go: neither
+    writer waits for the other, so they cannot deadlock."""
     pages = {("Company", None): [_rec("dz", {"LISTED_AS": 3}), _rec("tiny", {"LISTED_AS": 5})]}
-    result = {}
-
-    def rank():
-        try:
-            with psycopg.connect(ranked_db) as conn:
-                # Rows in key order, so the one the sink holds comes last.
-                for join in ("seqscan", "hashjoin", "mergejoin"):
-                    conn.execute(f"SET enable_{join} = off")
-                sr._stage(conn, _FakeDriver(pages), page=2)
-                result["changed"] = sr._apply(conn)
-        except psycopg.Error as exc:
-            result["error"] = exc
-
     write = "UPDATE search.entity_embeddings SET sector = 's' WHERE entity_type = 'company' AND entity_id = %s"
-    with psycopg.connect(ranked_db) as sink:
-        sink.execute("SET deadlock_timeout = '30s'")  # so the ranks are the ones killed
+    importance = "SELECT round(importance::numeric, 2) FROM search.entity_lex WHERE entity_id = %s"
+    seen = {}
+    caplog.set_level("INFO", logger=sr.logger.name)
+    with psycopg.connect(ranked_db) as sink, psycopg.connect(ranked_db, autocommit=True) as reader:
         sink.execute(write, ("tiny",))
-        worker = threading.Thread(target=rank)
-        worker.start()
-        with psycopg.connect(ranked_db, autocommit=True) as watch:
-            for _ in range(200):
-                if watch.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-                                 " AND query LIKE '%rank_change c%'").fetchone()[0]:
-                    break
-                time.sleep(0.02)
-            else:
-                pytest.fail("the ranks never waited for the sink")
-        sink.execute(write, ("dz",))
-        sink.commit()
-    worker.join(30)
-    assert "error" not in result and result["changed"] > 0
-    assert "deadlocked with another writer" in caplog.text
-    with psycopg.connect(ranked_db) as conn:
-        rows = dict(conn.execute("SELECT entity_id, (importance, sector)::text FROM search.entity_lex"
-                                 " WHERE entity_id IN ('dz', 'tiny')").fetchall())
-    assert rows == {"dz": "(1.3862944,s)", "tiny": "(1.7917595,s)"}
+
+        def let_go(_seconds):
+            for name in ("dz", "tiny"):
+                seen[name] = float(reader.execute(importance, (name,)).fetchone()[0])
+            sink.execute("SET lock_timeout = '2s'")  # the ranks hold nothing the sink needs
+            sink.execute(write, ("dz",))
+            sink.commit()
+
+        monkeypatch.setattr(sr.time, "sleep", let_go)
+        with psycopg.connect(ranked_db) as conn:
+            conn.execute("SET lock_timeout = '2s'")  # waiting would fail the test
+            sr._stage(conn, _FakeDriver(pages), page=2)
+            assert sr._apply(conn) > 2
+        assert seen == {"dz": 1.39, "tiny": 0.0}
+        assert "1 of" in caplog.text and "held by another writer" in caplog.text
+        rows = dict(reader.execute("SELECT entity_id, (round(importance::numeric, 2), sector)::text"
+                                   " FROM search.entity_lex WHERE entity_id IN ('dz', 'tiny')").fetchall())
+    assert rows == {"dz": "(1.39,s)", "tiny": "(1.79,s)"}
 
 
 class _FigureGraph:

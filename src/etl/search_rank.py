@@ -62,7 +62,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass
-from typing import Iterable, Iterator
+from typing import Iterable, Iterator, Sequence
 
 import psycopg
 from neo4j import GraphDatabase, READ_ACCESS
@@ -98,10 +98,11 @@ RANK_TYPES: tuple[str, ...] = (
 CONTRACT_VALUE_UNIT = 1_000_000.0
 CONTRACT_VALUE_CAP = 1e10
 
-# Rows of search.entity_lex written per transaction, and how often one range
-# is tried when the embedding sink is writing the same rows.
+# Rows of search.entity_lex written per transaction; how often, and how far
+# apart, the rows the embedding sink held are tried again.
 _APPLY_CHUNK = 5_000
-_DEADLOCK_TRIES = 6
+_HELD_TRIES = 5
+_HELD_WAIT_S = 60
 
 LAST_SUMMARY: str | None = None
 
@@ -608,13 +609,25 @@ def _score_sql() -> list[str]:
     ]
 
 
+#: Writes the changes numbered $ns whose rows nobody else holds, and
+#: returns their numbers. Rows the embedding sink is writing are passed over,
+#: not waited for.
 _APPLY_CHUNK_SQL = """
+WITH free AS MATERIALIZED (
+  SELECT c.n
+    FROM rank_change c
+    JOIN search.entity_lex l
+      ON l.entity_type = c.entity_type AND l.entity_id = c.entity_id
+   WHERE c.n = ANY(%(ns)s)
+     FOR NO KEY UPDATE OF l SKIP LOCKED
+)
 UPDATE search.entity_lex l
    SET importance = c.importance, member_importance = c.member_importance,
        cluster_id = c.cluster_id, nuts = coalesce(c.nuts, l.nuts)
   FROM rank_change c
- WHERE c.n > %(after)s AND c.n <= %(upto)s
-   AND l.entity_type = c.entity_type AND l.entity_id = c.entity_id"""
+  JOIN free ON free.n = c.n
+ WHERE l.entity_type = c.entity_type AND l.entity_id = c.entity_id
+RETURNING c.n"""
 
 
 def _stage(conn: psycopg.Connection, driver, page: int) -> tuple[int, list[tuple]]:
@@ -630,35 +643,32 @@ def _stage(conn: psycopg.Connection, driver, page: int) -> tuple[int, list[tuple
     return staged, members
 
 
-def _apply_chunk(conn: psycopg.Connection, after: int, upto: int) -> int:
-    """Write one range of rank_change and commit it. Returns rows changed."""
-    for attempt in range(1, _DEADLOCK_TRIES + 1):
-        try:
-            with conn.cursor() as cur:
-                cur.execute(_APPLY_CHUNK_SQL, {"after": after, "upto": upto})
-                changed = cur.rowcount
-            conn.commit()
-            return changed
-        except psycopg.errors.DeadlockDetected:
-            conn.rollback()
-            if attempt == _DEADLOCK_TRIES:
-                raise
-            logger.warning("ranks: rows %d-%d deadlocked with another writer, try %d",
-                           after + 1, upto, attempt)
-            time.sleep(attempt)
-    raise AssertionError("unreachable")
+def _apply_pass(conn: psycopg.Connection, numbers: Sequence[int]) -> list[int]:
+    """Write these changes a range at a time, each committed. Returns the
+    ones whose row another writer held."""
+    held: list[int] = []
+    for i in range(0, len(numbers), _APPLY_CHUNK):
+        ns = list(numbers[i:i + _APPLY_CHUNK])
+        with conn.cursor() as cur:
+            cur.execute(_APPLY_CHUNK_SQL, {"ns": ns})
+            written = {r[0] for r in cur.fetchall()}
+        conn.commit()
+        held.extend(n for n in ns if n not in written)
+    return held
 
 
 def _apply(conn: psycopg.Connection) -> int:
     """Score from the staging tables into search.entity_lex. Returns rows changed.
 
     The changes are worked out first, without a lock, then written a few
-    thousand rows at a time, each range its own transaction. The embedding
-    sink writes the same rows (its trigger keeps entity_lex in step), in the
-    order its events came. One UPDATE over the whole table held every row it
-    had passed for minutes, and the two deadlocked three nights running
-    (2026-12-10 to 12-12). While this runs a search sees some ranks from this
-    run and some from the last.
+    thousand rows at a time, each range its own transaction that waits for
+    nobody. The embedding sink writes the same rows (its trigger keeps
+    entity_lex in step), in the order its events came, and holds a batch's
+    for up to minutes. One UPDATE over the whole table deadlocked with it
+    three nights running (2026-12-10 to 12-12). A row it holds is passed over
+    and tried again at the end; one still held then, or deleted meanwhile,
+    is the next run's. While this runs a search sees some ranks from this run
+    and some from the last.
     """
     with conn.cursor() as cur:
         for stmt in _score_sql():
@@ -666,8 +676,17 @@ def _apply(conn: psycopg.Connection) -> int:
         cur.execute("SELECT count(*) FROM rank_change")
         total = cur.fetchone()[0]
     conn.commit()
-    return sum(_apply_chunk(conn, after, min(after + _APPLY_CHUNK, total))
-               for after in range(0, total, _APPLY_CHUNK))
+    held = _apply_pass(conn, range(1, total + 1))
+    for _ in range(_HELD_TRIES):
+        if not held:
+            break
+        logger.info("ranks: %d of %d rows held by another writer; trying them again",
+                    len(held), total)
+        time.sleep(_HELD_WAIT_S)
+        held = _apply_pass(conn, held)
+    if held:
+        logger.warning("ranks: %d of %d rows left for the next run", len(held), total)
+    return total - len(held)
 
 
 def ranks(dsn: str, page: int) -> dict:
