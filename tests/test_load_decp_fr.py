@@ -158,7 +158,7 @@ class _Driver:  # pylint: disable=too-few-public-methods
     def __exit__(self, *_):
         return False
 
-    def run(self, _query):
+    def run(self, _query, **_):
         """The canned rows."""
         return self._rows
 
