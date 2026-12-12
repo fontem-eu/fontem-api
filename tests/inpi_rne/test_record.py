@@ -32,8 +32,8 @@ def test_a_hidden_record_is_not_read():
 
 
 def test_the_month_of_birth_is_only_in_the_key_and_the_key_is_not_shown():
-    (officer,) = _officers(person("MARTIN", "JEAN", "PAUL", born="1960-05-17"))
-    assert officer.person.name == "Jean Martin"
+    (officer,) = _officers(person("MARTIN", "PAUL", "JEAN", born="1960-05-17"))
+    assert officer.person.name == "Paul Martin"
     assert "1960" not in repr(officer)
 
 
@@ -42,11 +42,10 @@ def _key(*args, **kw):
 
 
 def test_who_is_the_same_person():
-    martin = _key("MARTIN", "JEAN", "PAUL")
-    assert martin == _key("Martin", "Jean")  # one filing gives all first names, another one
-    assert martin != _key("MARTIN", "JEAN", born="1961-05")
-    assert martin != _key("MARTIN", "JEANNE")
-    assert _key("MARTIN", "JEAN-PAUL") != martin
+    martin = _key("MARTIN", "PAUL", "HENRI")
+    assert martin == _key("Martin", "Paul")  # one filing gives all given names, another the first
+    assert martin != _key("MARTIN", "PAUL", born="1961-05")
+    assert martin != _key("MARTIN", "PAULE")
 
 
 def test_without_a_month_of_birth_a_name_joins_nobody():
@@ -61,9 +60,26 @@ def test_a_married_name_is_shown_and_the_birth_name_kept_beside_it():
     assert officer.person.birth_name == "Marie Durand"
 
 
-def test_auditors_liquidators_and_unnamed_roles_are_left_out():
-    assert not _officers(company(BETA, "AUDIT SA", role="71"), person("ROUX", "ANNE", role="40"),
-                         person("ROUX", "ANNE", role="99"))
+def test_auditors_and_liquidators_are_left_out():
+    assert not _officers(company(BETA, "AUDIT SA", role="71"), person("ROUX", "ANNE", role="40"))
+
+
+def test_an_unspecified_role_counts_only_in_a_commercial_company():
+    """LVMH's chairman is filed as "Autre" (99). In a civil company that may
+    be a mere partner."""
+    roux = person("ROUX", "ANNE", role="99")
+    assert len(parse(record(ALPHA, roux, form="5599")).officers) == 1
+    assert not parse(record(ALPHA, roux, form="6540")).officers
+
+
+def test_jean_pierre_is_not_jean():
+    """The register gives "JEAN", "PIERRE" for Jean-Pierre as for Jean with a
+    middle name; Jean, Marie and Anne take the next name along."""
+    (officer,) = _officers(person("MARTIN", "JEAN", "PIERRE", "LOUIS"))
+    assert officer.person.name == "Jean Pierre Martin"
+    assert officer.person.key == _key("MARTIN", "JEAN-PIERRE")
+    assert officer.person.key != _key("MARTIN", "JEAN", "PAUL")
+    assert _officers(person("ARNAULT", "BERNARD", "JEAN"))[0].person.name == "Bernard Arnault"
 
 
 def test_a_company_without_a_number_or_naming_itself_is_left_out():
@@ -71,7 +87,8 @@ def test_a_company_without_a_number_or_naming_itself_is_left_out():
 
 
 def test_a_sole_shareholder_counts_whatever_its_role():
-    (officer,) = _officers(company(BETA, "HOLDING BETA", role="99", sole=True))
+    sole = company(BETA, "HOLDING BETA", role="99", sole=True)
+    (officer,) = parse(record(ALPHA, sole, form="6540")).officers
     assert officer.sole_shareholder and officer.roles == ()
 
 
@@ -83,7 +100,8 @@ def test_the_last_updated_of_two_records_is_believed_and_hidden_wins():
 
 
 @pytest.mark.parametrize("raw, shown", [
-    ("JEAN-PIERRE", "Jean-Pierre"), ("D'ORMESSON", "D'Ormesson"), ("ÉLODIE", "Élodie"),
-    ("de Gaulle", "de Gaulle"), (None, "")])
+    ("JEAN-PIERRE", "Jean-Pierre"), ("D'ORMESSON", "d'Ormesson"), ("ÉLODIE", "Élodie"),
+    ("DONNEDIEU DE VABRES", "Donnedieu de Vabres"), ("DESMARAIS", "Desmarais"),
+    ("MacGREGOR", "MacGREGOR"), (None, "")])
 def test_names_in_capitals_are_written_as_names(raw, shown):
     assert name_case(raw) == shown

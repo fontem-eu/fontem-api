@@ -35,7 +35,7 @@ class Reader:
 @pytest.fixture
 def register(tmp_path):
     write_stock(tmp_path, [record(ALPHA, person("MARTIN", "JEAN"), company(GAMMA, "DISCRETE")),
-                           record(BETA, person("MARTIN", "JEAN", "PAUL"))],
+                           record(BETA, person("MARTIN", "JEAN"))],
                 [record(GAMMA, hidden=True), record(TRADER, kind="personnePhysique")])
     made = InpiRegister(Stock.newest(tmp_path), Reader())
     made.secret = "s"

@@ -22,14 +22,15 @@ def company(siren, name, role="73", active=True, sole=False):
             "entreprise": {"siren": siren, "denomination": name, "indicateurAssocieUnique": sole}}
 
 
-def record(siren, *powers, kind="personneMorale", hidden=False, updated="2026-01-01", **more):
+def record(siren, *powers, kind="personneMorale", hidden=False, updated="2026-01-01",
+           form="5710", **more):
     body = {"identite": {"entreprise": {"codeApe": "7022Z", "dateImmat": "2001-02-03"},
                          "description": {"montantCapital": 50000.0, "deviseCapital": "EUR"}},
             "adresseEntreprise": {"adresse": {"commune": "LYON", "codePostal": "69003"}},
             "composition": {"pouvoirs": list(powers)}}
     body.update(more)
     return {"siren": siren, "updatedAt": updated, "formality": {
-        "siren": siren, "formeJuridique": "5710", "diffusionINSEE": "N" if hidden else "O",
+        "siren": siren, "formeJuridique": form, "diffusionINSEE": "N" if hidden else "O",
         "diffusionCommerciale": True, "content": {kind: body}}}
 
 
