@@ -14,7 +14,7 @@ from typing import Any
 
 #: Role codes, worded as the French state's own company directory words them
 #: (annuaire-entreprises, search-infra, roles_dirigeants.json, MIT licence).
-#: "Autre" (99, a tenth of the entries) says nothing and is left out.
+#: "Autre" (99, a tenth of the entries): see ``UNSPECIFIED``.
 RUNS = {
     "11": "Membre", "28": "Gérant et associé indéfiniment et solidairement responsable",
     "29": "Gérant et associé indéfiniment responsable", "30": "Gérant",
@@ -52,6 +52,13 @@ PARTNERS = {
 }
 SOLE_SHAREHOLDER = "Associé unique"
 
+#: Code 99, "Autre". In a commercial company (INSEE forms 5...) everyone
+#: listed runs it but the auditors, who have codes of their own: LVMH's
+#: chairman is filed so. Left out, its board would lack him. In a civil
+#: company, where most 99s are, it may be a mere partner: nothing is said.
+UNSPECIFIED = "Dirigeant (fonction non précisée au registre)"
+_COMMERCIAL = "5"
+
 LEGAL_PERSON, SOLE_TRADER, FARM = "personneMorale", "personnePhysique", "exploitation"
 _CURRENCY = {"EURO": "EUR", "EUROS": "EUR", "FRANCS": "FRF", "FRANCS FRANCAIS": "FRF", "F": "FRF"}
 
@@ -64,20 +71,32 @@ def fold(text: str | None) -> str:
 
 
 def name_case(text: str | None) -> str:
-    """"JEAN-PIERRE D'ORMESSON" -> "Jean-Pierre D'Ormesson"; a name already
+    """"JEAN-PIERRE D'ORMESSON" -> "Jean-Pierre d'Ormesson"; a name already
     in mixed case is left as it was typed."""
     text = " ".join((text or "").split())
     if text != text.upper():
         return text
-    return re.sub(r"[^\W\d_]+", lambda m: m[0][0] + m[0][1:].lower(), text)
+    text = re.sub(r"[^\W\d_]+", lambda m: m[0][0] + m[0][1:].lower(), text)
+    return re.sub(r"\b(De|Du|Des)\b|\bD(?=['’])", lambda m: m[0].lower(), text)
+
+
+#: First names the French pair up. The register splits "Jean Pierre" in two
+#: as it does "Jean" and a middle name, so these take the next one along.
+_PAIRED = frozenset({"JEAN", "MARIE", "ANNE"})
+
+
+def first_name(given: list[str]) -> str:
+    """The name someone goes by, from all their given names in order."""
+    given = [g for g in given if fold(g)]
+    return " ".join(given[:2] if given and fold(given[0]) in _PAIRED else given[:1])
 
 
 @dataclass(frozen=True)
 class Person:
     """Someone the register names. ``key`` tells them from others of the
-    name: surname, first given name and month of birth, which two people
-    share about once in 7,000 (46 pairs expected among the 323,000 in office
-    at the graph's companies, 2026-12-12). It never leaves the loader: ids
+    name: surname, first name and month of birth, which two people share
+    about once in 7,000 (46 pairs expected among the 323,000 in office at
+    the graph's companies, 2026-12-12). It never leaves the loader: ids
     are made from it with a secret (graph.person_id)."""
 
     key: str = field(repr=False)
@@ -158,7 +177,7 @@ def _facts(formality: dict, body: dict) -> dict[str, Any]:
 
 def _person(described: dict, siren: str) -> Person | None:
     surname = fold(described.get("nom"))
-    given = [g for g in described.get("prenoms") or [] if fold(g)]
+    given = first_name([str(g or "") for g in described.get("prenoms") or []])
     if not surname:
         return None
     month = str(described.get("dateDeNaissance") or "")[:7]
@@ -166,9 +185,9 @@ def _person(described: dict, siren: str) -> Person | None:
     # this company's only.
     apart = month if re.fullmatch(r"\d{4}-\d{2}", month) else f"siren {siren}"
     used = name_case(described.get("nomUsage")) or name_case(described["nom"])
-    first = name_case(given[0]) if given else ""
+    first = name_case(given)
     birth = name_case(described["nom"])
-    return Person(key=f"{surname}|{fold(given[0]) if given else ''}|{apart}",
+    return Person(key=f"{surname}|{fold(given)}|{apart}",
                   name=f"{first} {used}".strip(), first_name=first, last_name=used,
                   birth_name=f"{first} {birth}".strip() if fold(used) != surname else None)
 
@@ -178,13 +197,18 @@ def _siren(raw: Any) -> str | None:
     return digits if len(digits) == 9 and int(digits) else None
 
 
-def _officer(power: dict, siren: str) -> Officer | None:
+def _roles(power: dict, commercial: bool) -> tuple[str, ...]:
+    """The roles of one entry that we keep, "99" only where it can mean
+    nothing but running the company."""
+    said = (str(power.get(k) or "") for k in ("roleEntreprise", "secondRoleEntreprise"))
+    return tuple(r for r in said if r in RUNS or r in PARTNERS or (r == "99" and commercial))
+
+
+def _officer(power: dict, siren: str, commercial: bool) -> Officer | None:
     """One entry of ``pouvoirs``; None where the role is not one we keep or
     the register does not say who holds it."""
     company = power.get("entreprise") or {}
-    roles = tuple(r for r in (str(power.get("roleEntreprise") or ""),
-                              str(power.get("secondRoleEntreprise") or ""))
-                  if r in RUNS or r in PARTNERS)
+    roles = _roles(power, commercial)
     sole = bool(company.get("indicateurAssocieUnique"))
     if not roles and not sole:
         return None
@@ -209,10 +233,13 @@ def parse(raw: dict) -> Record:
         return Record(siren, kind, hidden=True)
     body = content.get(kind) or {} if kind else {}
     powers = ((body.get("composition") or {}).get("pouvoirs") or []) if kind == LEGAL_PERSON else []
+    company = (body.get("identite") or {}).get("entreprise") or {}
+    form = str(formality.get("formeJuridique") or company.get("formeJuridique") or "")
     return Record(
         siren=siren, kind=kind, hidden=False, updated_at=str(raw.get("updatedAt") or ""),
         facts=_facts(formality, body),
-        officers=tuple(o for o in (_officer(p, siren) for p in powers) if o))
+        officers=tuple(o for o in (_officer(p, siren, form.startswith(_COMMERCIAL))
+                                   for p in powers) if o))
 
 
 def newest(raws: list[dict]) -> Record | None:

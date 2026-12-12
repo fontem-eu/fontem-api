@@ -24,7 +24,9 @@ from fontem_event_schemas import builders
 
 from src.etl import gmr_id
 from src.etl.load_ftm import edge_iri
-from src.inpi_rne.record import PARTNERS, RUNS, SOLE_SHAREHOLDER, Officer, Person, Record
+from src.inpi_rne.record import (
+    PARTNERS, RUNS, SOLE_SHAREHOLDER, UNSPECIFIED, Officer, Person, Record,
+)
 from src.triggers.model import Event
 
 DATASET = "inpi-rne"
@@ -65,6 +67,8 @@ class _Tie:
     shares: list[str] = field(default_factory=list)
     current: bool = False
     sole: bool = False
+    #: Runs it in a role the register files as "other".
+    unspecified: bool = False
 
 
 def _company_id(siren: str, known: Known) -> str:
@@ -86,6 +90,7 @@ def _ties(officers: Iterable[Officer], known: Known, secret: str) -> list[_Tie]:
         if officer.current != tie.current:
             continue
         tie.runs += [RUNS[r] for r in officer.roles if r in RUNS and RUNS[r] not in tie.runs]
+        tie.unspecified |= "99" in officer.roles
         tie.shares += [PARTNERS[r] for r in officer.roles
                        if r in PARTNERS and PARTNERS[r] not in tie.shares]
         tie.sole |= officer.sole_shareholder
@@ -94,9 +99,9 @@ def _ties(officers: Iterable[Officer], known: Known, secret: str) -> list[_Tie]:
 
 def _stated(tie: _Tie, owned_elsewhere: bool) -> Iterator[tuple[str, dict[str, Any]]]:
     """(predicate, its properties) for each edge one tie makes."""
-    if tie.runs:
+    if tie.runs or tie.unspecified:
         yield ("directs" if tie.label == "Person" else "directorOf",
-               {"role": "; ".join(tie.runs)})
+               {"role": "; ".join(tie.runs) or UNSPECIFIED})
     if (tie.shares or tie.sole) and not owned_elsewhere:
         whole = {"pct_capital": 100.0} if tie.sole else {}
         yield "owns", {"role": "; ".join(tie.shares) or SOLE_SHAREHOLDER, **whole}

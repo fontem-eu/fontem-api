@@ -39,6 +39,14 @@ def test_several_roles_are_one_edge():
         "Président du conseil d’administration; Directeur Général")  # not the one that ended
 
 
+def test_an_unspecified_role_is_said_to_be_one_unless_another_is_known():
+    role = ("directs", "Person")
+    alone, _ = _tell(person("ROUX", "ANNE", role="99"))
+    assert _edges(alone)[role]["role"] == "Dirigeant (fonction non précisée au registre)"
+    both, _ = _tell(person("ROUX", "ANNE", role="99"), person("ROUX", "ANNE", role="65"))
+    assert _edges(both)[role]["role"] == "Administrateur"
+
+
 def test_a_company_that_is_sole_shareholder_owns_it_all():
     events, _ = _tell(company(BETA, "HOLDING BETA", sole=True))
     assert _edges(events)[("owns", "Company")]["pct_capital"] == 100.0
