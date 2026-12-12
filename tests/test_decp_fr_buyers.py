@@ -60,8 +60,9 @@ def test_a_title_counts_for_its_buyer_at_the_right_time_only():
 @pytest.fixture(name="decp")
 def _decp(tmp_path):
     path = tmp_path / "decp.parquet"
-    _parquet(path, [version(f"24M{n}", objet=f"{title} - Lot 1 : voirie")
-                    for n, title in enumerate(TITLES)])
+    nobody = version("24M9", objet=f"{TITLES[0]} - Lot 2", acheteur_id=None, uid="24M9_45")
+    _parquet(path, [nobody, *(version(f"24M{n}", objet=f"{title} - Lot 1 : voirie")
+                              for n, title in enumerate(TITLES))])
     return path
 
 

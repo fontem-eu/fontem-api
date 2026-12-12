@@ -76,7 +76,8 @@ def occurrences(path: Path, wanted: set[str]) -> dict[str, list[tuple[str, dt.da
             SELECT DISTINCT left(regexp_replace(acheteur_id, '[^0-9]', '', 'g'), 9),
                    dateNotification, objet
             FROM read_parquet(?)
-            WHERE modification_id = 0 AND objet IS NOT NULL AND dateNotification >= '2018-01-01'
+            WHERE modification_id = 0 AND objet IS NOT NULL AND acheteur_id IS NOT NULL
+              AND dateNotification >= '2018-01-01'
             """, [str(path)])
         while rows := found.fetchmany(5000):
             for siren, day, title in rows:
@@ -131,7 +132,8 @@ def buyer_names(path: Path) -> dict[str, str]:
             SELECT siren, arg_max(name, (n, name)) FROM (
               SELECT left(regexp_replace(acheteur_id, '[^0-9]', '', 'g'), 9) AS siren,
                      trim(regexp_replace(acheteur_nom, '\\s*\\(.*$', '')) AS name, count(*) AS n
-              FROM read_parquet(?) WHERE acheteur_nom IS NOT NULL GROUP BY 1, 2)
+              FROM read_parquet(?)
+              WHERE acheteur_nom IS NOT NULL AND acheteur_id IS NOT NULL GROUP BY 1, 2)
             GROUP BY siren
             """, [str(path)]).fetchall()
     return dict(rows)
