@@ -50,10 +50,11 @@ class Version:
 def _query(shards: range) -> str:
     # max: the rows of a version repeat its columns, and where two contracts
     # share an id the reading must not depend on the rows' order.
-    firsts = ", ".join(f'max("{c}") AS "{c}"' for c in VERSION_COLUMNS)
+    firsts = ", ".join(f'max({_BUYER if c == "acheteur_id" else chr(34) + c + chr(34)}) AS "{c}"'
+                       for c in VERSION_COLUMNS)
     pack = ", ".join(f'"{c}" := "{c}"' for c in HOLDER_COLUMNS)
     return f"""
-    SELECT left(acheteur_id, 9) AS buyer, uid, modification_id AS number,
+    SELECT left({_BUYER}, 9) AS buyer, uid, modification_id AS number,
            dateNotification AS notified, {firsts},
            list(DISTINCT struct_pack({pack})) FILTER (WHERE titulaire_id IS NOT NULL) AS holders
     FROM read_parquet(?)
@@ -64,9 +65,13 @@ def _query(shards: range) -> str:
     """
 
 
+#: The buyer's SIRET without the spaces some are typed with ("330 763 756 ...").
+_BUYER = "regexp_replace(acheteur_id, '[^0-9A-Za-z]', '', 'g')"
+
+
 def _within(shards: range) -> str:
     """SQL: the row's buyer is in one of ``shards``."""
-    return (f"try_cast(substr(acheteur_id, 8, 2) AS INTEGER) "
+    return (f"try_cast(substr({_BUYER}, 8, 2) AS INTEGER) "
             f"BETWEEN {shards.start} AND {shards.stop - 1}")
 
 

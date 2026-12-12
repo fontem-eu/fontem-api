@@ -197,7 +197,8 @@ def test_a_whole_run_over_a_file_then_a_second_one(tmp_path):
     _parquet(path, [
         version(holders=[holder(COLAS), holder(SOPREMA, "Soprema Entreprises")]),
         version(day="2024-09-01", number=1, montant=120_000.0),
-        version("24X1", acheteur_id=other, uid=f"{other}24X1_45", objet="Travaux de toiture",
+        version("24X1", acheteur_id="130 025 745 00014", uid=f"{other}24X1_45",
+                objet="Travaux de toiture",
                 holders=[holder(EIFFAGE, "Eiffage Route", titulaire_departement_code="69"),
                          holder("39876221100165", "Eiffage Route (Agence Sud)",
                                 titulaire_departement_code="13")])])
@@ -207,6 +208,9 @@ def test_a_whole_run_over_a_file_then_a_second_one(tmp_path):
     counts += d.load_contracts(path, range(100), state, emitter, {}, TODAY, tmp_path)
     assert (counts["companies emitted"], counts["buyers"], counts["emitted"]) == (3, 2, 2)
     assert log.counts == {"UpsertCompany": 3, "UpsertAuthority": 2, "UpsertContract": 2}
+    # A buyer typed with spaces is the same buyer.
+    assert {e["payload"]["national_id"] for e in log.sample
+            if e["event_type"] == "UpsertAuthority"} == {BUYER, other}
     eiffage = next(e["payload"] for e in log.sample if e["payload"].get("name") == "Eiffage Route")
     assert eiffage["registered_as"] == "398762211" and "nuts" not in eiffage
     assert eiffage["activity_code"] == "42.11Z" and eiffage["size_category"] == "GE"
