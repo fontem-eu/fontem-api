@@ -140,12 +140,13 @@ def test_the_changes_are_worked_out_without_a_lock():
 
 
 class _Conn:
-    """A connection whose UPDATE deadlocks the first ``deadlocks`` times."""
+    """A connection with ``total`` changes to write, on which other writers
+    hold the rows ``held`` lists, one set per pass over them."""
 
-    def __init__(self, deadlocks):
-        self.deadlocks = deadlocks
-        self.log = []
-        self.rowcount = 7
+    def __init__(self, total, held):
+        self.total, self.held = total, [set(h) for h in held]
+        self.passes = []
+        self.rows = []
 
     def cursor(self):
         return self
@@ -156,30 +157,47 @@ class _Conn:
     def __exit__(self, *_a):
         return None
 
-    def execute(self, _stmt, params):
-        if self.deadlocks:
-            self.deadlocks -= 1
-            raise psycopg.errors.DeadlockDetected("deadlock detected")
-        self.log.append((params["after"], params["upto"]))
+    def execute(self, stmt, params=None):
+        if stmt == sr._APPLY_CHUNK_SQL:  # pylint: disable=protected-access
+            held = self.held[0] if self.held else set()
+            self.rows = [(n,) for n in params["ns"] if n not in held]
+            self.passes.append(list(params["ns"]))
+
+    def fetchone(self):
+        return (self.total,)
+
+    def fetchall(self):
+        return self.rows
 
     def commit(self):
-        self.log.append("commit")
-
-    def rollback(self):
-        self.log.append("rollback")
+        self.passes.append("commit")
 
 
-def test_a_deadlocked_range_is_written_again(monkeypatch):
-    monkeypatch.setattr(sr.time, "sleep", lambda _s: None)
-    conn = _Conn(deadlocks=2)
-    assert sr._apply_chunk(conn, 0, 5000) == 7  # pylint: disable=protected-access
-    assert conn.log == ["rollback", "rollback", (0, 5000), "commit"]
+def _apply(monkeypatch, conn):
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        conn.held.pop(0)
+    monkeypatch.setattr(sr.time, "sleep", wait)
+    monkeypatch.setattr(sr, "_APPLY_CHUNK", 3)
+    return sr._apply(conn), waits  # pylint: disable=protected-access
 
 
-def test_a_range_that_never_stops_deadlocking_fails_the_run(monkeypatch):
-    monkeypatch.setattr(sr.time, "sleep", lambda _s: None)
-    with pytest.raises(psycopg.errors.DeadlockDetected):
-        sr._apply_chunk(_Conn(deadlocks=99), 0, 5000)  # pylint: disable=protected-access
+def test_rows_another_writer_holds_are_written_at_the_end(monkeypatch):
+    conn = _Conn(total=5, held=[{2, 5}, {5}, set()])
+    changed, waits = _apply(monkeypatch, conn)
+    assert changed == 5 and len(waits) == 2
+    assert [p for p in conn.passes if p != "commit"] == [[1, 2, 3], [4, 5], [2, 5], [5]]
+    assert conn.passes.count("commit") == 5  # the scoring, then each range
+
+
+def test_rows_never_let_go_are_left_for_the_next_run(monkeypatch, caplog):
+    conn = _Conn(total=3, held=[{2}] * 20)
+    changed, waits = _apply(monkeypatch, conn)
+    assert changed == 2
+    assert len(waits) == sr._HELD_TRIES  # pylint: disable=protected-access
+    assert "1 of 3 rows left for the next run" in caplog.text
 
 
 def test_main_waits_for_the_backfill_before_ranking(monkeypatch):
