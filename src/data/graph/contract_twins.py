@@ -24,6 +24,13 @@ register's is shown whenever it states one, as in every list and total
 place of TED's, and TED's marks about its own value (currency, confidence,
 quarantine, a modification's before-value) cleared, since they describe a
 figure the row no longer shows.
+
+France's DECP names no procedure, so the contracts linked to a TED award may
+be only some of its lots (``PARTIAL_SOURCES``). There TED's price and winners
+stand, and the register fills in what TED does not state or does not trust;
+the two are compared only where each side is one contract, and never on the
+price: neo4j-sink's ``register_values`` carries DECP's price over on the same
+terms, so the page and the lists still name one figure.
 """
 
 from __future__ import annotations
@@ -60,6 +67,10 @@ SOURCE_URLS = {
     "base-pt": "https://www.base.gov.pt/Base4/pt/detalhe/?type=contratos&id={id}",
     "decp-fr": "https://colibre.fr/marches/{id}",
 }
+
+#: Registers that name no procedure: what is linked to a TED award may be a
+#: part of it (module doc).
+PARTIAL_SOURCES = frozenset({"decp-fr"})
 
 #: From a register contract to the contract it duplicates, if any: the page
 #: of a linked group is the TED contract's.
@@ -359,8 +370,24 @@ _CHECKS = (
 def conflicts(ted: dict, bases: list[dict]) -> list[dict]:
     """The fields TED and the register disagree on, each with both readings.
     The register's side of a procedure is all its lots: values summed,
-    buyers and winners pooled."""
-    return [c for c in (check(ted, bases) for check in _CHECKS) if c]
+    buyers and winners pooled. A register that may hold a part of the award
+    is compared only as one contract against one, and not on the price."""
+    found = [c for c in (check(ted, bases) for check in _CHECKS) if c]
+    if not _partial(bases):
+        return found
+    if len(bases) > 1 or len(ted.get("winners") or []) > 1:
+        return []
+    return [c for c in found if c["field"] != "value_eur"]
+
+
+def _partial(bases: list[dict]) -> bool:
+    return any(b.get("source") in PARTIAL_SOURCES for b in bases)
+
+
+def _prices(detail: dict, bases: list[dict]) -> bool:
+    """Whether the register's price is the one shown."""
+    return (not _partial(bases) or detail.get("value_eur") is None
+            or bool(detail.get("value_low_confidence")))
 
 
 def _lot(b: dict) -> dict:
@@ -386,9 +413,11 @@ def _party(p: dict, id_key: str) -> dict:
 
 def _base_reading(field: str, bases: list[dict]) -> Any:
     """The register's reading of a scalar field, or None when it has none
-    (or its lots state several)."""
+    (or its lots state several). A price the register's own record doubts is
+    none."""
     if field == "value_eur":
-        values = [b["value_eur"] for b in bases if b.get("value_eur") is not None]
+        values = [b["value_eur"] for b in bases if b.get("value_eur") is not None
+                  and not b.get("value_low_confidence")]
         return sum(values) if values else None
     readings = {b.get(field) for b in bases if b.get(field) is not None}
     if field in ("tenders_received", "award_criterion_type", "cpv") and len(bases) != 1:
@@ -456,7 +485,8 @@ def unify(detail: dict, rows: Any) -> dict:
         "cpv_main": _shown("cpv", detail.get("cpv_main"), bases, disputed),
         "integrity": integrity,
     })
-    register_priced(detail, _base_reading("value_eur", bases))
+    if _prices(detail, bases):
+        register_priced(detail, _base_reading("value_eur", bases))
     _unify_parties(detail, ted, bases, disputed)
     return detail
 

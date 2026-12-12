@@ -24,6 +24,8 @@ lots of a procedure (decp_fr_contracts), and emits:
   'decp-fr:<uid>'``, one per contract, its ids in ``source_ids``.
 - ``RetireRegisterContract`` when two contracts of an earlier run turn out to
   be one, or when the file no longer has one.
+- ``AssertSameAs`` between a TED buyer without a SIREN (or with a wrong one)
+  and the buyer its contracts show it to be (decp_fr_buyers).
 
 **What the amounts are.** DECP states the awarded amount, or for a framework
 its ceiling. ``decp_fr_contracts.value_marks`` withholds placeholders
@@ -60,7 +62,8 @@ from typing import Any, Iterable, Iterator
 
 from fontem_event_schemas import builders
 
-from src.etl import decp_fr_contracts, decp_fr_identity, decp_fr_records, fetch_decp_fr, gmr_id
+from src.etl import (decp_fr_buyers, decp_fr_contracts, decp_fr_identity, decp_fr_records,
+                     fetch_decp_fr, gmr_id)
 from src.etl import decp_fr_values as v
 from src.etl.data_description import DataDescription
 from src.etl.decp_fr_contracts import Contract, Holder
@@ -477,6 +480,53 @@ def load_known_authorities(driver) -> dict[str, str]:
     return out
 
 
+_TED_TITLES = """
+MATCH (a:Authority) WHERE a.authority_id STARTS WITH $page AND a.country = 'FRA'
+MATCH (a)-[:AWARDED]->(k:Contract)
+WHERE k.source IS NULL AND k.publication_date >= '2018-06' AND k.title IS NOT NULL
+RETURN a.authority_id AS id, a.name AS name, a.national_id AS number,
+       collect([k.title, k.publication_date]) AS bought
+"""
+
+
+def load_ted_buyers(driver) -> list[decp_fr_buyers.TedBuyer]:
+    """The French authorities of the graph's TED contracts since DECP began,
+    a few hundred at a time (a transaction has 90 s)."""
+    out = []
+    with driver.session(default_access_mode="READ") as session:
+        for page in range(256):
+            for row in session.run(_TED_TITLES, page=f"{page:02x}"):
+                titles = [(v.fold(title), dt.date.fromisoformat(day[:10]))
+                          for title, day in row["bought"]]
+                out.append(decp_fr_buyers.TedBuyer(row["id"], row["name"] or "",
+                                                   v.siren_of(row["number"]), titles))
+    return out
+
+
+def link_buyers(path: Path, ted_buyers: list[decp_fr_buyers.TedBuyer], state: State,
+                emitter: Emitter) -> Counter:
+    """Join each TED buyer its contracts identify to the authority that
+    buyer's DECP contracts hang off. A pair is asserted once."""
+    by_siren = {siret[:9]: authority for siret, authority in sorted(state.load("buyers").items())}
+    known, counts = state.load("links"), Counter()
+    for link in decp_fr_buyers.links(ted_buyers, path):
+        ours = by_siren.get(link.siren)
+        if ours is None or ours == link.authority_id:
+            continue
+        counts["buyers identified"] += 1
+        if known.get(link.authority_id) == ours:
+            continue
+        known[link.authority_id] = ours
+        counts["buyers linked"] += 1
+        iri = f"{IRI}Authority/{link.authority_id}"
+        emitter.add([("AssertSameAs", iri, "authority", builders.assert_same_as(
+            a_iri=iri, b_iri=f"{IRI}Authority/{ours}", confidence=decp_fr_buyers.CONFIDENCE,
+            method=decp_fr_buyers.METHOD))])
+    emitter.flush()
+    state.save("links", known)
+    return counts
+
+
 def check_size(rows: int, last: int | None) -> None:
     """Refuse a file that lost a tenth of its rows since the last load."""
     if last and rows < _SHRUNK * last:
@@ -484,13 +534,14 @@ def check_size(rows: int, last: int | None) -> None:
                          "(--force loads it all the same)")
 
 
-def _known_authorities_from_env() -> dict[str, str]:  # pragma: no cover - wiring
+def _from_graph(read):  # pragma: no cover - wiring
+    """What ``read`` returns from the graph NEO4J_* names."""
     import os  # pylint: disable=import-outside-toplevel
     from neo4j import GraphDatabase  # pylint: disable=import-outside-toplevel
     driver = GraphDatabase.driver(os.environ["NEO4J_URI"],
                                   auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]))
     try:
-        return load_known_authorities(driver)
+        return read(driver)
     finally:
         driver.close()
 
@@ -529,13 +580,14 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
     meta, rows = state.load("meta"), decp_fr_records.rows_in(path)
     if not args.force:
         check_size(rows, meta.get("rows"))
-    known = _known_authorities_from_env()
+    known = _from_graph(load_known_authorities)
     log.info("%d rows; %d French authority numbers known", rows, len(known))
     emitter, today = Emitter(event_log), dt.datetime.now(dt.timezone.utc).date()
     counts = load_companies(path, args.shards, state, emitter)
     log.info("%s", dict(counts))
     args.cache.mkdir(parents=True, exist_ok=True)
     counts += load_contracts(path, args.shards, state, emitter, known, today, args.cache)
+    counts += link_buyers(path, _from_graph(load_ted_buyers), state, emitter)
     state.save("meta", {"rows": rows, "loaded": today.isoformat()})
     log.info("done: %s, %d events", dict(counts), emitter.sent)
     print(getattr(event_log, "counts", ""), file=sys.stderr)
