@@ -1482,8 +1482,9 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "coverage.contract_procedure_type_2026", COVERAGE,
-        "2026 contracts carry procedure_type (>=80%)", WARN, "cypher",
-        "MATCH (c:Contract) WHERE c.publication_date >= '2026-01-01' "
+        "2026 TED contracts carry procedure_type (>=80%)", WARN, "cypher",
+        # TED only: France's most common procedure (adaptée) has no eForms type.
+        "MATCH (c:Contract) WHERE c.publication_date >= '2026-01-01' AND c.source IS NULL "
         "RETURN count(*) AS total, count(c.procedure_type) AS covered",
         min_coverage(0.80, "procedure_type"),
         "procedure_type is always in eForms; low coverage means the loader "
@@ -2334,10 +2335,10 @@ ASSERTIONS: list[Assertion] = [
     # persists the field are both deployed — WARN, not BLOCK.
     Assertion(
         "coverage.contract_cleaning_rules_present", COVERAGE,
-        "Contracts published in the last 7 days carry cleaning_rules (>=95%)",
+        "TED contracts published in the last 7 days carry cleaning_rules (>=95%)",
         WARN, "cypher",
         "MATCH (c:Contract) WHERE c.publication_date >= "
-        "toString(date() - duration({days: 7})) "
+        "toString(date() - duration({days: 7})) AND c.source IS NULL "
         "RETURN count(*) AS total, count(c.cleaning_rules) AS covered",
         min_coverage(0.95, "cleaning_rules"),
         "Every notice now passes through the cleaning stage, which stamps "
@@ -2852,10 +2853,12 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "coverage.bidder_mean_not_outlier_inflated", COVERAGE,
-        "No month's mean bidder count is >3x its median (outlier-inflated)",
+        "No month's mean bidder count in TED is >3x its median (outlier-inflated)",
         WARN, "cypher",
+        # TED only: DECP counts everyone admitted to a purchasing system on
+        # each contract under it (819 on 1,332 of France Télévisions').
         "MATCH (c:Contract) "
-        "WHERE c.publication_date >= '2024-01-01' "
+        "WHERE c.publication_date >= '2024-01-01' AND c.source IS NULL "
         "  AND c.tenders_received IS NOT NULL AND c.tenders_received > 0 "
         "WITH substring(c.publication_date,0,7) AS mon, "
         "     avg(toFloat(c.tenders_received)) AS mavg, "
@@ -2924,7 +2927,13 @@ ASSERTIONS: list[Assertion] = [
         "A covered contract carries its register contracts' summed price",
         BLOCK, "cypher",
         "MATCH (s:Contract)-[:COVERED_BY]->(t:Contract) "
-        "WITH t, s.value_eur AS v, coalesce(s.current_value, s.value_eur) AS c "
+        # The sink's own rule (register_values.RESTATE): a doubtful price is
+        # not carried over, and France's only where TED has none it trusts.
+        "WITH t, NOT coalesce(s.value_low_confidence, false) "
+        "  AND (coalesce(s.source, '') <> 'decp-fr' OR t.value_eur IS NULL "
+        "       OR coalesce(t.value_low_confidence, false)) AS used, s "
+        "WITH t, CASE WHEN used THEN s.value_eur END AS v, "
+        "  CASE WHEN used THEN coalesce(s.current_value, s.value_eur) END AS c "
         "WITH t, CASE WHEN count(v) > 0 THEN sum(v) END AS signed, "
         "  CASE WHEN count(c) > 0 THEN sum(c) END AS latest "
         "WHERE (signed IS NULL) <> (t.register_value_eur IS NULL) "
