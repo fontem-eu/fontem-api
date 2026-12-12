@@ -13,7 +13,7 @@ import html
 import math
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Iterable
 
 from src.etl.identifiers import canon_vat
 
@@ -139,11 +139,15 @@ def share(raw: Any) -> float | None:
     return round(value if value <= 1 else value / 100, 4)
 
 
-def tenders(raw: Any) -> int | None:
+def tenders(raw: Any, feeds: Iterable[str] = ()) -> int | None:
     """How many tenders were received: none, a negative count, 999 and
-    beyond are placeholders (as for TED)."""
+    beyond are placeholders (as for TED), and so is EDF's 99, on all 6,750
+    contracts its feed publishes. Large counts elsewhere are real: everyone
+    admitted to a dynamic purchasing system, on each contract under it."""
     value = number(raw)
-    return int(value) if value is not None and 1 <= value < 999 else None
+    if value is None or not 1 <= value < 999 or (value == 99 and "edf" in feeds):
+        return None
+    return int(value)
 
 
 def months(raw: Any) -> int | None:

@@ -38,6 +38,9 @@ def test_shares_counts_and_durations():
     assert v.share(0.05) == 0.05 and v.share(30) == 0.3
     assert v.share(713.93) is None and v.share(float("nan")) is None and v.share(-0.1) is None
     assert v.tenders(3) == 3 and v.tenders(0) is None and v.tenders(999) is None
+    # EDF's feed says 99 on every contract; elsewhere 99 is a count.
+    assert v.tenders(99, ["edf"]) is None and v.tenders(4, ["edf"]) == 4
+    assert v.tenders(99, ["megalis_bretagne"]) == 99
     assert v.months(48) == 48 and v.months(32000) is None and v.number(True) is None
 
 
