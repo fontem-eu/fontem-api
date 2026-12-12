@@ -13,6 +13,11 @@ Layers:
      accepted; otherwise treated as no-match to avoid the false
      positives the old Dice-only matcher allowed)
   4. Layer 5: deterministic new gmr_id from VAT or normalised name
+
+Both lookups are strict: an unreachable resolver raises. Reading it as
+"no match" minted a second AGRICOLA CANAVESANA beside the registered one
+(2026-12-11), and the pair then resolves as ambiguous, so every later
+load lands on the mint again.
 """
 from __future__ import annotations
 
@@ -127,6 +132,7 @@ class TedMatcher:
         # country normalisation, score floor 4.0).
         result = resolve_entity(
             entity_type="Company", name=name, country=country, vat=vat,
+            strict=True,
         )
         if result is None:
             self.stats.resolver_failures += 1
@@ -181,7 +187,10 @@ class TedMatcher:
         """
         result = resolve_entity(
             entity_type="Authority", name=name, country=country,
+            strict=True,
         )
+        if result is None:
+            self.stats.resolver_failures += 1
         if result is not None and result.hint == "matched" and result.match is not None:
             return result.match.gmr_id
 
