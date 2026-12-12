@@ -362,3 +362,19 @@ basePt:
     credentialsSecret: minio-credentials
     accessKeyKey: MINIO_ROOT_USER
     secretKeyKey: MINIO_ROOT_PASSWORD
+
+# France's procurement data, DECP (templates/cronjob-decp-fr.yaml). Off by
+# default: an environment opts in. shards: the buyers it holds, by the last
+# two digits of their SIREN ("0-99" is all; non-prod holds a slice).
+decpFr:
+  enabled: false
+  suspended: false
+  schedule: "30 3 * * 1"
+  shards: "0-99"
+  raw:
+    enabled: false
+    endpoint: ""
+    bucket: decp-fr-raw
+    credentialsSecret: minio-credentials
+    accessKeyKey: MINIO_ROOT_USER
+    secretKeyKey: MINIO_ROOT_PASSWORD

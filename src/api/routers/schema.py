@@ -61,9 +61,12 @@ CONVENTIONS = (
     "Company->Contract patterns return nothing.",
     "Contracts come from TED (no `source`) and from national registers "
     "(`source`: 'base-pt' is Portugal's BASE, every Portuguese public contract "
-    "since 2012, with `contract_key` 'base-pt:<id>' and no `ted_notice_id`). A "
+    "since 2012; 'decp-fr' is France's essential procurement data, contracts "
+    "above 40,000 EUR since 2018; `contract_key` is '<source>:<id>' and there is "
+    "no `ted_notice_id`). A DECP framework's amount is its ceiling "
+    "(`is_framework`, `framework_max_value_eur`), not what was bought. A "
     "register contract that duplicates a TED one points at it, "
-    "(:Contract {source: 'base-pt'})-[:COVERED_BY]->(:Contract), and carries "
+    "(:Contract)-[:COVERED_BY]->(:Contract), and carries "
     "covered = true. Count or sum contracts once with "
     "`WHERE ct.is_current = true AND NOT coalesce(ct.covered, false)`. Where "
     "the register states the price, the site shows the register's: the TED "
@@ -148,14 +151,15 @@ CONVENTIONS = (
 #: evidence of. A type without an entry is described by its name.
 RELATIONSHIP_NOTES: dict[str, str] = {
     "COVERED_BY": (
-        "A national register's contract (Portugal's BASE) that is the same contract as "
-        "a TED award: (base)-[:COVERED_BY]->(ted). Several BASE contracts (the lots) may "
-        "point at one TED contract (the procedure). The BASE contract carries covered = "
-        "true; count the TED one, which carries the BASE contracts' summed price as "
-        "register_value_eur / register_current_value."),
+        "A national register's contract (Portugal's BASE, France's DECP) that is the same "
+        "contract as a TED award: (register)-[:COVERED_BY]->(ted). Several register "
+        "contracts (the lots) may point at one TED contract (the procedure). The register "
+        "contract carries covered = true; count the TED one, which carries the BASE "
+        "contracts' summed price as register_value_eur / register_current_value (DECP's "
+        "only where TED states no value it trusts)."),
     "COVERED_BY_CANDIDATE": (
         "A proposed COVERED_BY awaiting review (status 'pending' / 'declined'). Never "
-        "treat it as the same contract; until declined, the BASE contract is kept out "
+        "treat it as the same contract; until declined, the register contract is kept out "
         "of totals so an uncertain pair does not count twice."),
     "INVITED_TO": (
         "A firm a buyer invited to tender (Portugal's BASE prior consultation): "

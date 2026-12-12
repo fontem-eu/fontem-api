@@ -144,6 +144,13 @@ loaded:
     category: procurement_portal
     country: PRT
     cronjobs: [etl-base-pt]
+  load_decp_fr:
+    source_id: fr-decp
+    scope: national
+    category: procurement_portal
+    country: FRA
+    cronjobs: [etl-decp-fr]
+    issue: fontem/gitops#817
   load_us_companies:
     source_id: us-edgar-companies
     scope: national
@@ -356,7 +363,6 @@ sources:
   - {source_id: es-major-holdings, name: Significant holdings (CNMV), scope: national, category: major_holdings, country: ESP, status: not_loaded, publisher: CNMV, access: Published notices (PDF)}
 
   # ---- Procurement, farm subsidies, state aid, lobbying --------------------
-  - {source_id: fr-decp, name: Données essentielles de la commande publique (DECP), scope: national, category: procurement_portal, country: FRA, status: not_loaded, publisher: Ministère de l'Économie, url: "https://www.data.gouv.fr/", access: Not yet assessed}
   - {source_id: es-placsp, name: Plataforma de Contratación del Sector Público, scope: national, category: procurement_portal, country: ESP, status: not_loaded, publisher: Ministerio de Hacienda, access: Not yet assessed}
   - {source_id: it-bdncp, name: Banca Dati Nazionale dei Contratti Pubblici, scope: national, category: procurement_portal, country: ITA, status: not_loaded, publisher: ANAC, access: Not yet assessed}
   - {source_id: de-cap-beneficiaries, name: Agrarzahlungen (CAP beneficiaries), scope: national, category: farm_subsidies, country: DEU, status: planned, issue: fontem/gitops#771, access: Bulk CSV}

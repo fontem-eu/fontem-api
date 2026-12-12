@@ -3,7 +3,7 @@ shown where the two disagree, and every such field named with both readings."""
 
 from unittest.mock import MagicMock
 
-from src.data.graph.contract_twins import (conflicts, cpv_related, register_block,
+from src.data.graph.contract_twins import (conflicts, cpv_related, register_block, source_url,
                                            register_priced, same_buyer, same_company, unify)
 from src.data.graph.graph_contract_source import GraphContractSource
 
@@ -278,3 +278,14 @@ def test_a_base_contract_alone_is_its_own_page():
     assert out["ted_notice_id"] is None and out["contract_key"] == "base-pt:9"
     assert out["sources"] == ["base-pt"] and out["conflicts"] == [] and out["lots"] == []
     assert out["register"]["source_url"].endswith("id=9")
+
+
+def test_decps_page_goes_by_the_id_as_published():
+    """The contract id is cleaned for our URLs; the register's page is not."""
+    ct = {"source": "decp-fr", "source_id": "217102025CLR13-06_45--2025-01-02-a1b2c3",
+          "source_ids": ["217102025*CLR13*06_45@2025-01-02", "217102025X"]}
+    assert source_url(ct) == (
+        "https://colibre.fr/marches/217102025%2ACLR13%2A06_45")
+    block = register_block(ct)
+    assert block["source_ids"] == ct["source_ids"] and block["price_form"] is None
+    assert source_url({"source": "decp-fr"}) is None

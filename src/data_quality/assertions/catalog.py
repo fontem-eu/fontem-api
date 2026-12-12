@@ -52,7 +52,7 @@ Evaluator = Callable[[Mapping[str, Any]], "tuple[bool, str]"]
 
 #: One "<source>:" per register whose contracts the graph holds (contract_twins.
 #: SOURCE_URLS names the same sources; a test keeps the two in step).
-REGISTER_KEY_PREFIXES = "['base-pt:']"
+REGISTER_KEY_PREFIXES = "['base-pt:', 'decp-fr:']"
 
 
 @dataclass(frozen=True)
@@ -412,6 +412,10 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # Monthly (the 12th); a week of slack. A run with no new stock still
     # succeeds, so this watches the job; stats.inpi_accounts_recent the data.
     "etl-inpi-accounts": 912,
+    # Weekly (Mondays) national contract registers: Portugal's BASE and
+    # France's DECP; a day of slack.
+    "etl-base-pt": 192,
+    "etl-decp-fr": 192,
     # Monthly (the 2nd) ISO 10383 venues; a week of slack.
     "etl-venues": 840,
     # Monthly (the 3rd): venues' OpenFIGI codes and Yahoo suffixes.
@@ -588,6 +592,43 @@ ASSERTIONS: list[Assertion] = [
         "is_current: a register contract without it is in the lists but in no "
         "total. Until neo4j-sink#320 the sink dropped the stamp, and no "
         "Portuguese BASE contract was counted.",
+    ),
+    # ---- France's DECP (load_decp_fr) ----------------------------------------
+    Assertion(
+        "grain.decp_amounts_believable", GRAIN,
+        "No French register contract counts a billion or more", BLOCK, "cypher",
+        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'decp-fr:' "
+        "RETURN count(c) AS total, "
+        "count(CASE WHEN c.value_eur > 1e9 "
+        "AND NOT coalesce(c.value_low_confidence, false) THEN 1 END) AS violations",
+        zero_violations("DECP contracts counted above a billion", "total"),
+        "DECP's amounts are typed in by 29,000 buyers: as published they sum to four "
+        "trillion a year, most of it 99,999,999,999 and the like. The loader withholds "
+        "placeholders and what the source calls aberrant, and marks anything above a "
+        "billion low-confidence, so no total reads it. Non-zero: a path around those rules.",
+    ),
+    Assertion(
+        "coverage.decp_contracts_name_a_supplier", COVERAGE,
+        "French register contracts name their supplier", WARN, "cypher",
+        # The intermunicipal bodies (SIREN 2000...): a twentieth of the register.
+        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'decp-fr:2000' "
+        "RETURN count(c) AS total, "
+        "count(CASE WHEN EXISTS { (c)-[:AWARDED_TO]->() } THEN 1 END) AS covered",
+        min_coverage(0.9, "DECP contracts with a supplier"),
+        "96% of DECP contracts name a supplier by its company number (2026-12-11). A fall "
+        "means a feed dropped the holders' ids or the loader stopped reading them, and the "
+        "contracts drop off every company page.",
+    ),
+    Assertion(
+        "coverage.decp_contracts_recent", COVERAGE,
+        "The French register holds contracts published in the last month", WARN, "cypher",
+        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'decp-fr:2000' "
+        "WITH max(c.publication_date) AS newest "
+        "RETURN CASE WHEN newest IS NULL THEN null "
+        "ELSE duration.inDays(date(newest), date()).days END AS days",
+        in_band_once_loaded("days", 0, 45, "days since the newest contract"),
+        "The consolidated file is republished daily. A weekly run that succeeds on a file "
+        "whose feeds have stopped looks healthy by the job alone.",
     ),
     Assertion(
         "keys.company_gmr_id_unique", KEYS,

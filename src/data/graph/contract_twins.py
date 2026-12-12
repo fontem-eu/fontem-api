@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from typing import Any, Callable
+from urllib.parse import quote
 
 from fontem_event_schemas.integrity import contract_red_flags
 
@@ -55,7 +56,10 @@ _BUYER_NOISE = _NAME_NOISE | frozenset("""
 _UNCLASSIFIED_PROCEDURES = frozenset({"oth-single", "oth-mult"})
 
 #: The register's public page for one of its contracts, by its own id.
-SOURCE_URLS = {"base-pt": "https://www.base.gov.pt/Base4/pt/detalhe/?type=contratos&id={id}"}
+SOURCE_URLS = {
+    "base-pt": "https://www.base.gov.pt/Base4/pt/detalhe/?type=contratos&id={id}",
+    "decp-fr": "https://colibre.fr/marches/{id}",
+}
 
 #: From a register contract to the contract it duplicates, if any: the page
 #: of a linked group is the TED contract's.
@@ -96,15 +100,28 @@ REGISTER_DETAIL_FIELDS: tuple[str, ...] = (
     "documents_url", "notice_url", "notice_publication_date", "submission_deadline",
     "submission_days", "lot_title", "modification_count", "modification_dates",
     "modification_values", "modification_grounds", "modified_execution_days",
+    # France's DECP: the contract's clauses, and the ids its feeds give it.
+    "price_form", "price_types", "purchasing_techniques", "execution_terms",
+    "general_terms", "social_considerations", "environmental_considerations",
+    "is_innovative", "has_advance", "advance_rate", "subcontracting_declared",
+    "group_type", "eu_origin_share", "national_origin_share",
+    "source_ids", "source_feeds",
 )
 
-_LIST_FIELDS = ("modification_dates", "modification_values", "modification_grounds")
+_LIST_FIELDS = ("modification_dates", "modification_values", "modification_grounds",
+                "source_ids", "source_feeds")
 
 
 def source_url(ct: Any) -> str | None:
-    """The register's own page for a contract it publishes."""
+    """The register's own page for a contract it publishes. DECP's contract
+    ids are cleaned for our URLs; its page goes by the id as published, the
+    first of ``source_ids`` without the date that tells two contracts of one
+    id apart (load_decp_fr)."""
     pattern = SOURCE_URLS.get(ct.get("source") or "")
-    return pattern.format(id=ct["source_id"]) if pattern and ct.get("source_id") else None
+    published = next(iter(ct.get("source_ids") or ()), None) or ct.get("source_id")
+    if not pattern or not published:
+        return None
+    return pattern.format(id=quote(str(published).split("@", 1)[0], safe=""))
 
 
 def register_block(ct: Any) -> dict | None:
