@@ -18,7 +18,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from fontem_event_schemas import builders
 
@@ -92,26 +92,25 @@ def _ties(officers: Iterable[Officer], known: Known, secret: str) -> list[_Tie]:
     return list(ties.values())
 
 
+def _stated(tie: _Tie, owned_elsewhere: bool) -> Iterator[tuple[str, dict[str, Any]]]:
+    """(predicate, its properties) for each edge one tie makes."""
+    if tie.runs:
+        yield ("directs" if tie.label == "Person" else "directorOf",
+               {"role": "; ".join(tie.runs)})
+    if (tie.shares or tie.sole) and not owned_elsewhere:
+        whole = {"pct_capital": 100.0} if tie.sole else {}
+        yield "owns", {"role": "; ".join(tie.shares) or SOLE_SHAREHOLDER, **whole}
+
+
 def _edges(company: str, ties: Iterable[_Tie], known: Known) -> dict[str, dict[str, Any]]:
     """Every edge the record states: iri -> its UpsertRelationship payload."""
-    out = {}
-
-    def add(tie: _Tie, predicate: str, **properties: Any) -> None:
-        out[edge_iri(tie.node, predicate, company)] = builders.upsert_relationship(
+    return {
+        edge_iri(tie.node, predicate, company): builders.upsert_relationship(
             src_iri=f"{IRI}{tie.label}/{tie.node}", dst_iri=f"{IRI}Company/{company}",
             predicate=predicate,
             properties={"source_dataset": DATASET, "current": tie.current, **properties})
-
-    for tie in ties:
-        if tie.node == company:
-            continue
-        if tie.runs:
-            add(tie, "directs" if tie.label == "Person" else "directorOf",
-                role="; ".join(tie.runs))
-        if (tie.shares or tie.sole) and (tie.node, company) not in known.owned:
-            whole = {"pct_capital": 100.0} if tie.sole else {}
-            add(tie, "owns", role="; ".join(tie.shares) or SOLE_SHAREHOLDER, **whole)
-    return out
+        for tie in ties if tie.node != company
+        for predicate, properties in _stated(tie, (tie.node, company) in known.owned)}
 
 
 def _company(gid: str, **fields: Any) -> Event:
@@ -144,9 +143,9 @@ def _missing(record: Record, gid: str, known: Known) -> dict[str, Any]:
     return facts
 
 
-def _digest(payloads: Any) -> str:
-    blob = json.dumps(payloads, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha1(blob.encode()).hexdigest()  # noqa: S324 -- change detection
+def _digest(payload: dict[str, Any]) -> str:
+    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.blake2b(blob.encode(), digest_size=12).hexdigest()
 
 
 def tell(record: Record, gid: str, known: Known, secret: str,
