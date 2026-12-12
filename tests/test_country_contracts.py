@@ -130,6 +130,18 @@ def test_contracts_are_counted_by_the_shared_rules():
         assert "b.authority_id < a.authority_id" in query  # two buyers, one contract
 
 
+def test_the_procedure_says_whether_there_was_a_call():
+    """Not the is_no_call flag: it marks TED's "other single-stage procedure"
+    and is missing on France's adapted procedure, half of DECP."""
+    assert "is_no_call" not in cc._YEARS
+    rule = cc._NO_CALL
+    assert rule in cc._YEARS
+    cases = [line.split("THEN")[1].strip() for line in rule.splitlines() if "THEN" in line]
+    assert cases == ["true", "null", "false", "false"]
+    assert rule.index("'neg-wo-call'") < rule.index("'oth-'") < rule.index("IS NOT NULL")
+    assert "procédure adaptée" in rule
+
+
 # ── the endpoint ───────────────────────────────────────────────────────
 
 STORED = {"code": "FRA", "registers": ["decp-fr"], "buyers": 2, "years": [],

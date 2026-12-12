@@ -14,9 +14,12 @@ trusted. Per year and per where the contract is published:
   register   only in the register: Portugal's BASE, France's DECP
 
 ``no_call`` counts contracts awarded without a call for tenders, out of the
-``call_known`` ones whose procedure says. ``framework`` is the part of the
-money that is framework agreements: what may be bought under one, not what
-was.
+``call_known`` ones whose procedure says. It is read from the procedure, not
+from the contract's ``is_no_call`` flag: the flag also marks TED's "other
+single-stage procedure", which says nothing about a call, and is missing on
+France's "procédure adaptée", which needs one and is half of DECP.
+``framework`` is the part of the money that is framework agreements: what may
+be bought under one, not what was.
 
 Run by the rank job (src/etl/search_rank.py), after the figures: the
 largest buyers are read from ``search.entity_figures``. The largest
@@ -67,6 +70,15 @@ CREATE TABLE IF NOT EXISTS search.country_contracts (
 )
 """
 
+#: Whether a contract was awarded without a call for tenders: true, false, or
+#: null where its procedure does not say.
+_NO_CALL = """CASE
+          WHEN ct.procedure_type = 'neg-wo-call' THEN true
+          WHEN ct.procedure_type STARTS WITH 'oth-' THEN null
+          WHEN ct.procedure_type IS NOT NULL THEN false
+          WHEN toLower(ct.procedure_type_raw) STARTS WITH 'procédure adaptée' THEN false
+          END"""
+
 _BUYERS = "MATCH (a:Authority) WHERE a.country = $code RETURN a.authority_id AS id ORDER BY id"
 
 #: The contracts of one page of buyers. One that two of the country's
@@ -86,7 +98,7 @@ WITH toInteger(left(toString(coalesce(ct.signed_date, ct.publication_date)), 4))
      CASE WHEN ct.source IS NOT NULL THEN 'register'
           WHEN EXISTS {{ (ct)<-[:COVERED_BY]-(:Contract) }} THEN 'both'
           ELSE 'ted' END AS published,
-     ct.source AS source, ct.is_no_call AS no_call,
+     ct.source AS source, {_NO_CALL} AS no_call,
      coalesce(ct.is_framework, false) AS framework,
      coalesce({trusted_value('ct')}, 0) AS eur
 RETURN year, published, source, no_call, framework, count(*) AS contracts, sum(eur) AS eur
