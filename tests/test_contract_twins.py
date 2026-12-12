@@ -289,3 +289,36 @@ def test_decps_page_goes_by_the_id_as_published():
     block = register_block(ct)
     assert block["source_ids"] == ct["source_ids"] and block["price_form"] is None
     assert source_url({"source": "decp-fr"}) is None
+
+
+# France's DECP names no procedure: what is linked may be a part of the award.
+
+def _decp(**over):
+    return {**BASE, "contract_key": "decp-fr:1", "source": "decp-fr", "value_eur": 400.0, **over}
+
+
+def test_decp_lots_leave_teds_price_and_winners_alone():
+    ted = {**TED, "winners": [_w("Colas", "g1"), _w("Eiffage", "g2"), _w("Eurovia", "g3")]}
+    out = unify(_detail(value_confidence=0.9),
+                [ted, _decp(winners=[_w("Colas France", "g1")]),
+                 _decp(contract_key="decp-fr:2", winners=[_w("Vinci", "g9")])])
+    assert out["sources"] == ["ted", "decp-fr"] and out["conflicts"] == []
+    assert out["value_eur"] == 1000.0 and out["value_confidence"] == 0.9
+    assert [w["name"] for w in out["winners"]] == ["Colas", "Eiffage", "Eurovia"]
+    assert [lot["value_eur"] for lot in out["lots"]] == [400.0, 400.0]
+
+
+def test_decp_prices_an_award_ted_does_not_or_does_not_trust():
+    unpriced = {**TED, "value_eur": None}
+    assert unify(_detail(value_eur=None), [unpriced, _decp()])["value_eur"] == 400.0
+    doubted = unify(_detail(value_eur=9e12, value_low_confidence=True),
+                    [{**TED, "value_eur": 9e12}, _decp()])
+    assert doubted["value_eur"] == 400.0 and doubted["value_low_confidence"] is None
+    ceiling = _decp(value_eur=5e9, value_low_confidence=True)
+    assert unify(_detail(value_eur=None), [unpriced, ceiling])["value_eur"] is None
+
+
+def test_decp_is_compared_as_one_contract_against_one_and_never_on_the_price():
+    one = _decp(tenders_received=5, winners=[_w("MEO", "g-ted")])
+    assert _fields(conflicts(TED, [one])) == {"tenders_received": (3, 5)}
+    assert not conflicts({**TED, "winners": [*TED["winners"], _w("Vodafone", "g8")]}, [one])
