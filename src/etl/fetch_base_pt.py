@@ -112,17 +112,20 @@ class RawStore:
         self._bucket = bucket
 
     @classmethod
-    def from_env(cls) -> "RawStore | None":
+    def from_env(cls, prefix: str = "BASE_RAW",
+                 default_bucket: str = DEFAULT_BUCKET) -> "RawStore | None":
+        """The bucket ``<prefix>_*`` names (its endpoint and keys falling back
+        to the ``TED_RAW_*`` ones)."""
         def env(name: str) -> str | None:
-            return os.environ.get(f"BASE_RAW_{name}") or os.environ.get(f"TED_RAW_{name}")
+            return os.environ.get(f"{prefix}_{name}") or os.environ.get(f"TED_RAW_{name}")
         endpoint, access, secret = env("ENDPOINT"), env("ACCESS_KEY"), env("SECRET_KEY")
         if not (endpoint and access and secret):
-            log.info("BASE raw store not configured; the local directory is the only cache")
+            log.info("%s store not configured; the local directory is the only cache", prefix)
             return None
         from minio import Minio  # pylint: disable=import-outside-toplevel
         secure = (env("SECURE") or "").lower() in ("1", "true", "yes")
         client = Minio(endpoint, access_key=access, secret_key=secret, secure=secure)
-        bucket = os.environ.get("BASE_RAW_BUCKET", DEFAULT_BUCKET)
+        bucket = os.environ.get(f"{prefix}_BUCKET", default_bucket)
         if not client.bucket_exists(bucket):
             client.make_bucket(bucket)
         return cls(client, bucket)

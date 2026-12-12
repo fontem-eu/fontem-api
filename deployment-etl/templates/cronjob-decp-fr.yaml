@@ -1,0 +1,42 @@
+{{- if .Values.decpFr.enabled }}
+{{- /*
+src/etl/load_decp_fr.py: France's essential procurement data (DECP, the
+consolidated Parquet file on data.gouv.fr): contracts, buyers, suppliers.
+The file is republished daily and read whole every week; an unchanged file
+is not downloaded again (SHA-1 from the dataset API) and an unchanged
+contract is not emitted again (state beside the raw file).
+
+decpFr.shards: the buyers loaded, by the last two digits of their SIREN
+(non-prod loads a slice: shared holds a representative slice, never the
+register). decpFr.raw: the MinIO the raw file and the state live in;
+without it the cache is the pod's scratch and every run re-emits everything.
+
+The cover job (fontem-consolidator) runs after it and links the DECP
+contracts TED already reports.
+*/}}
+{{- $args := list "--shards" (toString .Values.decpFr.shards) "--cache" "/var/tmp/scratch/decp-fr" }}
+{{- $extra := list (dict "name" "TMPDIR" "value" "/var/tmp/scratch") }}
+{{- with .Values.decpFr.raw }}
+{{- if .enabled }}
+{{- $extra = append $extra (dict "name" "DECP_RAW_ENDPOINT" "value" .endpoint) }}
+{{- $extra = append $extra (dict "name" "DECP_RAW_BUCKET" "value" (.bucket | default "decp-fr-raw")) }}
+{{- $extra = append $extra (dict "name" "DECP_RAW_ACCESS_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .accessKeyKey))) }}
+{{- $extra = append $extra (dict "name" "DECP_RAW_SECRET_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .secretKeyKey))) }}
+{{- end }}
+{{- end }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-decp-fr"
+      "schedule"         .Values.decpFr.schedule
+      "suspend"          (.Values.decpFr.suspended | default false)
+      "module"           "src.etl.load_decp_fr"
+      "args"             $args
+      "deadlineSeconds"  21600
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "1Gi"
+      "memLimit"         "3Gi"
+      "scratchSize"      "6Gi"
+      "extraEnv"         $extra
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

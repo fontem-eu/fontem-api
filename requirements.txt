@@ -77,6 +77,11 @@ minio>=7.2
 # Streams BASE's yearly contract files (src/etl/load_base_pt): one JSON array
 # per year, up to ~700 MB unzipped -- too big to json.load in a Job.
 ijson>=3.3
+# Reads DECP's Parquet file buyer by buyer with a memory cap
+# (src/etl/decp_fr_records), from a manylinux wheel.
+duckdb>=1.4
+# How alike two feeds' titles of one contract are (src/etl/decp_fr_identity).
+rapidfuzz>=3.9
 
 # Verifies the community API's access tokens so the operator endpoints
 # (entity-resolution, value-review) can be restricted to data admins.

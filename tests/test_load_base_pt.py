@@ -204,3 +204,13 @@ def test_a_url_in_a_party_name_is_page_furniture_not_name():
                                 "PEDRO MIGUEL DE AZEVEDO PINTO https://www.base.gov.pt/"
                                 "base2-backoffice/images/icons/cross.png"}], concorrentes=[])
     assert [p["name"] for p in _contract(rec)["parties"]] == ["PEDRO MIGUEL DE AZEVEDO PINTO"]
+
+
+def test_the_digest_does_not_depend_on_which_record_met_the_buyer_first():
+    """A new buyer is announced with its first record only, so a digest that
+    counted the announcement changed by the next run: 45,709 unchanged
+    contracts were sent again every week."""
+    first = b.events_for(_rec(), {}, set())
+    later = b.events_for(_rec(), {BUYER_NIF: b.authority_id_for(BUYER_NIF, None, {})}, set())
+    assert [e[0] for e in first][0] == "UpsertAuthority" and len(later) == len(first) - 1
+    assert b.digest(first) == b.digest(later)

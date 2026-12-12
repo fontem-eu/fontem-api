@@ -444,9 +444,12 @@ def events_for(rec: dict, known_authorities: dict[str, str], new_authorities: se
 
 
 def digest(events: list[tuple[str, str, str, dict]]) -> str:
-    """The SHA-1 of a record's payloads: unchanged -> not emitted again."""
-    blob = json.dumps([e[3] for e in events], sort_keys=True, ensure_ascii=False,
-                      default=str)
+    """The SHA-1 of a record's payloads: unchanged -> not emitted again. The
+    buyer's announcement is left out: only the first record of a new buyer
+    carries it, and only in the run that meets the buyer, so a digest with it
+    changes by the next run though the record has not."""
+    blob = json.dumps([e[3] for e in events if e[0] != "UpsertAuthority"],
+                      sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()  # noqa: S324 -- change detection
 
 
@@ -499,7 +502,7 @@ def load_known_authorities(driver) -> dict[str, str]:
     query = """
     MATCH (a:Authority) WHERE a.country = 'PRT' AND a.national_id IS NOT NULL
     RETURN a.national_id AS nif, a.authority_id AS id, COUNT { (a)-[:AWARDED]->() } AS n
-    ORDER BY n DESC
+    ORDER BY n DESC, id
     """
     out: dict[str, str] = {}
     with driver.session(default_access_mode="READ") as session:
