@@ -28,6 +28,7 @@ from psycopg.conninfo import make_conninfo
 
 from src.api import search_lex
 from src.api.routers import search as search_router
+from src.etl import country_contracts
 from src.etl import search_figures
 from src.etl import search_rank as sr
 
@@ -786,3 +787,36 @@ def test_the_rank_jobs_statistics_never_wait_on_a_vacuum(db):
     with _vacuum_running_on(db, "search.entity_embeddings", "search.entity_lex"):
         state = sr.ensure_type_indexes(make_conninfo(db, options="-c lock_timeout=1000"))
     assert state["types"] == [] and not state["built"]
+
+
+def test_a_countrys_contracts_are_stored_with_its_largest_buyers(ranked_db, monkeypatch):
+    """The profile's own SQL: one row per buyer identity by its figures, a
+    supplier's records found by cluster, and a second run replaces the first."""
+    asked = {}
+
+    def read(_driver, query, **params):
+        if query == country_contracts._BUYERS:
+            return [{"id": "nbp"}] if params["code"] == "POL" else []
+        if query == country_contracts._YEARS:
+            return [{"year": 2024, "published": "ted", "source": None, "no_call": False,
+                     "framework": False, "contracts": 858, "eur": 5.0}]
+        if query == country_contracts._WINNERS:
+            return [{"id": "erste1", "eur": 5.0}]
+        if query == country_contracts._RECOUNT:
+            asked["clusters"] = params["clusters"]
+            return [{"k": c["k"], "contracts": 2, "eur": 5.0} for c in params["clusters"]]
+        return [{"id": i, "name": i, "country": "POL"} for i in params["ids"]]
+
+    monkeypatch.setattr(country_contracts, "_read", read)
+    with psycopg.connect(ranked_db) as conn:
+        conn.execute("INSERT INTO search.entity_figures (entity_type, entity_id, contracts, value_eur)"
+                     " VALUES ('authority', 'nbp', 858, 5.0)")
+        for _ in range(2):
+            state = country_contracts.rebuild(conn, None, codes=("POL", "MLT"))
+        stored = conn.execute("SELECT country, profile FROM search.country_contracts").fetchall()
+    assert state["contracts"] == {"POL": 858}
+    ((country, profile),) = stored
+    assert country == "POL"
+    assert [(b["id"], b["contracts"]) for b in profile["top_buyers"]] == [("nbp", 858)]
+    assert [s["id"] for s in profile["top_suppliers"]] == ["erste1"]
+    assert asked["clusters"] == [{"k": "company:erste1", "ids": ["erste1", "erste2"]}]
