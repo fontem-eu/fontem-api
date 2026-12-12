@@ -206,11 +206,14 @@ def test_main_picks_the_sitemap_lists_after_the_ranks(monkeypatch):
         "built": [{"type": "legislation", "seconds": 1}], "waiting": []})
     monkeypatch.setattr(sr, "figures", lambda *a: order.append("figures") or {
         "entities": 7, "rows_changed": 2, "duration_s": 1})
+    monkeypatch.setattr(sr, "countries", lambda *a: order.append("countries") or {
+        "contracts": {"FRA": 3, "PRT": 2}, "duration_s": 1})
     assert sr.main([]) == 0
     # The figures sum over the clusters the ranks wrote; the index builds
     # read the whole big table: before the prewarm.
-    assert order == ["ranks", "figures", "type_indexes", "prewarm", "sitemaps"]
+    assert order == ["ranks", "figures", "countries", "type_indexes", "prewarm", "sitemaps"]
     assert "figures: 7 entities, 2 rows changed" in sr.LAST_SUMMARY
+    assert "countries: 2 profiles, 5 contracts" in sr.LAST_SUMMARY
     assert "sitemaps: 5 pages" in sr.LAST_SUMMARY
     assert "type indexes: built 1, waiting 0" in sr.LAST_SUMMARY
 
@@ -229,6 +232,7 @@ def test_a_failed_index_build_fails_the_run_after_the_prewarm_and_sitemaps(monke
         raise psycopg.OperationalError("canceling statement due to lock timeout")
     monkeypatch.setattr(sr, "ensure_type_indexes", broken)
     monkeypatch.setattr(sr, "figures", lambda *a: None)
+    monkeypatch.setattr(sr, "countries", lambda *a: {"contracts": {}, "duration_s": 1})
     assert sr.main([]) == 1
     assert order == ["prewarm", "sitemaps"]
     assert "type indexes FAILED: canceling statement" in sr.LAST_SUMMARY
@@ -291,9 +295,11 @@ def test_a_failed_figures_step_fails_the_run_and_the_rest_still_lands(monkeypatc
     def broken(*_):
         raise Neo4jError("transaction timeout")
     monkeypatch.setattr(sr, "figures", broken)
+    monkeypatch.setattr(sr, "countries", broken)
     assert sr.main([]) == 1
     assert order == ["prewarm", "sitemaps"]
     assert "figures FAILED" in sr.LAST_SUMMARY
+    assert "countries FAILED" in sr.LAST_SUMMARY
 
 
 def test_figures_only_counts_and_nothing_else(monkeypatch):

@@ -34,7 +34,10 @@ Nightly, in two steps (deployment-etl/templates/cronjob-search-rank.yaml):
    awarded, and their value, for the result cards: src/etl/search_figures.py,
    over the clusters the ranks just wrote.
 
-4. **Sitemaps.** With the ranks fresh, the entity pages each sitemap shard
+4. **Countries.** What each country's public buyers awarded, per year and
+   per register, for its country page: src/etl/country_contracts.py.
+
+5. **Sitemaps.** With the ranks fresh, the entity pages each sitemap shard
    advertises are picked in one pass into ``search.sitemap_entry``
    (src/data/sitemap_lists.py); ``lex_state['sitemaps']`` records when.
 
@@ -47,6 +50,7 @@ Usage:
     python -m src.etl.search_rank --ranks-only
     python -m src.etl.search_rank --sitemaps-only
     python -m src.etl.search_rank --figures-only
+    python -m src.etl.search_rank --countries-only
 """
 from __future__ import annotations
 
@@ -66,6 +70,7 @@ from neo4j.exceptions import DriverError, Neo4jError
 from psycopg import sql
 
 from src.data import sitemap_lists
+from src.etl.country_contracts import countries, countries_summary
 from src.etl.search_figures import FIGURES_PAGE, figures, figures_summary
 from src.etl.search_store import copy_rows as _copy
 from src.etl.search_store import get_state as _get_state
@@ -721,6 +726,8 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
                         help="re-pick the sitemap lists from the ranks already stored")
     parser.add_argument("--figures-only", action="store_true",
                         help="recount the result cards' contract figures and nothing else")
+    parser.add_argument("--countries-only", action="store_true",
+                        help="rebuild the country pages' public contracts and nothing else")
     parser.add_argument("--figures-page", type=int, default=FIGURES_PAGE,
                         help="graph nodes read per figures transaction")
     parser.add_argument("--chunk-blocks", type=int, default=20_000,
@@ -740,6 +747,8 @@ def _single_step(args: argparse.Namespace, dsn: str) -> str | None:
         return f"sitemaps: {state['entries']} in {state['duration_s']} s"
     if args.figures_only:
         return figures_summary(figures(dsn, args.figures_page))
+    if args.countries_only:
+        return countries_summary(countries(dsn))
     if args.type_indexes_only:
         built = ensure_type_indexes(dsn)
         return f"type indexes: built {len(built['built'])}, waiting {len(built['waiting'])}"
@@ -757,6 +766,12 @@ def _after_ranks(dsn: str, args: argparse.Namespace) -> tuple[str, list[str]]:
     except (psycopg.Error, Neo4jError, DriverError) as exc:
         failed.append(f"figures FAILED: {str(exc)[:200]}")
         logger.error("figures: %s", exc)
+    # The largest buyers are read from the figures.
+    try:
+        done += "; " + countries_summary(countries(dsn))
+    except (psycopg.Error, Neo4jError, DriverError) as exc:
+        failed.append(f"countries FAILED: {str(exc)[:200]}")
+        logger.error("countries: %s", exc)
     # Before the prewarm: a build reads the whole big table, which pushes
     # the thin table out of the page cache the prewarm fills.
     try:
