@@ -71,6 +71,14 @@ class Assertion:  # pylint: disable=too-many-instance-attributes
 # Evaluator factories — keep the catalog terse and the logic testable.
 # Every query aliases its offending-row count to `violations` unless noted.
 # --------------------------------------------------------------------------
+def _trigger_guarded(column: str, inner: str) -> str:
+    """As ``_esef_guarded``, over the triggers' queue (src/triggers), which
+    the first run of etl-triggers creates."""
+    return ("SELECT CASE WHEN to_regclass('events.trigger_task') IS NULL THEN 0 "
+            f"ELSE (xpath('/row/c/text()', query_to_xml($q${inner}$q$, false, true, '')))[1]"
+            f"::text::bigint END AS {column}")
+
+
 def _esef_guarded(column: str, inner: str) -> str:
     """A one-column query of the stats store's esef schema that reads 0 where
     the schema does not exist yet: load_esef_facts creates it on its first
@@ -406,6 +414,9 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # Latvia's register, whole (src/etl/registers/lv.py, Zucman Z2):
     # monthly, OpenSanctions re-exports it about weekly.
     "etl-register-lv": 912,
+    # Every ten minutes: the event log's new entities (src/triggers). A full
+    # run of one trigger can hold the next for a few hours.
+    "etl-triggers": 12,
     "etl-source-catalogue": 30,
     "etl-esef-facts": 192,            # weekly, the day after the fetcher
     "etl-amf-notices": 30,            # daily
@@ -592,6 +603,47 @@ ASSERTIONS: list[Assertion] = [
         "is_current: a register contract without it is in the lists but in no "
         "total. Until neo4j-sink#320 the sink dropped the stamp, and no "
         "Portuguese BASE contract was counted.",
+    ),
+    # ---- Triggers (src/triggers) and INPI's register, the first of them ------
+    Assertion(
+        "pipeline.trigger_tasks_given_up", PIPELINE,
+        "No trigger task has failed until it was given up", WARN, "sql",
+        _trigger_guarded("violations", "SELECT count(*) AS c FROM events.trigger_task "
+                                       "WHERE state = 'failed'"),
+        zero_violations("trigger tasks given up"),
+        "A task is tried six times over about ten hours. One given up is an entity the "
+        "trigger's source has and the graph does not: events.trigger_task.last_error says why.",
+    ),
+    Assertion(
+        "pipeline.trigger_tasks_waiting", PIPELINE,
+        "No entity has waited on a trigger for two days", WARN, "sql",
+        _trigger_guarded("violations", "SELECT count(*) AS c FROM events.trigger_task "
+                                       "WHERE state = 'waiting' AND done_at IS NULL "
+                                       "AND queued_at < now() - interval '2 days'"),
+        zero_violations("tasks waiting for over two days"),
+        "etl-triggers runs every few minutes and takes new entities first. A queue that "
+        "stands still means its runs end before their work does.",
+    ),
+    Assertion(
+        "pipeline.inpi_companies_found", PIPELINE,
+        "INPI's register knows most companies looked up (at most 15% absent)", WARN, "sql",
+        _trigger_guarded("permille", "SELECT coalesce(1000 * count(*) FILTER "
+                                     "(WHERE outcome = 'absent') / nullif(count(*), 0), 0) AS c "
+                                     "FROM events.trigger_task "
+                                     "WHERE trigger = 'inpi-rne' AND state = 'done'"),
+        le_threshold("permille", 150, "per thousand absent"),
+        "6.5% of the graph's French companies were not in the stock of March 2026 (public "
+        "bodies, associations, companies founded since). Many more means the stock file is "
+        "cut short, or too old for what enters the graph.",
+    ),
+    Assertion(
+        "values.inpi_no_birth_month", VALUES,
+        "No person from INPI's register carries a birth date", BLOCK, "cypher",
+        "MATCH (p:Person) WHERE p.source_dataset = 'inpi-rne' AND p.birth_date IS NOT NULL "
+        "RETURN count(p) AS violations",
+        zero_violations("people with a birth date"),
+        "The register gives officers' month of birth. It is used to tell two people of one "
+        "name apart and is neither stored nor shown (the owner, 2026-12-10).",
     ),
     # ---- France's DECP (load_decp_fr) ----------------------------------------
     Assertion(
@@ -886,10 +938,14 @@ ASSERTIONS: list[Assertion] = [
         "Every person names the register it comes from", BLOCK, "cypher",
         "MATCH (p:Person) WHERE p._stub IS NULL OR NOT p._stub "
         "RETURN count(p) AS total, "
-        "count(CASE WHEN p.source_dataset IS NULL OR p.ftm_id IS NULL THEN 1 END) AS violations",
+        "count(CASE WHEN p.source_dataset IS NULL "
+        "OR (p.source_dataset = 'lv_business_register' AND p.ftm_id IS NULL) "
+        "THEN 1 END) AS violations",
         zero_violations("people without a register record", "total"),
-        "A person is keyed by its register record (dataset + FtM id). One without "
-        "them was minted by something else, which nothing is meant to do.",
+        "A person comes from a register or a regulator's notices and says which. "
+        "Latvia's are keyed by the export's record id as well; AMF's and INPI's "
+        "sources give people none. One without a source was minted by something "
+        "else, which nothing is meant to do.",
     ),
     Assertion(
         "values.person_has_name", VALUES,

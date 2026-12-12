@@ -1,0 +1,224 @@
+"""One raw record of the register -> what we keep of it.
+
+``hidden`` records may not be republished: nothing but the mark is read.
+Officers are kept where they run the company or are partners in it; its
+auditors, liquidators and tax agents do neither.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Any
+
+#: Role codes, worded as the French state's own company directory words them
+#: (annuaire-entreprises, search-infra, roles_dirigeants.json, MIT licence).
+#: "Autre" (99, a tenth of the entries) says nothing and is left out.
+RUNS = {
+    "11": "Membre", "28": "Gérant et associé indéfiniment et solidairement responsable",
+    "29": "Gérant et associé indéfiniment responsable", "30": "Gérant",
+    "51": "Président du conseil d’administration", "52": "Président du directoire",
+    "53": "Directeur Général", "55": "Dirigeant à l’étranger d’une personne morale étrangère",
+    "56": "Dirigeant en France d’une personne morale étrangère",
+    "60": "Président du conseil d’administration et directeur général",
+    "61": "Président du conseil de surveillance", "63": "Membre du directoire",
+    "64": "Membre du conseil de surveillance", "65": "Administrateur",
+    "66": "Personne ayant le pouvoir d’engager à titre habituel la société",
+    "67": "Personne ayant le pouvoir d’engager l'établissement",
+    "69": "Directeur général unique de SA à directoire", "70": "Directeur général délégué",
+    "73": "Président de SAS", "110": "Vice-Président", "111": "Vice-Président du Directoire",
+    "120": "Vice-Président du Conseil d'Orientation et de Surveillance",
+    "121": "Président du Conseil d'Orientation et de Surveillance",
+    "122": "Membre du Conseil d'Orientation et de Surveillance",
+    "135": "Administrateurs représentant les salariés", "140": "Président de l'EPIC",
+    "201": "Dirigeant", "203": "Membre bénéficiant d'un mandat général d'administration",
+    "204": "Personne capable d'engager l'entité", "205": "Président", "206": "Directeur",
+    "207": "Trésorier", "208": "Secrétaire", "209": "Secrétaire général",
+    "210": "Membre du conseil syndical", "211": "Président du conseil syndical",
+    "213": "Vice-Président du conseil de surveillance",
+    "214": "Personne ayant le pouvoir d’engager à titre habituel l’entité",
+    "215": "Personne ayant le pouvoir de représenter l’entité", "216": "Trésorier adjoint",
+    "217": "Secrétaire adjoint", "231": "Gouverneur", "232": "Premier sous-gouverneur",
+    "233": "Deuxième sous-gouverneur", "234": "Conseiller général",
+}
+PARTNERS = {
+    "23": "Autre associé majoritaire", "28": RUNS["28"], "29": RUNS["29"],
+    "41": "Associé unique (qui participe à l’activité EURL)",
+    "74": "Associé indéfiniment et solidairement responsable",
+    "75": "Associé indéfiniment responsable", "95": "Associé qui participe à la gestion",
+    "96": "Associé non salarié", "130": "Associé unique qui récupère le patrimoine",
+    "131": "Associé commandité", "132": "Associé commanditaire",
+}
+SOLE_SHAREHOLDER = "Associé unique"
+
+LEGAL_PERSON, SOLE_TRADER, FARM = "personneMorale", "personnePhysique", "exploitation"
+_CURRENCY = {"EURO": "EUR", "EUROS": "EUR", "FRANCS": "FRF", "FRANCS FRANCAIS": "FRF", "F": "FRF"}
+
+
+def fold(text: str | None) -> str:
+    """Upper case, no accents, letters only: how two spellings compare."""
+    plain = unicodedata.normalize("NFKD", text or "")
+    plain = "".join(c for c in plain if not unicodedata.combining(c)).upper()
+    return " ".join("".join(c if c.isalpha() else " " for c in plain).split())
+
+
+def name_case(text: str | None) -> str:
+    """"JEAN-PIERRE D'ORMESSON" -> "Jean-Pierre D'Ormesson"; a name already
+    in mixed case is left as it was typed."""
+    text = " ".join((text or "").split())
+    if text != text.upper():
+        return text
+    return re.sub(r"[^\W\d_]+", lambda m: m[0][0] + m[0][1:].lower(), text)
+
+
+@dataclass(frozen=True)
+class Person:
+    """Someone the register names. ``key`` tells them from others of the
+    name: surname, first given name and month of birth, which two people
+    share about once in 7,000 (46 pairs expected among the 323,000 in office
+    at the graph's companies, 2026-12-12). It never leaves the loader: ids
+    are made from it with a secret (graph.person_id)."""
+
+    key: str = field(repr=False)
+    name: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    birth_name: str | None = None
+
+
+@dataclass(frozen=True)
+class Officer:
+    """One role in the company, held by a person or by a company."""
+
+    roles: tuple[str, ...]
+    current: bool
+    person: Person | None = None
+    siren: str | None = None
+    company_name: str | None = None
+    sole_shareholder: bool = False
+
+
+@dataclass(frozen=True)
+class Record:
+    """What we keep of one company."""
+
+    siren: str
+    kind: str | None
+    hidden: bool
+    updated_at: str = ""
+    facts: dict[str, Any] = field(default_factory=dict)
+    officers: tuple[Officer, ...] = ()
+
+
+def _day(raw: Any) -> str | None:
+    """An ISO day between 1800 and today, or None."""
+    try:
+        day = dt.date.fromisoformat(str(raw or "")[:10])
+    except ValueError:
+        return None
+    return day.isoformat() if dt.date(1800, 1, 1) <= day <= dt.date.today() else None
+
+
+def _activity(raw: Any) -> str | None:
+    """"7022Z" -> "70.22Z", as INSEE writes it and DECP's loader sends it."""
+    code = re.sub(r"[^0-9A-Z]", "", str(raw or "").upper())
+    return f"{code[:2]}.{code[2:]}" if re.fullmatch(r"\d{4}[A-Z]", code) else None
+
+
+def _capital(description: dict) -> dict[str, Any]:
+    """The stated capital with its currency; neither where either is in doubt."""
+    try:
+        amount = float(description.get("montantCapital"))
+    except (TypeError, ValueError):
+        return {}
+    said = fold(description.get("deviseCapital"))
+    currency = _CURRENCY.get(said, said)
+    if not 0 < amount < 1e12 or not re.fullmatch(r"[A-Z]{3}", currency):
+        return {}
+    return {"share_capital": amount, "share_capital_currency": currency}
+
+
+def _facts(formality: dict, body: dict) -> dict[str, Any]:
+    """The company itself: activity, capital, dates, seat. Not its legal
+    form: the register's is an INSEE code, the graph's (GLEIF) an ELF one."""
+    identity = body.get("identite") or {}
+    company, description = identity.get("entreprise") or {}, identity.get("description") or {}
+    address = (body.get("adresseEntreprise") or {}).get("adresse") or {}
+    origin = (formality.get("content") or {}).get("natureCreation") or {}
+    facts = {
+        "activity_code": _activity(company.get("codeApe")),
+        "entity_creation_date": _day(origin.get("dateCreation")) or _day(company.get("dateImmat")),
+        "struck_off_date": _day((body.get("detailCessationEntreprise") or {}).get("dateRadiation")),
+        "city": name_case(address.get("commune")), "postal_code": address.get("codePostal"),
+        **_capital(description),
+    }
+    return {k: v for k, v in facts.items() if v not in (None, "")}
+
+
+def _person(described: dict, siren: str) -> Person | None:
+    surname = fold(described.get("nom"))
+    given = [g for g in described.get("prenoms") or [] if fold(g)]
+    if not surname:
+        return None
+    month = str(described.get("dateDeNaissance") or "")[:7]
+    # Without a month a name alone would join strangers: then the person is
+    # this company's only.
+    apart = month if re.fullmatch(r"\d{4}-\d{2}", month) else f"siren {siren}"
+    used = name_case(described.get("nomUsage")) or name_case(described["nom"])
+    first = name_case(given[0]) if given else ""
+    birth = name_case(described["nom"])
+    return Person(key=f"{surname}|{fold(given[0]) if given else ''}|{apart}",
+                  name=f"{first} {used}".strip(), first_name=first, last_name=used,
+                  birth_name=f"{first} {birth}".strip() if fold(used) != surname else None)
+
+
+def _siren(raw: Any) -> str | None:
+    digits = re.sub(r"\D", "", str(raw or ""))[:9]
+    return digits if len(digits) == 9 and int(digits) else None
+
+
+def _officer(power: dict, siren: str) -> Officer | None:
+    """One entry of ``pouvoirs``; None where the role is not one we keep or
+    the register does not say who holds it."""
+    company = power.get("entreprise") or {}
+    roles = tuple(r for r in (str(power.get("roleEntreprise") or ""),
+                              str(power.get("secondRoleEntreprise") or ""))
+                  if r in RUNS or r in PARTNERS)
+    sole = bool(company.get("indicateurAssocieUnique"))
+    if not roles and not sole:
+        return None
+    current = bool(power.get("actif"))
+    if power.get("typeDePersonne") == "INDIVIDU":
+        person = _person((power.get("individu") or {}).get("descriptionPersonne") or {}, siren)
+        return Officer(roles, current, person=person) if person else None
+    holder = _siren(company.get("siren"))
+    if holder is None or holder == siren:
+        return None
+    return Officer(roles, current, siren=holder, sole_shareholder=sole,
+                   company_name=" ".join(str(company.get("denomination") or "").split()) or None)
+
+
+def parse(raw: dict) -> Record:
+    """A raw record as a Record."""
+    formality = raw.get("formality") or {}
+    content = formality.get("content") or {}
+    siren = str(formality.get("siren") or raw.get("siren"))
+    kind = next((k for k in (LEGAL_PERSON, SOLE_TRADER, FARM) if content.get(k)), None)
+    if formality.get("diffusionINSEE") == "N":
+        return Record(siren, kind, hidden=True)
+    body = content.get(kind) or {} if kind else {}
+    powers = ((body.get("composition") or {}).get("pouvoirs") or []) if kind == LEGAL_PERSON else []
+    return Record(
+        siren=siren, kind=kind, hidden=False, updated_at=str(raw.get("updatedAt") or ""),
+        facts=_facts(formality, body),
+        officers=tuple(o for o in (_officer(p, siren) for p in powers) if o))
+
+
+def newest(raws: list[dict]) -> Record | None:
+    """The record to believe where the register has several of one SIREN:
+    hidden if any is, else the last updated."""
+    records = [parse(raw) for raw in raws]
+    if not records:
+        return None
+    return next((r for r in records if r.hidden), None) or max(records, key=lambda r: r.updated_at)

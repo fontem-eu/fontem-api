@@ -175,7 +175,9 @@ RELATIONSHIP_NOTES: dict[str, str] = {
         "A company, fund or person holds shares in a company: (owner)-[:OWNS]->(owned). "
         "source_dataset says who states it: a national register (lv_business_register: "
         "role, shares_count, shares_value, shares_currency, percentage when given, "
-        "valid_from) or AMF's threshold declarations (amf-bdif: pct_capital, pct_votes, "
+        "valid_from; inpi-rne, France: partners with unlimited liability, no percentage, "
+        "and sole shareholders, pct_capital 100) or AMF's threshold declarations "
+        "(amf-bdif: pct_capital, pct_votes, "
         "shares, votes, as_of, notice, current). Read a stake as "
         "coalesce(r.pct_capital, r.percentage) and coalesce(r.shares, r.shares_count); "
         "docs/ownership-model.md is the vocabulary new sources write."),
