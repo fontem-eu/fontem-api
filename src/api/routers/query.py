@@ -47,6 +47,8 @@ router = APIRouter(prefix="/query", tags=["query"])
 _MAX_QUERY_BYTES = 8192
 _ROW_CAP = 1000
 _TIMEOUT_MS = 8000
+#: Stats-store schemas the SQL studio lists with their prefix (as in _sql_schema's query).
+_SCHEMAS = ("osm", "esef", "amf", "inpi")
 
 # Write/DDL keywords rejected up front (the engine enforces read-only too).
 _CYPHER_FORBIDDEN = ("CREATE", "MERGE", "DELETE", "DETACH", "SET", "REMOVE", "DROP", "FOREACH")
@@ -582,12 +584,13 @@ def _sql_schema() -> dict:
                 "WHERE (table_schema = current_schema() "
                 "AND table_name !~ '^(pg_|hypopg_)') "  # drop pg_qualstats/hypopg extension views
                 # Written with their schema: OpenStreetMap places, every
-                # fact of the ESEF reports and the AMF notices.
-                "OR table_schema IN ('osm', 'esef', 'amf') "
+                # fact of the ESEF reports, the AMF notices and the
+                # accounts filed with INPI.
+                "OR table_schema IN ('osm', 'esef', 'amf', 'inpi') "
                 "ORDER BY table_name, ordinal_position"
             )
             for schema, tname, cname, dtype in cur.fetchall():
-                name = f"{schema}.{tname}" if schema in ("osm", "esef", "amf") else tname
+                name = f"{schema}.{tname}" if schema in _SCHEMAS else tname
                 tables.setdefault(name, []).append({"name": cname, "type": dtype})
     return {"lang": "sql", "tables": [{"name": t, "columns": c} for t, c in sorted(tables.items())]}
 

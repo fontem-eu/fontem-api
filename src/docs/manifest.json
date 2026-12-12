@@ -132,6 +132,22 @@
       ]
     },
     {
+      "id": "store-accounts",
+      "section": "Data stores",
+      "title": "French companies' filed accounts (INPI, SQL)",
+      "summary": "The annual accounts French companies file with the registry: the inpi tables, headline figures per company and year, every line of the tax forms, confidentiality codes, and ready queries.",
+      "tags": [
+        "inpi",
+        "annual accounts",
+        "comptes annuels",
+        "balance sheet",
+        "income statement",
+        "france",
+        "siren",
+        "sql"
+      ]
+    },
+    {
       "id": "store-rdf",
       "section": "Data stores",
       "title": "The RDF store (SPARQL)",

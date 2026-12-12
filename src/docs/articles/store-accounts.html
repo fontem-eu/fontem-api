@@ -1,0 +1,70 @@
+<h1>French companies' filed accounts (INPI, SQL)</h1>
+<p>The annual accounts French companies file with the registry, as INPI
+publishes them, in the statistics warehouse, read with SQL (the
+<code>sql</code> language). Write the <code>inpi.</code> prefix. Credit
+"INPI, Registre national des entreprises" (Licence Ouverte 2.0). Filter on
+a company's SIREN (nine digits): the tables are large.</p>
+<h2>Tables</h2>
+<ul>
+  <li><code>inpi.key_figures</code> — one row per filing, each figure read
+  from its own line and column: <code>siren</code>,
+  <code>denomination</code>, <code>date_cloture</code>,
+  <code>type_bilan</code> (C complete, S simplified, K consolidated),
+  <code>months</code>, <code>currency</code>, <code>capital</code>,
+  <code>equity</code>, <code>total_assets</code>,
+  <code>total_liabilities</code>, <code>participations</code>,
+  <code>revenue</code>, <code>result_before_tax</code> (before exceptional
+  items), <code>corporate_tax</code>, <code>net_result</code>,
+  <code>net_result_group</code> (K), <code>income_from_participations</code>,
+  <code>financial_income</code> (holdings often key dividends there),
+  <code>code_confidentialite</code></li>
+  <li><code>inpi.account</code> — every field of the filing (identity,
+  <code>code_activite</code>, <code>date_depot</code>, <code>adresse</code>,
+  <code>deleted</code>...) and <code>items</code>: each line of the tax
+  forms as <code>{code: [m1, m2, m3, m4]}</code>;
+  <code>inpi.item(items, 'DL', 1)</code> reads one column.</li>
+  <li><code>inpi.stock</code> — each stock file loaded whole.</li>
+</ul>
+<h2>A company's figures, year by year</h2>
+<pre><code>SELECT date_cloture, type_bilan, capital, equity, total_assets,
+       revenue, result_before_tax, corporate_tax, net_result,
+       financial_income
+FROM inpi.key_figures
+WHERE siren = '314685454'
+ORDER BY date_cloture DESC, type_bilan</code></pre>
+<h2>Any line of the forms</h2>
+<pre><code>SELECT date_cloture, inpi.item(items, 'BB', 3) AS receivables_participations,
+       inpi.item(items, 'HN', 2) AS net_result_year_before
+FROM inpi.account
+WHERE siren = '314685454' AND type_bilan = 'C' AND NOT deleted
+ORDER BY date_cloture DESC</code></pre>
+<h2>Every line of one company's filings</h2>
+<pre><code>SELECT a.date_cloture, a.type_bilan, l.key AS code, l.value AS m1_to_m4
+FROM inpi.account a CROSS JOIN LATERAL jsonb_each(a.items) l
+WHERE a.siren = '775670417' AND NOT a.deleted
+ORDER BY a.date_cloture DESC, a.type_bilan, code
+LIMIT 300</code></pre>
+<h2>Several companies' latest accounts</h2>
+<pre><code>SELECT DISTINCT ON (siren, type_bilan) siren, denomination, type_bilan,
+       date_cloture, equity, net_result
+FROM inpi.key_figures
+WHERE siren IN ('314685454', '775670417')
+ORDER BY siren, type_bilan, date_cloture DESC</code></pre>
+<h2>What the numbers mean</h2>
+<ul>
+  <li>Whole units of the filing's currency (almost always euros), as
+  filed, not audited; some filings are keyed with errors (a wrong line, or
+  thousands). Each filing repeats the year before (N-1): check a jump
+  against it.</li>
+  <li>Columns: assets m1 gross, m2 depreciation, m3 net, m4 net the year
+  before; liabilities and the income statement's second page m1 this year,
+  m2 the year before; its first page m1 France, m2 export, m3 total, m4
+  the year before. S uses three-digit codes.</li>
+  <li><code>code_confidentialite</code>: 0 public (three in four); 2 income
+  statement withheld (one in four); 3 simplified; 4 auditor's report
+  withheld. Companies that file confidentially are absent: no row is not
+  "no accounts".</li>
+  <li>About 700,000 filings a year for closings 2016 to 2024, only those
+  keyed in as data (not PDF-only). C and K for one year are two rows: K the
+  group, C the company alone.</li>
+</ul>
