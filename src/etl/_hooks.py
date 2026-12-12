@@ -6,9 +6,10 @@ Two distinct uses for the gmr-consolidator service from ETL code:
    write. Best-effort, never breaks the ETL.
 2. `resolve_entity()` — synchronous /resolve lookup BEFORE writing a
    REPRESENTS / SANCTIONED / SAME_AS edge. Returns a tier-tagged
-   match, or candidates, or no_match. Also best-effort: if the
+   match, or candidates, or no_match. Best-effort by default: if the
    service is down, callers receive None and skip the edge — silent
-   miss > silent corruption.
+   miss > silent corruption. A caller that would mint an entity on None
+   passes ``strict=True`` and gets the failure raised instead.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from typing import Iterable, Literal
 
 import httpx
+
+from ..services.errors import raise_unless_answered
 
 # Namespace-relative DNS: the bare `fontem-consolidator` name is
 # completed by the in-cluster resolver to
@@ -106,11 +109,13 @@ def resolve_entity(  # pylint: disable=too-many-arguments
     cik: str | None = None,
     registered_as: str | None = None,
     client: httpx.Client | None = None,
+    strict: bool = False,
 ) -> ResolveResult | None:
     """POST /resolve. Returns the resolver result, or None on transport
-    failure. Caller decides how to act on each hint. ``registered_as`` is a
-    national business-register number; the resolver only uses it together
-    with a country."""
+    failure (``strict`` raises it: see ``src.services.errors``). Caller
+    decides how to act on each hint. ``registered_as`` is a national
+    business-register number; the resolver only uses it together with a
+    country."""
     if not CONSOLIDATOR_URL:
         return None
     body = {
@@ -128,11 +133,13 @@ def resolve_entity(  # pylint: disable=too-many-arguments
             client.close()
         r.raise_for_status()
         data = r.json()
-    except Exception as exc:  # pylint: disable=broad-exception-caught  # pragma: no cover
+    except Exception as exc:  # pylint: disable=broad-exception-caught
         # /resolve is best-effort; the ETL has its own deterministic fallback
         # path (LEI-only, then name+country). A consolidator outage must not
-        # break a sync.
+        # break a sync, unless the caller asked to know.
         log.warning("consolidator: /resolve failed: %s", exc)
+        if strict:
+            raise_unless_answered("consolidator /resolve", exc)
         return None
     return _parse_resolve_response(data)
 

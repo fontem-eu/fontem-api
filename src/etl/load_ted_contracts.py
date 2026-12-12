@@ -59,6 +59,7 @@ from src.data.ted_raw_store import TedRawStore, TedPackageStore
 from src.data_quality.peer_value_stats import load_peer_stats_from_env
 from src.etl.data_description import DataDescription
 from ..services.currency.client import CurrencyClient
+from ..services.errors import ServiceError, ServiceUnavailable
 from ..services.location_service import LocationService
 from ._http import HTTP_HEADERS
 from ._http_retry import call_with_retry
@@ -369,6 +370,51 @@ class IngestContext:  # pylint: disable=too-many-instance-attributes
 
 _TRANSIENT_RETRIES = 4
 _TRANSIENT_BACKOFF_S = 2.0
+# How long one notice waits for a service that does not answer before the
+# run gives up. The outages that cost the 2026-12 rescan its values lasted
+# 4 to 36 minutes, node reboots included.
+_SERVICE_PATIENCE_S = float(os.environ.get("TED_SERVICE_PATIENCE_S", "1800"))
+_SERVICE_MAX_WAIT_S = 60.0
+
+
+class _SeenThisNotice:
+    """A run's seen-set as one attempt at a notice sees it. The ids it adds
+    join the run's only when the notice commits: after a rollback the
+    parent was never written, and the next notice naming it must write it."""
+
+    def __init__(self, seen: set) -> None:
+        self._seen = seen
+        self._new: set = set()
+
+    def __contains__(self, key) -> bool:
+        return key in self._new or key in self._seen
+
+    def add(self, key) -> None:
+        self._new.add(key)
+
+    def commit(self) -> None:
+        self._seen |= self._new
+
+
+def _ingest_once(notice, session, log: EventLog, ctx: IngestContext) -> str:
+    """One attempt at :func:`ingest_notice`, in its own batch."""
+    if not ctx.rescore and not _should_ingest(
+        session, notice_key(notice), notice.notice_version,
+        _identity_property(notice.procedure_id, notice.publication_number),
+        publication_date=_as_day(getattr(notice, "publication_date", None)),
+    ):
+        return "skipped"
+    authorities = _SeenThisNotice(ctx.seen_authorities)
+    companies = _SeenThisNotice(ctx.seen_companies)
+    with log.batch(uuid.uuid4(), producer="load_ted_contracts") as emit:
+        _emit_notice(
+            notice, emit, ctx.matcher, authorities, companies, ctx.currency_svc,
+            lookups=ctx.lookups, report=ctx.report,
+            dry_run=ctx.dry_run, emit_frameworks=ctx.emit_frameworks,
+        )
+    authorities.commit()
+    companies.commit()
+    return "emitted"
 
 
 def ingest_notice(notice, session, log: EventLog, ctx: IngestContext) -> str:
@@ -380,37 +426,41 @@ def ingest_notice(notice, session, log: EventLog, ctx: IngestContext) -> str:
     pod restart loses at most one notice.
 
     Neo4j's transient errors (BookmarkTimeout under a busy sink, a
-    deadlock, a leader switch) are retried with backoff rather than
-    ending a multi-day range Job on one notice: the reads are the
-    idempotency gate and the matcher, and the per-notice batch rolls
-    back on the way out, so a retry starts clean."""
+    deadlock, a leader switch) and a service's error answers are retried
+    with backoff rather than ending a multi-day range Job on one notice:
+    the reads are the idempotency gate and the matcher, and the per-notice
+    batch rolls back on the way out, so a retry starts clean.
+
+    A service that does not answer is waited for, up to
+    ``_SERVICE_PATIENCE_S``, and then ends the run: every later notice
+    would fail the same way. The wait is here and not in the clients
+    because the batch is an open transaction, and one held for minutes
+    stalls every consumer of the event log."""
     ted_notice_id = notice_key(notice)
-    for attempt in range(1, _TRANSIENT_RETRIES + 1):
+    errors = outages = 0
+    waited = 0.0
+    while True:
         try:
-            if not ctx.rescore and not _should_ingest(
-                session, ted_notice_id, notice.notice_version,
-                _identity_property(notice.procedure_id, notice.publication_number),
-                publication_date=_as_day(getattr(notice, "publication_date", None)),
-            ):
-                return "skipped"
-            with log.batch(uuid.uuid4(), producer="load_ted_contracts") as emit:
-                _emit_notice(
-                    notice, emit, ctx.matcher,
-                    ctx.seen_authorities, ctx.seen_companies, ctx.currency_svc,
-                    lookups=ctx.lookups, report=ctx.report,
-                    dry_run=ctx.dry_run, emit_frameworks=ctx.emit_frameworks,
-                )
-            return "emitted"
-        except TransientError as exc:
-            if attempt == _TRANSIENT_RETRIES:
+            return _ingest_once(notice, session, log, ctx)
+        except ServiceUnavailable as exc:
+            if waited >= _SERVICE_PATIENCE_S:
+                logger.error("notice %s: gave up after waiting %.0fs", ted_notice_id, waited)
                 raise
-            wait = _TRANSIENT_BACKOFF_S * 2 ** (attempt - 1)
+            wait = min(_TRANSIENT_BACKOFF_S * 2 ** outages, _SERVICE_MAX_WAIT_S)
+            outages += 1
+            waited += wait
+            logger.warning("notice %s: %s; trying again in %.0fs", ted_notice_id, exc, wait)
+        except (TransientError, ServiceError) as exc:
+            errors += 1
+            if errors == _TRANSIENT_RETRIES:
+                raise
+            wait = _TRANSIENT_BACKOFF_S * 2 ** (errors - 1)
             logger.warning(
-                "notice %s: transient Neo4j error (%s), retry %d/%d in %.0fs",
-                ted_notice_id, exc.code, attempt, _TRANSIENT_RETRIES - 1, wait,
+                "notice %s: transient error (%s), retry %d/%d in %.0fs",
+                ted_notice_id, getattr(exc, "code", None) or exc,
+                errors, _TRANSIENT_RETRIES - 1, wait,
             )
-            time.sleep(wait)
-    return "emitted"  # unreachable; keeps the type checker honest
+        time.sleep(wait)
 
 
 def load_contracts(  # pylint: disable=too-many-arguments,too-many-locals
@@ -447,6 +497,8 @@ def load_contracts(  # pylint: disable=too-many-arguments,too-many-locals
         for notice in awards_and_modifications(stream_notices(archive_path)):
             try:
                 outcome = ingest_notice(notice, session, log, ctx)
+            except ServiceUnavailable:
+                raise
             except Exception:  # pylint: disable=broad-except
                 # One bad notice must not end a range Job that took days;
                 # it is logged with its id, counted, and the next run
@@ -1562,6 +1614,10 @@ def load_contracts_incremental(  # pylint: disable=too-many-locals,too-many-argu
                             continue
                         d_emit += 1
                         d_mod += 1 if is_mod else 0
+                    except ServiceUnavailable:
+                        # The day is unfinished: the watermark stays, and
+                        # the next run takes it up again.
+                        raise
                     except Exception:  # pylint: disable=broad-except
                         d_err += 1
                         logger.exception(
@@ -1647,6 +1703,8 @@ def load_notices(  # pylint: disable=too-many-arguments
                         xml_bytes = ted_search.fetch_xml(_TED_XML_URL.format(pub), client=http)
                     ingest_notice(parse_notice_xml(xml_bytes), session, log, ctx)
                     totals["emitted"] += 1
+                except ServiceUnavailable:
+                    raise
                 except Exception:  # pylint: disable=broad-except
                     totals["errors"] += 1
                     logger.exception("FAILED notice %s", pub)
@@ -1742,14 +1800,11 @@ def main(argv=None):  # pylint: disable=too-many-statements,too-many-locals,too-
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
-    # Currency conversion is now a remote HTTP call to the singleton
-    # fontem-currency service (currency-service ns), not a local PVC
-    # read. Construct unconditionally — the client degrades to "value
-    # unknown" on network failure rather than crashing, so the loader
-    # still produces Authority/Contract events even when the service
-    # is briefly unavailable. Only EUR conversion is skipped in that
-    # window; the contracts re-process cleanly on the next run.
-    currency_svc = CurrencyClient(base_url=args.currency_service_url)
+    # Currency conversion is a remote HTTP call to the singleton
+    # fontem-currency service (currency-service ns). Strict: an amount the
+    # service could not be asked about must not be stored as "no value",
+    # because a restated notice replaces the one that had it.
+    currency_svc = CurrencyClient(base_url=args.currency_service_url, strict=True)
     logger.info("CurrencyClient → %s", args.currency_service_url)
 
     driver = GraphDatabase.driver(

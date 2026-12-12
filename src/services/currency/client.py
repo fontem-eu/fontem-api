@@ -15,10 +15,11 @@ actually use:
                                           → ConversionResult
 
 Plus a passthrough ``normalize_currency()`` since the loaders use it
-inline. Network failures degrade to the same "unknown" semantics the
-in-process version returned on bad input, so the caller never has to
-distinguish "no such currency" from "service down" — both produce
-``None``-shaped results and the loader logs and moves on.
+inline. By default network failures degrade to the same "unknown"
+semantics the in-process version returned on bad input, so a page never
+has to distinguish "no such currency" from "service down". A loader
+does: it passes ``strict=True``, and a failing service raises (see
+``src.services.errors``) instead of reading as "no value".
 """
 from __future__ import annotations
 
@@ -30,6 +31,8 @@ from decimal import Decimal
 
 import httpx
 import pandas as pd
+
+from ..errors import raise_unless_answered
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +73,10 @@ class CurrencyClient:
         self,
         base_url: str | None = None,
         timeout_s: float | None = None,
+        *,
+        strict: bool = False,
     ) -> None:
+        self._strict = strict
         self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self._timeout = timeout_s or DEFAULT_TIMEOUT_S
         self._client = httpx.Client(
@@ -86,6 +92,13 @@ class CurrencyClient:
     def __exit__(self, *_exc) -> None:
         self.close()
 
+    def _failed(self, call: str, exc: Exception) -> None:
+        """Log a failed call; on a strict client, raise unless the service
+        answered. Returning means the caller reports "unknown"."""
+        logger.warning("currency.%s failed: %s", call, exc)
+        if self._strict:
+            raise_unless_answered(f"currency.{call}", exc)
+
     # ── Methods that match the old CurrencyService API ─────────────
 
     def parse_value(self, raw) -> tuple[Decimal | None, bool]:
@@ -99,7 +112,7 @@ class CurrencyClient:
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("currency.parse_value failed: %s", exc)
+            self._failed("parse_value", exc)
             return None, False
         value = data.get("value")
         return (
@@ -124,7 +137,7 @@ class CurrencyClient:
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("currency.resolve failed: %s", exc)
+            self._failed("resolve", exc)
             return None, False
         return data.get("currency"), bool(data.get("inferred", False))
 
@@ -144,7 +157,7 @@ class CurrencyClient:
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("currency.convert failed: %s", exc)
+            self._failed("convert", exc)
             return ConversionResult(None, None, None, "unknown")
         eur = data.get("eur")
         rate = data.get("rate_used")
@@ -166,7 +179,7 @@ class CurrencyClient:
             r.raise_for_status()
             data = r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("currency.rates failed for %s: %s", currency, exc)
+            self._failed(f"rates({currency})", exc)
             return None
         if not data.get("currency"):
             return None
