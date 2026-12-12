@@ -22,7 +22,6 @@ the TED authority and the authority the buyer's DECP contracts hang off.
 from __future__ import annotations
 
 import datetime as dt
-import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
