@@ -139,7 +139,7 @@ loaded:
     cronjobs: [etl-triggers]
     dataset_keys: [inpi-rne]
     issue: fontem/gitops#817
-    access: "FTP stock with an INPI account; officers and a sole-shareholder flag, no shareholders; some companies object to republication"
+    access: "FTP stock with an INPI account; officers and partners, no shareholders; some companies object to republication"
   register_lv:
     source_id: lv-company-register
     scope: national
