@@ -24,11 +24,12 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 from fontem_event_schemas import builders as event_builders
 
 import src.etl.load_eu_sanctions as load_sanctions
-from src.etl._hooks import ResolveMatch, ResolveResult
+from src.etl._hooks import ResolveMatch, ResolveResult, resolve_entity
 from src.etl.load_eu_sanctions import (
     MIN_NAME_LEN,
     _resolve_sanction_to_company,
@@ -156,6 +157,37 @@ def test_resolver_called_with_each_alias_until_match():
     # alias in order until a match was found.
     assert calls[0] == "AMD"
     assert calls[1] == "Aran Modern Devices"
+
+
+def test_an_entity_held_as_several_records_is_not_linked():
+    """/resolve answers for a group of :SAME_AS records. Linking on that
+    would publish 26 companies as sanctioned without anyone having decided
+    it, where the loader used to get "ambiguous"."""
+    entity = {
+        "entity_id": "EU.Y", "name": "Tejarat Bank", "aliases": [],
+        "nationality": "IR", "designation_date": "2025-09-29",
+    }
+    match = ResolveMatch(
+        gmr_id="gleif", name="TEJARAT BANK", country="IRN",
+        lei="5493007MJ3BLX55XSZ63", tier="name_country", confidence=0.95, records=2,
+    )
+    answer = ResolveResult(hint="matched", match=match, candidates=[], normalised_country="IRN")
+    with patch("src.etl.load_eu_sanctions.resolve_entity", return_value=answer):
+        assert _resolve_sanction_to_company(entity) is None
+        match.records = 1
+        assert _resolve_sanction_to_company(entity)["gmr_id"] == "gleif"
+
+
+@pytest.mark.parametrize("sent, records", [({"records": 3}, 3), ({}, 1)])
+def test_the_client_reads_how_many_records_a_match_stands_for(sent, records):
+    """A consolidator that does not say yet means one."""
+    body = {"hint": "matched", "candidates": [], "normalised_country": "IRN", "match": {
+        "gmr_id": "g", "name": "n", "country": "IRN", "lei": None,
+        "tier": "name_country", "confidence": 0.95, **sent}}
+    with httpx.Client(transport=httpx.MockTransport(
+            lambda _request: httpx.Response(200, json=body))) as client:
+        got = resolve_entity(entity_type="Company", name="Tejarat Bank", client=client)
+    assert got.match.records == records
 
 
 def test_first_call_match_does_not_use_alias():

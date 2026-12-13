@@ -87,6 +87,9 @@ class ResolveMatch:
     lei: str | None
     tier: ResolveTier
     confidence: float
+    # Records the match stands for: more than one when the graph holds the
+    # entity several times, joined by :SAME_AS.
+    records: int = 1
 
 
 @dataclass
@@ -160,4 +163,5 @@ def _parse_match(d: dict | None) -> ResolveMatch | None:
         gmr_id=d["gmr_id"], name=d["name"],
         country=d.get("country"), lei=d.get("lei"),
         tier=d["tier"], confidence=float(d["confidence"]),
+        records=int(d.get("records") or 1),
     )
