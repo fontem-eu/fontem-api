@@ -5,7 +5,9 @@ stake in each company: the figures after its latest crossing, or its line in
 the latest table that names it. That becomes one ``owns`` edge from the
 holder (a :Company, or a :Person for "M. …", "Mme …") to the issuer, with
 the shares, votes, both percentages, the date and the notice number. A
-stake declared at zero ends the edge (``valid_to``, ``current`` false).
+stake declared at zero ends the edge (``valid_to``, ``current`` false), and
+so does a later one it can't stand beside (``_ended``): a holder bought out
+declares nothing more.
 
 Read from the store, not from the notice being loaded, so a notice read
 again (a new parser) can never overwrite a newer stake.
@@ -28,13 +30,14 @@ per-environment record of what was emitted, dataset ``amf-bdif``).
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import re
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from src.amf import parse as amf_parse
 from src.etl import gmr_id
@@ -108,6 +111,8 @@ class Stake:  # pylint: disable=too-many-instance-attributes
     as_of: str | None
     notice: str
     basis: str
+    #: The date of a later stake that leaves no room for this one.
+    ended: str | None = None
 
     @property
     def key(self) -> str:
@@ -116,7 +121,10 @@ class Stake:  # pylint: disable=too-many-instance-attributes
 
     def digest(self) -> str:
         """A hash over what the edge says."""
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True,
+        said = asdict(self)
+        if self.ended is None:
+            del said["ended"]
+        return hashlib.sha256(json.dumps(said, sort_keys=True,
                                          default=str).encode()).hexdigest()
 
 
@@ -296,6 +304,31 @@ def _stake(row: _Row) -> Stake | None:
                  basis=row.basis)
 
 
+#: Nearer together, two notices may be about the same shares changing hands,
+#: and which came last is not sure (Marie Brizard, May and June 2006).
+_SETTLED_AFTER = dt.timedelta(days=90)
+
+
+def _day(stake: Stake) -> dt.date:
+    return dt.date.fromisoformat((stake.as_of or "0001-01-01")[:10])
+
+
+def _ended(stake: Stake, others: Iterable[Stake]) -> str | None:
+    """The date of the first later stake that, with this one, would make more
+    than the whole company: this one was sold without a notice (Diversita's
+    57.88% of LaCie, 2006, beside Seagate's 95.04%, 2013).
+
+    Not a quarter or more held by a person, beside a company's: that company
+    is often theirs (Alain Mérieux and TSGH at Transgene), and the notices
+    state what they hold through it."""
+    held = stake.pct_capital or 0
+    theirs = stake.person and held >= 25
+    return min((s.as_of for s in others
+                if held and held + (s.pct_capital or 0) > 100.5
+                and _day(s) > _day(stake) + _SETTLED_AFTER
+                and (s.person or not theirs)), default=None)
+
+
 def latest_stakes(rows: Iterable[tuple]) -> list[Stake]:
     """Each holder's latest stake per company, from LATEST_SQL's rows:
     the latest date wins, then the later notice, then a crossing over a
@@ -309,7 +342,10 @@ def latest_stakes(rows: Iterable[tuple]) -> list[Stake]:
         rank = (row.as_of or "", row.notice_id, row.basis == "crossing")
         if stake.key not in best or rank > best[stake.key][0]:
             best[stake.key] = (rank, stake)
-    return [s for _, s in sorted(best.values(), key=lambda v: v[1].key)]
+    held: dict[str, list[Stake]] = {}
+    for _, stake in sorted(best.values(), key=lambda v: v[1].key):
+        held.setdefault(stake.isin, []).append(stake)
+    return [replace(s, ended=_ended(s, stakes)) for stakes in held.values() for s in stakes]
 
 
 def _f(value) -> float | None:
@@ -368,14 +404,14 @@ def edge_event(stake: Stake, holder_id: str, company_id: str) -> tuple[str, dict
     """The ``owns`` edge's IRI and UpsertRelationship payload."""
     from fontem_event_schemas import builders  # pylint: disable=import-outside-toplevel
     label = "Person" if stake.person else _COMPANY
-    current = (stake.pct_capital or 0) > 0 or (stake.pct_votes or 0) > 0
+    current = not stake.ended and ((stake.pct_capital or 0) > 0 or (stake.pct_votes or 0) > 0)
     props = {"shares": stake.shares, "votes": stake.votes, "pct_capital": stake.pct_capital,
              "pct_votes": stake.pct_votes, "as_of": stake.as_of, "notice": stake.notice,
              "basis": stake.basis, "current": current, "source_dataset": DATASET}
     payload = builders.upsert_relationship(
         src_iri=f"{IRI}{label}/{holder_id}", dst_iri=f"{IRI}Company/{company_id}",
         predicate="owns", properties={k: v for k, v in props.items() if v is not None},
-        valid_from=None, valid_to=None if current else stake.as_of)
+        valid_from=None, valid_to=None if current else stake.ended or stake.as_of)
     return edge_iri(holder_id, "owns", company_id), payload
 
 
