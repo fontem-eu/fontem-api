@@ -25,15 +25,14 @@ DESCRIPTION = DataDescription(
     label="French business register (INPI): who runs companies, and their partners",
     theme="corporate",
     summary=("Who runs the French companies that take part in public life: their directors, "
-             "presidents and managers, the partners of civil companies and partnerships, and "
-             "companies that are the sole shareholder of another."),
+             "presidents and managers, and the partners of civil companies and partnerships."),
     entities=("Company", "Person"),
     coverage=(
         "Only companies the graph already holds from another source (public contracts, LEI, "
         "stock-market filings, lobbying, EU funds): about 290,000, and from each one step "
         "out to the people and companies that run it. People in office in INPI's stock of "
-        "March 2026. It names partners with unlimited liability and a sole shareholder that "
-        "is a company; it does not name the shareholders of an ordinary SA, SAS or SARL, "
+        "March 2026. It names partners with unlimited liability, without their share; it "
+        "does not name the shareholders of an ordinary SA, SAS or SARL, sole ones included, "
         "nor beneficial owners. Companies that object to republication (about 2%) are left "
         "out. Also the company's activity code, share capital, start and strike-off dates."
     ),
@@ -42,7 +41,6 @@ DESCRIPTION = DataDescription(
     answers=(
         "Who is the president of a French company, and who sits on its board?",
         "Which other companies does the same person run?",
-        "Which company is the sole shareholder of a French subsidiary?",
         "Who are the partners of a French civil company (SCI, société civile)?",
         "Is a French supplier still on the business register, or was it struck off?",
     ),

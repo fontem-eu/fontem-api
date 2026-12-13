@@ -306,6 +306,14 @@ def test_parse_extracts_full_identity_block():
     assert rec["aliases"] == ["Carlsberg Group"]
 
 
+def test_parse_drops_a_filler_creation_date():
+    """11,000 companies were "created" on 1 January 1900; passed on, it would
+    overwrite the date a national register gave."""
+    filler = CARLSBERG_XML.replace("1999-10-16T00:00:00Z", "1900-01-01T00:00:00Z")
+    assert filler != CARLSBERG_XML
+    assert next(parse_gleif_xml(_make_xml(filler)))["entity_creation_date"] is None
+
+
 def test_parse_fund_category_verbatim():
     rec = next(parse_gleif_xml(_make_xml(AGILIS_FUND_XML)))
     assert rec["entity_kind"] == "FUND"

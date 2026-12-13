@@ -7,6 +7,7 @@ from tests.inpi_rne.samples import ALPHA, BETA, GAMMA, company, person, record
 
 GID = gmr_id.from_national_id("FRA", ALPHA)
 BETA_ID = gmr_id.from_national_id("FRA", BETA)
+GAMMA_ID = gmr_id.from_national_id("FRA", GAMMA)
 
 
 def _tell(*powers, known=None, before=None, secret="s", **more):
@@ -47,10 +48,14 @@ def test_an_unspecified_role_is_said_to_be_one_unless_another_is_known():
     assert _edges(both)[role]["role"] == "Administrateur"
 
 
-def test_a_company_that_is_sole_shareholder_owns_it_all():
-    events, _ = _tell(company(BETA, "HOLDING BETA", sole=True))
-    assert _edges(events)[("owns", "Company")]["pct_capital"] == 100.0
-    assert ("directorOf", "Company") in _edges(events)
+def test_no_stake_is_given_a_percentage():
+    """The register gives none. 7,765 read into it had to be taken back."""
+    events, _ = _tell(company(BETA, "HOLDING BETA", single=True),
+                      company(GAMMA, "ASSOCIEE", role="75"))
+    assert ("owns", "Company") in _edges(events)  # the partner
+    assert "pct_capital" not in str(events)
+    assert [p["src_iri"] for k, _, _, p in events if k == "UpsertRelationship"
+            and p["predicate"] == "owns"] == [f"{graph.IRI}Company/{GAMMA_ID}"]
 
 
 def test_an_officers_company_enters_once_and_only_if_the_graph_lacks_it():
@@ -72,21 +77,57 @@ def test_a_company_that_may_not_be_republished_is_not_named_as_an_officer():
 
 def test_a_stake_another_source_states_is_left_to_it():
     known = Known(owned={(BETA_ID, GID)})
-    assert ("owns", "Company") not in _edges(_tell(company(BETA, "B", sole=True), known=known)[0])
+    assert ("owns", "Company") not in _edges(_tell(company(BETA, "B", role="75"), known=known)[0])
 
 
 def test_facts_fill_gaps_and_overwrite_nothing():
-    known = Known(facts={GID: {"city": "LYON CEDEX", "share_capital": 1.0}})
+    known = Known(facts={GID: {"city": "LYON CEDEX", "activity_code": "64.20Z"}})
     (fact,) = [p for k, _, _, p in _tell(known=known)[0] if k == "UpsertCompany"]
     assert fact == {"gmr_id": GID, "country": "FRA", "postal_code": "69003",
-                    "activity_code": "70.22Z", "entity_creation_date": "2001-02-03"}
+                    "entity_creation_date": "1998-06-30",
+                    "share_capital": 50000.0, "share_capital_currency": "EUR"}
 
 
-def test_the_same_record_again_sends_no_edge():
+def _facts(events):
+    return next((p for k, _, _, p in events if k == "UpsertCompany" and p["gmr_id"] == GID), {})
+
+
+def test_the_same_record_again_sends_nothing():
     _, result = _tell(person("MARTIN", "JEAN"), company(BETA, "B"))
     full = Known(facts={GID: parse(record(ALPHA)).facts})
     events, again = _tell(person("MARTIN", "JEAN"), company(BETA, "B"), known=full, before=result)
     assert events == [] and again == result
+
+
+def test_a_filler_date_is_no_date():
+    """GLEIF says 1 January 1900 of 5,104 French companies."""
+    known = Known(facts={GID: {"entity_creation_date": "1900-01-01T00:00:00.000+01:00"}})
+    assert _facts(_tell(known=known)[0])["entity_creation_date"] == "1998-06-30"
+    real = Known(facts={GID: {"entity_creation_date": "1997-01-02T00:00:00.000+01:00"}})
+    assert "entity_creation_date" not in _facts(_tell(known=real)[0])
+
+
+def test_what_we_said_is_corrected_and_what_others_said_is_not():
+    have = {"city": "PARIS", "share_capital": 10.0, "share_capital_currency": "EUR"}
+    before = {"edges": {}, "facts": {"share_capital": 10.0, "share_capital_currency": "EUR"}}
+    facts = _facts(_tell(known=Known(facts={GID: have}), before=before)[0])
+    assert facts["share_capital"] == 50000.0 and "city" not in facts
+
+
+def test_the_first_loads_creation_dates_are_corrected():
+    """It kept no note of its facts, and took the day of registration."""
+    have = {"entity_creation_date": "2001-02-03"}
+    for before in (None, {"edges": {}}):  # a company without officers left no result
+        events, result = _tell(known=Known(facts={GID: have}), before=before)
+        assert _facts(events)["entity_creation_date"] == "1998-06-30"
+        assert result["facts"]["entity_creation_date"] == "1998-06-30"
+
+
+def test_a_strike_off_the_register_no_longer_states_is_withdrawn():
+    have = {**parse(record(ALPHA)).facts, "struck_off_date": "2026-02-25"}
+    events, result = _tell(known=Known(facts={GID: have}), before={"edges": {}})
+    assert _facts(events) == {"gmr_id": GID, "country": "FRA", "struck_off_date": None}
+    assert "struck_off_date" not in result["facts"]
 
 
 def test_someone_who_left_is_marked_and_someone_gone_is_taken_back():
@@ -110,8 +151,10 @@ def test_an_id_cannot_be_worked_back_without_the_secret():
 def test_every_event_is_one_the_log_accepts():
     from fontem_event_schemas import validate  # pylint: disable=import-outside-toplevel
     before = _tell(person("ROUX", "ANNE", role="29"))[1]
-    events, _ = _tell(person("DURAND", "MARIE", usage="LE GOFF"), company(BETA, "B", sole=True),
-                      before=before)
+    had = {"share_capital": 9.0, "share_capital_currency": "EUR", "struck_off_date": "2020-01-01"}
+    events, _ = _tell(person("DURAND", "MARIE", usage="LE GOFF"), company(BETA, "B", role="75"),
+                      before={**before, "facts": had}, known=Known(facts={GID: had}))
+    assert any(p.get("struck_off_date", "") is None for _, _, _, p in events)
     assert {"UpsertCompany", "UpsertPerson", "UpsertRelationship",
             "RetractRelationship"} == set(_kinds(events))
     for kind, _, _, payload in events:

@@ -9,8 +9,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+
+from src.etl.company_dates import FILLER_DAYS
 
 #: Role codes, worded as the French state's own company directory words them
 #: (annuaire-entreprises, search-infra, roles_dirigeants.json, MIT licence).
@@ -50,8 +52,6 @@ PARTNERS = {
     "96": "Associé non salarié", "130": "Associé unique qui récupère le patrimoine",
     "131": "Associé commandité", "132": "Associé commanditaire",
 }
-SOLE_SHAREHOLDER = "Associé unique"
-
 #: Code 99, "Autre". In a commercial company (INSEE forms 5...) everyone
 #: listed runs it but the auditors, who have codes of their own: LVMH's
 #: chairman is filed so. Left out, its board would lack him. In a civil
@@ -61,6 +61,17 @@ _COMMERCIAL = "5"
 
 LEGAL_PERSON, SOLE_TRADER, FARM = "personneMorale", "personnePhysique", "exploitation"
 _CURRENCY = {"EURO": "EUR", "EUROS": "EUR", "FRANCS": "FRF", "FRANCS FRANCAIS": "FRF", "F": "FRF"}
+
+
+#: Words that make a surname with no given name an organisation's, entered as
+#: a person: "COMITE INTERPROFESSIONNEL DU VINS DE CHAMPAGNE".
+_ORGANISATION = re.compile(
+    r"\b(HOLDING|SARL|SAS|SA|SCI|SNC|GIE|SOCIETE|STE|FEDERATION|COMITE|REPRESENTANTE?|REPRESENTEE?|"
+    r"MAIRIE|VILLE|COMMUNE|SYNDICAT|ASSOCIATION|DEPARTEMENT|REGION|CHAMBRE|CAISSE|BANQUE|MUTUELLE|"
+    r"CONSULTANTS?|CABINET|GROUPE|COMPAGNIE|CIE|ETABLISSEMENTS?|ETS|COOPERATIVE|UNION|FONDATION)\b")
+#: What was typed around a surname: a title before it, a spouse after it.
+_AROUND = re.compile(r"^(?:MR|MME|MLLE|MONSIEUR|MADAME|MADEMOISELLE)\s+|"
+                     r"\s+(?:EPOUSE|EPSE|NEE|VEUVE|VVE)\b.*$", re.I)
 
 
 def fold(text: str | None) -> str:
@@ -104,6 +115,10 @@ class Person:
     first_name: str = ""
     last_name: str = ""
     birth_name: str | None = None
+    #: Every given name, folded, and the month of birth: to see one person in
+    #: two entries of a record (``_one_person_a_name``). Kept as the key is.
+    given: str = field(default="", repr=False)
+    month: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -115,7 +130,6 @@ class Officer:
     person: Person | None = None
     siren: str | None = None
     company_name: str | None = None
-    sole_shareholder: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +142,8 @@ class Record:
     updated_at: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
     officers: tuple[Officer, ...] = ()
+    #: The creation date as the first load gave it (graph._mine).
+    first_created: str | None = None
 
 
 def _day(raw: Any) -> str | None:
@@ -136,7 +152,9 @@ def _day(raw: Any) -> str | None:
         day = dt.date.fromisoformat(str(raw or "")[:10])
     except ValueError:
         return None
-    return day.isoformat() if dt.date(1800, 1, 1) <= day <= dt.date.today() else None
+    if day.isoformat() in FILLER_DAYS or not dt.date(1800, 1, 1) <= day <= dt.date.today():
+        return None
+    return day.isoformat()
 
 
 def _activity(raw: Any) -> str | None:
@@ -158,38 +176,86 @@ def _capital(description: dict) -> dict[str, Any]:
     return {"share_capital": amount, "share_capital_currency": currency}
 
 
+def _registered(formality: dict, company: dict) -> str | None:
+    """The day it joined the register of the court it is under now."""
+    origin = (formality.get("content") or {}).get("natureCreation") or {}
+    return _day(origin.get("dateCreation")) or _day(company.get("dateImmat"))
+
+
+def _struck_off(body: dict) -> str | None:
+    """The day it was struck off; None where the register says it keeps the
+    registration all the same."""
+    ended = body.get("detailCessationEntreprise") or {}
+    if ended.get("indicateurMaintienImmatriculationRegistre"):
+        return None
+    return _day(ended.get("dateRadiation"))
+
+
 def _facts(formality: dict, body: dict) -> dict[str, Any]:
     """The company itself: activity, capital, dates, seat. Not its legal
-    form: the register's is an INSEE code, the graph's (GLEIF) an ELF one."""
+    form: the register's is an INSEE code, the graph's (GLEIF) an ELF one.
+
+    It was created when it began its activity. "dateCreation" starts anew
+    each time the seat moves to another court: against INSEE's date, for 383
+    companies, the year is right for 93% by the one and 82% by the other."""
     identity = body.get("identite") or {}
     company, description = identity.get("entreprise") or {}, identity.get("description") or {}
     address = (body.get("adresseEntreprise") or {}).get("adresse") or {}
-    origin = (formality.get("content") or {}).get("natureCreation") or {}
     facts = {
         "activity_code": _activity(company.get("codeApe")),
-        "entity_creation_date": _day(origin.get("dateCreation")) or _day(company.get("dateImmat")),
-        "struck_off_date": _day((body.get("detailCessationEntreprise") or {}).get("dateRadiation")),
+        "entity_creation_date": (_day(company.get("dateDebutActiv"))
+                                 or _registered(formality, company)),
+        "struck_off_date": _struck_off(body),
         "city": name_case(address.get("commune")), "postal_code": address.get("codePostal"),
         **_capital(description),
     }
     return {k: v for k, v in facts.items() if v not in (None, "")}
 
 
+def _surname(raw: Any) -> str:
+    """"MME GUINOT NEE LEGENDRE" -> "GUINOT"."""
+    return _AROUND.sub("", _AROUND.sub("", " ".join(str(raw or "").split())))
+
+
 def _person(described: dict, siren: str) -> Person | None:
-    surname = fold(described.get("nom"))
+    """None where nobody is named, or an organisation is."""
+    family = _surname(described.get("nom"))
+    surname = fold(family)
     given = first_name([str(g or "") for g in described.get("prenoms") or []])
-    if not surname:
+    if not surname or (not given and (_ORGANISATION.search(surname) or " " not in surname)):
         return None
     month = str(described.get("dateDeNaissance") or "")[:7]
     # Without a month a name alone would join strangers: then the person is
     # this company's only.
     apart = month if re.fullmatch(r"\d{4}-\d{2}", month) else f"siren {siren}"
-    used = name_case(described.get("nomUsage")) or name_case(described["nom"])
+    birth = name_case(family)
+    used = name_case(_surname(described.get("nomUsage"))) or birth
     first = name_case(given)
-    birth = name_case(described["nom"])
     return Person(key=f"{surname}|{fold(given)}|{apart}",
                   name=f"{first} {used}".strip(), first_name=first, last_name=used,
-                  birth_name=f"{first} {birth}".strip() if fold(used) != surname else None)
+                  birth_name=f"{first} {birth}".strip() if fold(used) != surname else None,
+                  given=" ".join(fold(str(g or "")) for g in described.get("prenoms") or []),
+                  month="" if apart.startswith("siren") else month)
+
+
+def _one_person_a_name(officers: list[Officer]) -> list[Officer]:
+    """One person entered twice in a record, once without a month of birth
+    (254 companies of the first load) or with another month of the same year
+    (123), is one. Only the same given names count, and never another year:
+    in 75 companies father and son share a name."""
+    known: dict[tuple[str, str], list[Person]] = {}
+    for person in (o.person for o in officers if o.person and o.person.month):
+        known.setdefault((person.key.rsplit("|", 1)[0], person.month[:4]), []).append(person)
+
+    def key(person: Person) -> str:
+        name = person.key.rsplit("|", 1)[0]
+        if person.month:
+            return min(p.key for p in known[(name, person.month[:4])] if p.given == person.given)
+        others = {p.key for (n, _), people in known.items() if n == name for p in people}
+        return others.pop() if len(others) == 1 else person.key
+
+    return [replace(o, person=replace(o.person, key=key(o.person))) if o.person else o
+            for o in officers]
 
 
 def _siren(raw: Any) -> str | None:
@@ -204,22 +270,27 @@ def _roles(power: dict, commercial: bool) -> tuple[str, ...]:
     return tuple(r for r in said if r in RUNS or r in PARTNERS or (r == "99" and commercial))
 
 
-def _officer(power: dict, siren: str, commercial: bool) -> Officer | None:
+def _officer(power: dict, siren: str, commercial: bool, ended: bool) -> Officer | None:
     """One entry of ``pouvoirs``; None where the role is not one we keep or
-    the register does not say who holds it."""
+    the register does not say who holds it. Nobody is in office at a company
+    struck off, whatever the entry still says.
+
+    An officer company's own ``indicateurAssocieUnique`` is not read: it says
+    that company has a single shareholder, not that it is this one's (it is
+    set on auditors). The first load took it for a stake of 100% and stated
+    7,765 that had to be taken back (2026-12-13)."""
     company = power.get("entreprise") or {}
     roles = _roles(power, commercial)
-    sole = bool(company.get("indicateurAssocieUnique"))
-    if not roles and not sole:
+    if not roles:
         return None
-    current = bool(power.get("actif"))
+    current = bool(power.get("actif")) and not ended
     if power.get("typeDePersonne") == "INDIVIDU":
         person = _person((power.get("individu") or {}).get("descriptionPersonne") or {}, siren)
         return Officer(roles, current, person=person) if person else None
     holder = _siren(company.get("siren"))
     if holder is None or holder == siren:
         return None
-    return Officer(roles, current, siren=holder, sole_shareholder=sole,
+    return Officer(roles, current, siren=holder,
                    company_name=" ".join(str(company.get("denomination") or "").split()) or None)
 
 
@@ -235,11 +306,14 @@ def parse(raw: dict) -> Record:
     powers = ((body.get("composition") or {}).get("pouvoirs") or []) if kind == LEGAL_PERSON else []
     company = (body.get("identite") or {}).get("entreprise") or {}
     form = str(formality.get("formeJuridique") or company.get("formeJuridique") or "")
+    facts = _facts(formality, body)
+    ended = "struck_off_date" in facts
     return Record(
         siren=siren, kind=kind, hidden=False, updated_at=str(raw.get("updatedAt") or ""),
-        facts=_facts(formality, body),
-        officers=tuple(o for o in (_officer(p, siren, form.startswith(_COMMERCIAL))
-                                   for p in powers) if o))
+        facts=facts, first_created=_registered(formality, company),
+        officers=tuple(_one_person_a_name(
+            [o for o in (_officer(p, siren, form.startswith(_COMMERCIAL), ended)
+                         for p in powers) if o])))
 
 
 def newest(raws: list[dict]) -> Record | None:

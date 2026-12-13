@@ -6,11 +6,11 @@ What is said of a company, in the vocabulary of docs/ownership-model.md,
     a person who runs it             (:Person)-[:DIRECTS {role, current}]->
     a company that runs it           (:Company)-[:DIRECTOR_OF {role, current}]->
     a partner                        ()-[:OWNS {role, current}]->
-    a company that is sole shareholder   OWNS with pct_capital 100
 
 Someone with several roles has one edge, with the roles in one line. A
 partner's share is not in the register, so none is given. The company's own
-facts go only where the graph has none: GLEIF's and INSEE's stand.
+facts go only where the graph has none, or has what we said before: GLEIF's
+and INSEE's stand.
 """
 from __future__ import annotations
 
@@ -23,9 +23,10 @@ from typing import Any, Iterable, Iterator
 from fontem_event_schemas import builders
 
 from src.etl import gmr_id
+from src.etl.company_dates import FILLER_DAYS
 from src.etl.load_ftm import edge_iri
 from src.inpi_rne.record import (
-    PARTNERS, RUNS, SOLE_SHAREHOLDER, UNSPECIFIED, Officer, Person, Record,
+    PARTNERS, RUNS, UNSPECIFIED, Officer, Person, Record,
 )
 from src.triggers.model import Event
 
@@ -33,7 +34,7 @@ DATASET = "inpi-rne"
 IRI = "http://data.fontem.eu/id/"
 #: Raised when the same record would be told differently: everything is then
 #: sent again.
-MAPPING = 1
+MAPPING = 2
 
 
 def person_id(person: Person, secret: str) -> str:
@@ -66,7 +67,6 @@ class _Tie:
     runs: list[str] = field(default_factory=list)
     shares: list[str] = field(default_factory=list)
     current: bool = False
-    sole: bool = False
     #: Runs it in a role the register files as "other".
     unspecified: bool = False
 
@@ -93,7 +93,6 @@ def _ties(officers: Iterable[Officer], known: Known, secret: str) -> list[_Tie]:
         tie.unspecified |= "99" in officer.roles
         tie.shares += [PARTNERS[r] for r in officer.roles
                        if r in PARTNERS and PARTNERS[r] not in tie.shares]
-        tie.sole |= officer.sole_shareholder
     return list(ties.values())
 
 
@@ -102,9 +101,8 @@ def _stated(tie: _Tie, owned_elsewhere: bool) -> Iterator[tuple[str, dict[str, A
     if tie.runs or tie.unspecified:
         yield ("directs" if tie.label == "Person" else "directorOf",
                {"role": "; ".join(tie.runs) or UNSPECIFIED})
-    if (tie.shares or tie.sole) and not owned_elsewhere:
-        whole = {"pct_capital": 100.0} if tie.sole else {}
-        yield "owns", {"role": "; ".join(tie.shares) or SOLE_SHAREHOLDER, **whole}
+    if tie.shares and not owned_elsewhere:
+        yield "owns", {"role": "; ".join(tie.shares)}
 
 
 def _edges(company: str, ties: Iterable[_Tie], known: Known) -> dict[str, dict[str, Any]]:
@@ -139,13 +137,40 @@ def _new_companies(record: Record, known: Known) -> list[Event]:
                      identity={"registered_as": siren}) for siren, name in new.items()]
 
 
-def _missing(record: Record, gid: str, known: Known) -> dict[str, Any]:
-    """The facts the graph has none of. A capital goes with its currency."""
-    have = known.facts.get(gid) or {}
-    facts = {k: v for k, v in record.facts.items() if not have.get(k)}
-    if "share_capital" not in facts:
-        facts.pop("share_capital_currency", None)
-    return facts
+#: Facts the sink can also take away again (an explicit null).
+_WITHDRAWABLE = ("share_capital", "share_capital_currency", "struck_off_date")
+
+
+def _mine(record: Record, have: dict[str, Any], before: dict[str, Any] | None) -> dict[str, Any]:
+    """What the graph holds of the company because we said it, as it was
+    said. The first load kept no note of that. For it: nobody else states a
+    capital or a strike-off date, and a creation date that reads as that load
+    gave it is ours (GLEIF's carry a time of day)."""
+    if before and "facts" in before:
+        said = before["facts"]
+    else:
+        said = {k: have.get(k) for k in _WITHDRAWABLE}
+        said["entity_creation_date"] = record.first_created
+    return {k: v for k, v in said.items() if v is not None and have.get(k) == v}
+
+
+def _facts_to_tell(record: Record, have: dict[str, Any],
+                   mine: dict[str, Any]) -> dict[str, Any]:
+    """The facts to send: what the graph lacks or holds a filler for, what
+    we said and the register now says otherwise, and a null for what we said
+    and it no longer says. A capital goes with its currency."""
+    out = {}
+    for key, value in record.facts.items():
+        held = have.get(key)
+        blank = held in (None, "") or str(held)[:10] in FILLER_DAYS
+        if blank or (key in mine and held != value):
+            out[key] = value
+    if "share_capital" in out:
+        out["share_capital_currency"] = record.facts["share_capital_currency"]
+    else:
+        out.pop("share_capital_currency", None)
+    out.update({k: None for k in _WITHDRAWABLE if k in mine and k not in record.facts})
+    return out
 
 
 def _digest(payload: dict[str, Any]) -> str:
@@ -156,8 +181,8 @@ def _digest(payload: dict[str, Any]) -> str:
 def tell(record: Record, gid: str, known: Known, secret: str,
          before: dict[str, Any] | None) -> tuple[list[Event], dict[str, Any]]:
     """The events that bring the graph up to date with one company's record,
-    and what the next run needs to do the same: of each edge, what kind of
-    node it comes from and a digest.
+    and what the next run needs to do the same: the facts that are ours, and
+    of each edge what kind of node it comes from and a digest.
 
     An edge is sent when it is new or changed. One the register no longer
     states at all is taken back, if this dataset made it."""
@@ -166,15 +191,26 @@ def tell(record: Record, gid: str, known: Known, secret: str,
     told = {iri: [payload["src_iri"].split("/")[-2], _digest(payload)]
             for iri, payload in edges.items()}
     changed = [iri for iri in edges if said.get(iri) != told[iri]]
+    have = known.facts.get(gid) or {}
+    mine = _mine(record, have, before)
+    facts = _facts_to_tell(record, have, mine)
     events: list[Event] = []
-    facts = _missing(record, gid, known)
     if facts:
-        events.append(_company(gid, postal_code=facts.pop("postal_code", None), identity=facts))
+        events.append(_fact_event(gid, facts))
     if changed:
         events += _new_companies(record, known) + _people(record, secret)
         events += [("UpsertRelationship", iri, "company", edges[iri]) for iri in changed]
     events += take_back({iri: said[iri] for iri in said if iri not in edges})
-    return events, {"edges": told}
+    ours = {k: v for k, v in {**mine, **facts}.items() if v is not None}
+    return events, {"edges": told, "facts": ours}
+
+
+def _fact_event(gid: str, facts: dict[str, Any]) -> Event:
+    """UpsertCompany with the facts, nulls included (builders drop them)."""
+    stated = {k: v for k, v in facts.items() if v is not None}
+    kind, iri, domain, payload = _company(gid, postal_code=stated.pop("postal_code", None),
+                                          identity=stated)
+    return kind, iri, domain, {**payload, **{k: None for k, v in facts.items() if v is None}}
 
 
 def take_back(said: dict[str, list[str]]) -> list[Event]:
