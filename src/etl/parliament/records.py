@@ -246,8 +246,16 @@ def _speech(record: dict, kind: str, item: dict | None, out: Sitting) -> dict | 
 # ── Votes ─────────────────────────────────────────────────────────────
 
 
+def _procedures_by_agenda_point(activities: list[dict]) -> dict[str, list[str]]:
+    """The point of the order of business an item carried out ('OJ-ITM-V-106')
+    -> its procedures. The vote results name the same point."""
+    return {point: process_ids for item in activities for point in _tails(item.get("executed"))
+            if (process_ids := _process_ids(item.get("inverse_consists_of")))}
+
+
 def _votes(raw: dict, documents: dict[str, str], skipped: Counter) -> list[dict]:
     items = {item["activity_id"]: item for item in raw["votes"]}
+    points = _procedures_by_agenda_point(raw["activities"])
     out = []
     for decision in raw["decisions"]:
         if "ROLLCALL" not in _tail(decision.get("decision_method")):
@@ -257,7 +265,7 @@ def _votes(raw: dict, documents: dict[str, str], skipped: Counter) -> list[dict]
             continue
         item = next((items[p] for p in _tails(decision.get("inverse_consists_of"))
                      if p in items), {})
-        out.append(_vote(decision, item, documents))
+        out.append(_vote(decision, item, documents, points))
     return out
 
 
@@ -270,8 +278,10 @@ def _cited_documents(label: str | None) -> list[str]:
             for kind, term, number, year in _DOCUMENT.findall(plain)]
 
 
-def _vote(decision: dict, item: dict, documents: dict[str, str]) -> dict:
-    process_ids = _process_ids(item.get("inverse_consists_of"))
+def _vote(decision: dict, item: dict, documents: dict[str, str],
+          points: dict[str, list[str]]) -> dict:
+    process_ids = _process_ids(item.get("inverse_consists_of")) or sorted(
+        {p for point in _tails(item.get("executed")) for p in points.get(point, ())})
     if not process_ids:
         voted_on = (*_tails(item.get("based_on_a_realization_of")),
                     *_tails(decision.get("decided_on_a_realization_of")),
