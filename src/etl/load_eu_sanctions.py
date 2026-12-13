@@ -296,6 +296,15 @@ def _resolve_sanction_to_company(entity: dict) -> dict | None:
             continue
         if result.hint != "matched":
             continue
+        # An entity held as several records used to be "ambiguous" here, and
+        # no link was written. /resolve now answers for the group, which
+        # would link 26 more companies to a sanction (2026-12-13). The link
+        # is asserted, not queued for review (the sink no longer marks it
+        # unreviewed), so it waits for the owner to decide on those.
+        if result.match.records > 1:
+            logger.info("sanction %s: %s is held as %d records, not linked",
+                        entity["entity_id"], result.match.gmr_id, result.match.records)
+            continue
         return {
             "entity_id": entity["entity_id"],
             "gmr_id": result.match.gmr_id,
