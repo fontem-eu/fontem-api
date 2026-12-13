@@ -247,17 +247,15 @@ def _one_person_a_name(officers: list[Officer]) -> list[Officer]:
     for person in (o.person for o in officers if o.person and o.person.month):
         known.setdefault((person.key.rsplit("|", 1)[0], person.month[:4]), []).append(person)
 
-    def same(person: Person) -> Person:
+    def key(person: Person) -> str:
         name = person.key.rsplit("|", 1)[0]
         if person.month:
-            others = [p for p in known[(name, person.month[:4])] if p.given == person.given]
-        else:
-            others = [p for (n, _), people in known.items() if n == name for p in people]
-            if len({p.key for p in others}) != 1:
-                return person
-        return replace(person, key=min(p.key for p in others))
+            return min(p.key for p in known[(name, person.month[:4])] if p.given == person.given)
+        others = {p.key for (n, _), people in known.items() if n == name for p in people}
+        return others.pop() if len(others) == 1 else person.key
 
-    return [replace(o, person=same(o.person)) if o.person else o for o in officers]
+    return [replace(o, person=replace(o.person, key=key(o.person))) if o.person else o
+            for o in officers]
 
 
 def _siren(raw: Any) -> str | None:
