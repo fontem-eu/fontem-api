@@ -245,6 +245,8 @@ def contract_payload(contract: Contract, key: str, authority_id: str,
         lot_title=contract.lot_title, authority_id=authority_id,
         company_gmr_id=parties[0]["company_gmr_id"] if parties else None,
         parties=parties or None, country="FRA",
+        suppliers_withheld=[builders.withheld_supplier(name_raw=said, reason=why, role="winner")
+                            for said, why in contract.unnamed] or None,
         publication_date=v.day(row.get("datePublicationDonnees"), today) or notified,
         signed_date=notified, cpv=str(row.get("codeCPV") or "")[:8] or None,
         nuts=v.place_nuts(row.get("lieuExecution_code"), row.get("lieuExecution_typeCode")),
@@ -424,6 +426,14 @@ def load_companies(path: Path, shards: range, state: State, emitter: Emitter) ->
             digests[supplier.siren] = sha
             counts["companies emitted"] += 1
             emitter.add([event])
+    # A contract may name a company by its VAT number or a mistyped SIRET
+    # alone. Not announced, it would be a node without a name.
+    for siren in sorted({s for raw in decp_fr_records.odd_ids(path, shards)
+                         if (s := v.siren_of(raw))} - digests.keys()):
+        event = french_company(decp_fr_records.Supplier(siren, None, None, None, None, None))
+        digests[siren] = digest(event[3])
+        counts["companies known by number"] += 1
+        emitter.add([event])
     emitter.flush()
     state.save("companies", digests)
     return counts

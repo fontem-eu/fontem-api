@@ -99,6 +99,19 @@ def test_the_same_record_again_sends_nothing():
     assert events == [] and again == result
 
 
+def test_only_a_company_known_by_its_number_is_named():
+    raw = record(ALPHA)
+    identity = raw["formality"]["content"]["personneMorale"]["identite"]
+    identity["entreprise"]["denomination"] = "ALPHA SA"
+
+    def named(have):
+        events, _ = tell(parse(raw), GID, Known(facts={GID: have}), "s", None)
+        return _facts(events).get("name")
+
+    assert named({"name": f"SIREN {ALPHA}"}) == named({"name": None}) == "ALPHA SA"
+    assert named({"name": "Alpha"}) is None
+
+
 def test_a_filler_date_is_no_date():
     """GLEIF says 1 January 1900 of 5,104 French companies."""
     known = Known(facts={GID: {"entity_creation_date": "1900-01-01T00:00:00.000+01:00"}})

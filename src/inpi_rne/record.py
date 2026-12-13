@@ -133,7 +133,7 @@ class Officer:
 
 
 @dataclass(frozen=True)
-class Record:
+class Record:  # pylint: disable=too-many-instance-attributes  # a value record
     """What we keep of one company."""
 
     siren: str
@@ -144,6 +144,8 @@ class Record:
     officers: tuple[Officer, ...] = ()
     #: The creation date as the first load gave it (graph._mine).
     first_created: str | None = None
+    #: A legal person's registered name.
+    name: str | None = None
 
 
 def _day(raw: Any) -> str | None:
@@ -311,6 +313,8 @@ def parse(raw: dict) -> Record:
     return Record(
         siren=siren, kind=kind, hidden=False, updated_at=str(raw.get("updatedAt") or ""),
         facts=facts, first_created=_registered(formality, company),
+        name=(" ".join(str(company.get("denomination") or "").split()) or None
+              if kind == LEGAL_PERSON else None),
         officers=tuple(_one_person_a_name(
             [o for o in (_officer(p, siren, form.startswith(_COMMERCIAL), ended)
                          for p in powers) if o])))

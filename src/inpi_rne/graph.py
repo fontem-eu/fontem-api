@@ -158,8 +158,11 @@ def _facts_to_tell(record: Record, have: dict[str, Any],
                    mine: dict[str, Any]) -> dict[str, Any]:
     """The facts to send: what the graph lacks or holds a filler for, what
     we said and the register now says otherwise, and a null for what we said
-    and it no longer says. A capital goes with its currency."""
+    and it no longer says. A capital goes with its currency. A name goes
+    only to a company known by its number (DECP has contracts like that)."""
     out = {}
+    if record.name and (have.get("name") or "SIREN ").startswith("SIREN "):
+        out["name"] = record.name
     for key, value in record.facts.items():
         held = have.get(key)
         blank = held in (None, "") or str(held)[:10] in FILLER_DAYS
@@ -208,7 +211,8 @@ def tell(record: Record, gid: str, known: Known, secret: str,
 def _fact_event(gid: str, facts: dict[str, Any]) -> Event:
     """UpsertCompany with the facts, nulls included (builders drop them)."""
     stated = {k: v for k, v in facts.items() if v is not None}
-    kind, iri, domain, payload = _company(gid, postal_code=stated.pop("postal_code", None),
+    kind, iri, domain, payload = _company(gid, name=stated.pop("name", None),
+                                          postal_code=stated.pop("postal_code", None),
                                           identity=stated)
     return kind, iri, domain, {**payload, **{k: None for k, v in facts.items() if v is None}}
 

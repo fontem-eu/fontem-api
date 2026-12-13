@@ -136,6 +136,17 @@ def suppliers(path: Path, shards: range = range(100)) -> Iterator[Supplier]:
                 yield Supplier(*row)
 
 
+def odd_ids(path: Path, shards: range = range(100)) -> list[str]:
+    """The holders' ids that are no plain SIRET: ``suppliers`` passes over
+    them, yet some hold a SIREN (``decp_fr_values.siren_of``)."""
+    import duckdb  # pylint: disable=import-outside-toplevel
+    with duckdb.connect() as con:
+        return [row[0] for row in con.execute(f"""
+        SELECT DISTINCT titulaire_id FROM read_parquet(?)
+        WHERE titulaire_id NOT SIMILAR TO '[0-9]{{14}}' AND {_within(shards)} ORDER BY 1
+        """, [str(path)]).fetchall()]
+
+
 def rows_in(path: Path) -> int:
     """How many rows the file has (its footer says so)."""
     import duckdb  # pylint: disable=import-outside-toplevel

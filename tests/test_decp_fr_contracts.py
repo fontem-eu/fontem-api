@@ -46,7 +46,7 @@ def test_the_modifications_are_those_of_the_copy_that_goes_furthest():
     assert contract.restated == 120_000.0
 
 
-def test_holders_are_companies_and_the_rest_is_counted():
+def test_holders_are_companies_and_a_filler_is_kept_as_printed():
     contract = _one(version(holders=[
         holder(COLAS, None), holder(COLAS), holder(EIFFAGE, "Eiffage Route"),
         holder("ESB62652854", None, titulaire_typeIdentifiant="TVA"),
@@ -54,7 +54,7 @@ def test_holders_are_companies_and_the_rest_is_counted():
     assert [(h.siren, h.vat) for h in contract.holders] == [
         ("329338883", None), ("398762211", None), (None, "ESB62652854")]
     assert contract.holders[0].name == "Colas France (Agence Nord)"
-    assert contract.unidentified_holders == 1
+    assert contract.unnamed == [("00001", "fr.supplier_filler_number")]
 
 
 @pytest.mark.parametrize("over,flag,counted", [

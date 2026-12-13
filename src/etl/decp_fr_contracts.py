@@ -63,7 +63,8 @@ class Contract:  # pylint: disable=too-many-instance-attributes  # a value recor
     anomaly: str | None
     notified: dt.date | None
     holders: list[Holder]
-    unidentified_holders: int
+    #: What stands in a holder's place, and why it names nobody.
+    unnamed: list[tuple[str, str]]
     modifications: list[Modification] = field(default_factory=list)
     procedure: str | None = None
     repeats_a_ceiling: bool = False
@@ -120,22 +121,23 @@ def holder_of(raw: dict[str, Any]) -> Holder | None:
                   v.text(raw.get("titulaire_departement_code")))
 
 
-def _holders(versions: Iterable[Version]) -> tuple[list[Holder], int]:
-    """Every company that held the contract, its fullest row once; and how
-    many holders no id identifies."""
+def _holders(versions: Iterable[Version]) -> tuple[list[Holder], list[tuple[str, str]]]:
+    """Every company that held the contract, its fullest row once; and what
+    the register prints where it names none."""
     found: dict[str, Holder] = {}
-    unidentified = set()
+    unnamed = set()
     for version in versions:
         for raw in version.holders:
             holder = holder_of(raw)
             if holder is None:
-                unidentified.add(str(raw.get("titulaire_id")))
+                if reason := v.unnamed_supplier(raw.get("titulaire_id")):
+                    unnamed.add((v.text(raw["titulaire_id"]), reason))
                 continue
             key = holder.siren or holder.vat or ""
             known = found.get(key)
             if known is None or (known.name is None and holder.name):
                 found[key] = holder
-    return [found[k] for k in sorted(found)], len(unidentified)
+    return [found[k] for k in sorted(found)], sorted(unnamed)
 
 
 def _modifications(group: list[Chain]) -> list[Modification]:
@@ -160,7 +162,7 @@ def assemble(group: list[Chain]) -> Contract:
     amounts = Counter(round(float(a.row["montant"]), 2) for a in ranked
                       if v.number(a.row.get("montant")) is not None)
     anomalies = {a.row.get("montant_anomalie") for a in ranked}
-    holders, unidentified = _holders(x for c in group for x in c.versions)
+    holders, unnamed = _holders(x for c in group for x in c.versions)
     title = _best_title(titles)
     return Contract(
         key=min(c.key for c in group), uids=sorted(c.key for c in group),
@@ -169,7 +171,7 @@ def assemble(group: list[Chain]) -> Contract:
         amount=max(amounts, key=lambda a: (amounts[a], a)) if amounts else None,
         anomaly=next((a for a in ("aberrant", "suspect") if a in anomalies), None),
         notified=min((c.date for c in group if c.date and c.date.year >= 2000), default=None),
-        holders=holders, unidentified_holders=unidentified,
+        holders=holders, unnamed=unnamed,
         modifications=_modifications(group))
 
 

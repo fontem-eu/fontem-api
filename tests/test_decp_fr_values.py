@@ -18,6 +18,26 @@ def test_a_siren_is_read_from_a_siret_a_siren_or_a_french_vat(raw, siren):
     assert v.siren_of(raw) == siren
 
 
+@pytest.mark.parametrize("raw", [
+    "3293388838121Z", "32933888381B74", "32933888332933888300031"])
+def test_a_siren_is_read_where_something_else_follows_it(raw):
+    """Its activity code in place of the SIRET's last digits, or the SIRET."""
+    assert v.siren_of(raw) == "329338883"
+
+
+@pytest.mark.parametrize("raw", ["3293388848121Z", "32933888339876221100031", "329338883ABCDEFGH"])
+def test_but_not_where_the_check_fails_or_the_rest_is_anything(raw):
+    assert v.siren_of(raw) is None
+
+
+@pytest.mark.parametrize("raw,why", [
+    ("Donnée protégée", "fr.supplier_protected"), ("00001", "fr.supplier_filler_number"),
+    ("999999999", "fr.supplier_filler_number"), ("00000000000000", "fr.supplier_filler_number"),
+    (None, None), ("12345678Z", None), ("EIFFAGEGAUTHIEMTPS", None)])
+def test_an_id_that_names_nobody_says_why_and_a_strange_number_is_not_passed_on(raw, why):
+    assert v.unnamed_supplier(raw) == why
+
+
 def test_a_siret_that_lost_its_leading_zero():
     assert v.siren_of("5720204600012") == v.siren_of("05720204600012") == "057202046"
 

@@ -89,10 +89,18 @@ def siren_valid(siren: str) -> bool:
     return total % 10 == 0 or siren == _LA_POSTE
 
 
+#: A SIREN with the activity code where the rest of the SIRET belongs
+#: ("330471780" + "8121Z"), or typed before the whole SIRET. Of the 3,009 of
+#: the first kind, 3,008 pass the check; by chance 300 would.
+_SIREN_AND_MORE = re.compile(r"(\d{9})(?:\d{2,4}[A-Z][A-Z0-9]{0,2}|\1\d{5})")
+
+
 def siren_of(raw: Any) -> str | None:
     """The SIREN in a SIRET, a SIREN or a French VAT number; None when the
     value holds none that passes its check."""
     compact = re.sub(r"[\s.\-/]", "", str(raw or "")).upper()
+    if more := _SIREN_AND_MORE.fullmatch(compact):
+        compact = more[1]
     if re.fullmatch(r"FR[A-Z0-9]{2}\d{9}", compact):
         compact = compact[4:]
     if not compact.isdigit():
@@ -110,6 +118,20 @@ def foreign_vat(raw: Any) -> str | None:
     'HORS-UE' ids are the platforms' own numbers, or '00001')."""
     vat = canon_vat(str(raw or ""))
     return vat if vat and not vat.startswith("FR") else None
+
+
+_FILLER_NUMBER = re.compile(r"0*\d{1,2}|(\d)\1{5,}")
+
+
+def unnamed_supplier(raw: Any) -> str | None:
+    """Why an id names no company, as the rule id the contract page words.
+    None for a blank, and for an id we merely can't read: it may be a
+    person's tax number, which is never passed on."""
+    if fold(raw) == "donnee protegee":
+        return "fr.supplier_protected"
+    if _FILLER_NUMBER.fullmatch(re.sub(r"\W", "", str(raw or ""))):
+        return "fr.supplier_filler_number"
+    return None
 
 
 def day(raw: Any, latest: dt.date) -> str | None:
