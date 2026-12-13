@@ -1,5 +1,5 @@
 # ── build: venv + toolchain (C exts) + void42 CA + vendored deps ──────────────
-FROM cgr.void42.internal/chainguard/python:latest-dev@sha256:31e048dfefad236c903030b3027879d53e8ebd8eea07fd0cf8dd259c680cf8bc AS build
+FROM cgr.void42.internal/chainguard/python:latest-dev@sha256:9f3eeab5c129c622d950187d7f97fb0b7091d5fa046723d5c1001709b0811b38 AS build
 USER root
 ENV PIP_INDEX_URL=https://nexus.void42.internal/repository/pypi-proxy/simple/ \
     PIP_TRUSTED_HOST=nexus.void42.internal
@@ -41,7 +41,7 @@ RUN core="$(python -c 'import importlib.util as u; print(u.find_spec("edgar").su
 RUN pip uninstall -y pip
 
 # ── runtime: distroless; app runs from /app via `python -m src.api.run` ───────
-FROM cgr.void42.internal/chainguard/python:latest@sha256:1b04591af5f86d2919b4b065c74d34ad17f95d2fbc1d427a00d3716a9b2c1741
+FROM cgr.void42.internal/chainguard/python:latest@sha256:ea8da0eebd0c6105286dfb7e69897f8df87cb49308dfa906ef44600b3dbe5e1f
 WORKDIR /app
 COPY --from=build /venv /venv
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
