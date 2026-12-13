@@ -735,6 +735,24 @@ ASSERTIONS: list[Assertion] = [
         "in France (a financier of leased aircraft), each looked at and real.",
     ),
     Assertion(
+        "grain.one_company_a_node", GRAIN,
+        "A French company's VAT number and register number are the same company's",
+        WARN, "cypher",
+        # A French VAT number is FR, a key, and the register number; the key
+        # tells another company's number from a mistyped one (38 of those).
+        "MATCH (c:Company) WHERE c.country = 'FRA' AND c.registered_as IS NOT NULL "
+        "AND c.vat =~ 'FR[0-9]{11}' "
+        "WITH c, left(replace(replace(c.registered_as, ' ', ''), '.', ''), 9) AS number, "
+        "right(c.vat, 9) AS in_vat, toInteger(substring(c.vat, 2, 2)) AS key "
+        "WHERE number <> in_vat AND (12 + 3 * (toInteger(in_vat) % 97)) % 97 = key "
+        "RETURN count(c) AS violations, collect(c.name)[0] AS detail",
+        zero_with_detail("nodes that hold two companies"),
+        "13 on 2026-12-13, with 96 contracts: Amarante, the security firm that trains EU staff, "
+        "and a dissolved Amarante near Lille. A TED supplier is matched by name and country to "
+        "the company with the LEI even where its VAT number is another's, and that number is "
+        "then written on the node. Found because someone was in office at a company struck off.",
+    ),
+    Assertion(
         "golden.boards_everyone_knows", GOLDEN,
         "Well-known chairs are on their companies' boards (4 of 5)", BLOCK, "cypher",
         "UNWIND [['775670417', 'ARNAULT'], ['582110987', 'ARNAULT'], ['542107651', 'CLAMADIEU'], "
@@ -2944,16 +2962,14 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "linguistics.embedding_sink_lag", LINGUISTICS,
-        "Embedding sink lag below 30M events", WARN, "sql",
+        "Embedding sink lag below 5M events", WARN, "sql",
         "SELECT (SELECT max(seq) FROM events.entity_events) - "
         "coalesce((SELECT last_seq FROM events.consumer_offsets "
-        "WHERE consumer_name = 'embedding_sink_b'), 0) AS lag",
-        le_threshold("lag", 30_000_000, "embedding sink lag"),
-        "embedding_sink_b trails max(seq) by 10-22M right now because "
-        "the TED historical backfill flooded the event log — hence the "
-        "deliberately generous 30M ceiling (WARN only). Once the "
-        "backfill drains, tighten this to ~1M so ordinary sink stalls "
-        "become visible again.",
+        "WHERE consumer_name = 'embedding_sink'), 0) AS lag",
+        le_threshold("lag", 5_000_000, "embedding sink lag"),
+        "What it has not read is not searchable yet. A whole register's first load (France's "
+        "DECP, 2026-12-12) put it 4M behind for half a day; more means it stands still. The "
+        "check watched a consumer that was gone, embedding_sink_b, and so always failed.",
     ),
     # ── Consolidator resolution (live service probes) ─────────────────
     # BLOCK: these test /resolve correctness, not data coverage — they

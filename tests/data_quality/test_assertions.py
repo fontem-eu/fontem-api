@@ -728,13 +728,11 @@ def test_linguistics_floor_and_encoder_evaluators():
     assert not ok and "distinct encoder_ids=2 (limit 1)" == obs
 
 
-def test_embedding_sink_lag_evaluator_generous_ceiling():
+def test_embedding_sink_lag_evaluator():
     lag = by_id()["linguistics.embedding_sink_lag"]
-    # 10-22M is the current backfill-flood reality: must WARN-pass.
-    assert lag.evaluate({"lag": 22_000_000})[0] is True
-    assert lag.evaluate({"lag": 30_000_001})[0] is False
-    # the ceiling is documented as temporary
-    assert "tighten" in lag.rationale.lower()
+    # A register's first load puts it 4M behind; that passes, a stall does not.
+    assert lag.evaluate({"lag": 4_000_000})[0] is True
+    assert lag.evaluate({"lag": 6_000_000})[0] is False
 
 
 def test_resolution_assertions_present_and_blocking():
