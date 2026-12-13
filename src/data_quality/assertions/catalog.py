@@ -739,6 +739,20 @@ ASSERTIONS: list[Assertion] = [
         "in France (a financier of leased aircraft), each looked at and real.",
     ),
     Assertion(
+        "values.other_procedure_flags_nothing", VALUES,
+        "An 'other' procedure is not called 'No call for bids' (1 in 16 recent contracts)",
+        BLOCK, "cypher",
+        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'a' "
+        "AND c.procedure_type IN ['oth-single', 'oth-mult', 'unpublished'] "
+        "AND (c.is_no_call IS NOT NULL OR c.is_non_open IS NOT NULL) "
+        "RETURN count(c) AS violations",
+        zero_violations("flags on a procedure that says nothing"),
+        "eForms' 'other single-stage procedure' does not say whether there was a call, and "
+        "the page said in red that there was none; of 102 such awards whose procedure "
+        "France's register states, 85 had one. event-schemas 0.37.1 leaves the flags unknown. "
+        "Non-zero: a store built with an older one, or a path around contract_red_flags.",
+    ),
+    Assertion(
         "grain.one_company_a_node", GRAIN,
         "A French company's VAT number and register number are the same company's",
         WARN, "cypher",
