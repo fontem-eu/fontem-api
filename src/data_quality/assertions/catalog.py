@@ -397,6 +397,10 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # the source still answers with what was pinned.
     "etl-ucdp-conflicts": 840,
     "etl-cow-territorial-changes": 840,
+    # Every three hours; a run with nothing new still succeeds. The weekly job
+    # looks for the law recent procedures have produced since.
+    "etl-eu-parliament": 24,
+    "etl-eu-parliament-procedures": 192,
     # Monthly (on the 3rd) Scoreboard fetch; a run whose table is unchanged
     # still succeeds, so this watches the job, the counts above the data.
     "etl-rrf-recipients": 840,
@@ -3346,6 +3350,42 @@ ASSERTIONS: list[Assertion] = [
         "UCDP releases a year's data the June after it ends, so the newest year "
         "is one year back from June and two before it. Three means a release "
         "was missed, by UCDP or by the monthly job.",
+    ),
+
+    # ---- European Parliament plenary (load_eu_parliament) -------------------
+    # Violation counts, so an environment that has not loaded it passes.
+    Assertion(
+        "values.parliament_vote_lists_match_counts", VALUES,
+        "Each roll call names as many voters a side as its official count", BLOCK,
+        "cypher",
+        "MATCH (v:ParliamentVote) RETURN count(v) AS total, count(CASE WHEN "
+        "  size(coalesce(v.voters_for, [])) <> v.votes_for "
+        "  OR size(coalesce(v.voters_against, [])) <> v.votes_against "
+        "  OR size(coalesce(v.voters_abstention, [])) <> v.votes_abstention "
+        "THEN 1 END) AS violations",
+        zero_violations("roll calls whose lists and counts differ", "total"),
+        "The count and the names come from the same record. A difference would "
+        "put a member on the wrong side of a vote, or leave them out of it.",
+    ),
+    Assertion(
+        "refs.speech_speaker_known", REFS,
+        "Every speech is linked to a politician the graph knows", BLOCK, "cypher",
+        "MATCH (s:Speech) WHERE NOT EXISTS { (s)-[:SPOKEN_BY]->(p:Politician) "
+        "WHERE p._stub IS NULL } RETURN count(s) AS violations",
+        zero_violations("speeches without a known speaker"),
+        "A sitting's people are emitted with its speeches. A placeholder here "
+        "means someone the loader could not describe, and words with no name.",
+    ),
+    Assertion(
+        "golden.parliament_vaw_directive", GOLDEN,
+        "Procedure 2022/0066(COD) links to directive 32024L1385", BLOCK, "cypher",
+        "MATCH (p:LegislativeProcedure {process_id: '2022-0066'}) "
+        "WHERE EXISTS { (:LegalAct {celex: '32024L1385'}) } AND NOT EXISTS { "
+        "(p)-[:PRODUCED]->(:LegalAct {celex: '32024L1385'}) } "
+        "RETURN count(p) AS violations",
+        zero_violations("procedures missing the directive they produced"),
+        "The directive on violence against women. A miss means the join from "
+        "debates to the law broke: the dossier's number, or CELLAR's answer.",
     ),
 
     # ---- Territorial changes (COW Territorial Change v6, --source cow) -----

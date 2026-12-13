@@ -1,0 +1,42 @@
+{{- /*
+  European Parliament plenary: debates, speeches and roll-call votes
+  (src/etl/load_eu_parliament.py).
+
+  etl-eu-parliament loads the sittings that are missing or revised, every
+  three hours. With nothing new that is a handful of requests. The first run
+  finds everything missing and loads the archive since July 2021, some 290
+  sittings at a request every two seconds, hence the long deadline; a run cut
+  short resumes at the next sitting.
+
+  etl-eu-parliament-procedures emits recent procedures again, weekly: the
+  law a procedure produces is published months after the vote.
+
+  Gated on .Values.parliament.enabled, with its own image pin: switch it on
+  in an environment only once that environment's Neo4j sink renders
+  UpsertSpeech and its constraints exist
+  (fontem-neo4j-sink migrations/parliament_constraints_2026_12.py). The sink
+  skips event types it does not know and moves its offset past them.
+*/}}
+{{- $parliament := default (dict) .Values.parliament }}
+{{- if $parliament.enabled }}
+{{- range $job := list
+      (dict "name" "etl-eu-parliament" "args" (list) "schedule" "25 */3 * * *" "deadline" 21600)
+      (dict "name" "etl-eu-parliament-procedures" "args" (list "--refresh-procedures") "schedule" "50 3 * * 0" "deadline" 3600) }}
+---
+{{ include "edgar-gmr-etl.cronjob" (dict
+      "name"             $job.name
+      "schedule"         $job.schedule
+      "module"           "src.etl.load_eu_parliament"
+      "args"             $job.args
+      "version"          $parliament.version
+      "deadlineSeconds"  $job.deadline
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "2Gi"
+      "extraEnv"         (list (dict "name" "PARLIAMENT_DATA_DIR" "value" "/edgar-data/parliament"))
+      "needsEdgarDataRW" true
+      "Values"           $.Values
+      "Release"          $.Release) }}
+{{- end }}
+{{- end }}

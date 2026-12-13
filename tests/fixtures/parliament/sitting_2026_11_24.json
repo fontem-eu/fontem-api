@@ -1,0 +1,517 @@
+{
+ "sitting": {
+  "speeches": [
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106165908",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T18:18:36.815+01:00",
+    "activity_id": "MTG-PL-2026-11-24-OTH-2017106165908",
+    "activity_label": {
+     "fr": "Maintien des sanctions contre la Russie dans le domaine du sport international (débat)",
+     "en": "Continuation of sanctions on Russia in international sports (debate)"
+    },
+    "activity_start_date": "2026-11-24T18:17:25.68+01:00",
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE_SPEECH",
+    "had_participation": {
+     "id": "eli/dl/participation/MTG-PL-2026-11-24-OTH-2017106165908-197589",
+     "type": "Participation",
+     "had_participant_person": [
+      "person/197589"
+     ],
+     "participation_in_name_of": "org/RENEW",
+     "participation_role": "def/ep-roles/SPEAKER"
+    },
+    "recorded_in_a_realization_of": [
+     {
+      "id": "eli/dl/doc/CRE-10-2026-11-24-OTH-2017106165908",
+      "type": "WorkSubdivision",
+      "is_part_of": "eli/dl/doc/CRE-10-2026-11-24-ITM-016",
+      "number": "2-0451-0000",
+      "type_subdivision": "http://publications.europa.eu/resource/authority/subdivision/OTH",
+      "identifier": "CRE-10-2026-11-24-OTH-2017106165908",
+      "notation_speechId": "2017106165908",
+      "numbering": 432,
+      "originalLanguage": [
+       "http://publications.europa.eu/resource/authority/language/FRA"
+      ],
+      "api:xmlFragment": {
+       "en": "<oralStatements><speech endTime=\"2026-11-24T18:18:36.815\" startTime=\"2026-11-24T18:17:25.68\" xml:lang=\"fr-t-en-mtec\"><from xml:lang=\"fr-t-en-mtec\" xml:space=\"preserve\"><person refersTo=\"epdata:person/197589\">Laurence Farreng</person>, <role refersTo=\"\">on behalf of the Group Renew</role>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:17:25.68+01:00\" type=\"startEvent\"/>Madam President, Commissioner, ladies and gentlemen, sport is political. A few months ago in this Chamber, we had almost unanimously, with a few exceptions as we have seen just now, condemned the reinstatement of Russian athletes under the Russian flag at the last Paralympic Games in Milan-Cortina.<recordedTime time=\"2026-11-24T18:17:43.65+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:17:43.65+01:00\" type=\"startEvent\"/>Since then, it's worse: the International Olympic Committee has lifted the suspension of the Russian Olympic Committee and reintegrated Russian athletes under their own banner. This means Russian flags in sports competitions, it is simply unacceptable.<recordedTime time=\"2026-11-24T18:18:01+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:18:01+01:00\" type=\"startEvent\"/>In this context of abuses by our international sports organisations, thank you, Commissioner, for whistling a stop to this great thing by calling for a halt to the participation of Russian athletes in competitions organised in the European Union for as long as the Russian war of aggression in Ukraine lasts.<recordedTime time=\"2026-11-24T18:18:22.24+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:18:22.24+01:00\" type=\"startEvent\"/>I hope that the Member States will play the game, following Finland, which has introduced visa restrictions for Russian athletes. When you represent a country, which you compete under a flag, you have to accept the consequences.<recordedTime time=\"2026-11-24T18:18:35.06+01:00\" type=\"endEvent\"/></p></blockContainer></speech></oralStatements>",
+       "fr": "<oralStatements><speech endTime=\"2026-11-24T18:18:36.815\" startTime=\"2026-11-24T18:17:25.68\" xml:lang=\"fr\"><from xml:lang=\"fr\" xml:space=\"preserve\"><person refersTo=\"epdata:person/197589\">Laurence Farreng</person>, <role refersTo=\"\">au nom du groupe <organization refersTo=\"epdata:org/7035\">Renew</organization></role>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:17:25.68+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T18:17:25.68+01:00\">Madame</time> <time time=\"2026-11-24T18:17:25.9+01:00\">la</time> <time time=\"2026-11-24T18:17:26.02+01:00\">Présidente,</time> <time time=\"2026-11-24T18:17:27.83+01:00\">Monsieur</time> <time time=\"2026-11-24T18:17:28.1+01:00\">le</time> <time time=\"2026-11-24T18:17:28.16+01:00\">Commissaire,</time> <time time=\"2026-11-24T18:17:28.79+01:00\">chers</time> <time time=\"2026-11-24T18:17:29.06+01:00\">collègues,</time> <time time=\"2026-11-24T18:17:29.97+01:00\">le</time> <time time=\"2026-11-24T18:17:30.04+01:00\">sport</time> <time time=\"2026-11-24T18:17:30.6+01:00\">est</time> <time time=\"2026-11-24T18:17:30.85+01:00\">politique.</time> <time time=\"2026-11-24T18:17:32.24+01:00\">Il</time> <time time=\"2026-11-24T18:17:32.37+01:00\">y</time> <time time=\"2026-11-24T18:17:32.45+01:00\">a</time> <time time=\"2026-11-24T18:17:32.48+01:00\">quelques</time> <time time=\"2026-11-24T18:17:32.82+01:00\">mois</time> <time time=\"2026-11-24T18:17:33.02+01:00\">dans</time> <time time=\"2026-11-24T18:17:33.15+01:00\">cet</time> <time time=\"2026-11-24T18:17:33.37+01:00\">hémicycle,</time> <time time=\"2026-11-24T18:17:34.11+01:00\">nous</time> <time time=\"2026-11-24T18:17:34.27+01:00\">avions</time> <time time=\"2026-11-24T18:17:34.69+01:00\">quasi</time> <time time=\"2026-11-24T18:17:35.53+01:00\">unanimement,</time> <time time=\"2026-11-24T18:17:36.87+01:00\">à</time> <time time=\"2026-11-24T18:17:36.9+01:00\">quelques</time> <time time=\"2026-11-24T18:17:37.29+01:00\">exceptions</time> <time time=\"2026-11-24T18:17:37.82+01:00\">près</time> <time time=\"2026-11-24T18:17:38+01:00\">on</time> <time time=\"2026-11-24T18:17:38.06+01:00\">l'a</time> <time time=\"2026-11-24T18:17:38.12+01:00\">vu</time> <time time=\"2026-11-24T18:17:38.37+01:00\">à</time> <time time=\"2026-11-24T18:17:38.44+01:00\">l'instant,</time> <time time=\"2026-11-24T18:17:39.26+01:00\">condamné</time> <time time=\"2026-11-24T18:17:39.68+01:00\">la</time> <time time=\"2026-11-24T18:17:39.89+01:00\">réintégration</time> <time time=\"2026-11-24T18:17:40.61+01:00\">d'athlètes</time> <time time=\"2026-11-24T18:17:41.06+01:00\">russes</time> <time time=\"2026-11-24T18:17:41.36+01:00\">sous</time> <time time=\"2026-11-24T18:17:41.48+01:00\">drapeau</time> <time time=\"2026-11-24T18:17:41.87+01:00\">russe</time> <time time=\"2026-11-24T18:17:42.12+01:00\">lors</time> <time time=\"2026-11-24T18:17:42.26+01:00\">des</time> <time time=\"2026-11-24T18:17:42.4+01:00\">derniers</time> <time time=\"2026-11-24T18:17:42.83+01:00\">Jeux</time> <time time=\"2026-11-24T18:17:43.02+01:00\">paralympiques</time> <time time=\"2026-11-24T18:17:43.59+01:00\">de</time> <time time=\"2026-11-24T18:17:43.65+01:00\">Milan-Cortina.</time><recordedTime time=\"2026-11-24T18:17:43.65+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:17:43.65+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T18:17:43.65+01:00\">Depuis,</time> <time time=\"2026-11-24T18:17:45.96+01:00\">c'est</time> <time time=\"2026-11-24T18:17:46.16+01:00\">pire:</time> <time time=\"2026-11-24T18:17:46.89+01:00\">le</time> <time time=\"2026-11-24T18:17:47+01:00\">Comité</time> <time time=\"2026-11-24T18:17:47.72+01:00\">international</time> <time time=\"2026-11-24T18:17:48.44+01:00\">olympique</time> <time time=\"2026-11-24T18:17:49.08+01:00\">a</time> <time time=\"2026-11-24T18:17:49.16+01:00\">levé</time> <time time=\"2026-11-24T18:17:49.42+01:00\">la</time> <time time=\"2026-11-24T18:17:49.5+01:00\">suspension</time> <time time=\"2026-11-24T18:17:50.11+01:00\">du</time> <time time=\"2026-11-24T18:17:50.19+01:00\">Comité</time> <time time=\"2026-11-24T18:17:50.66+01:00\">olympique</time> <time time=\"2026-11-24T18:17:51.3+01:00\">russe</time> <time time=\"2026-11-24T18:17:52.15+01:00\">et</time> <time time=\"2026-11-24T18:17:52.29+01:00\">réintégré</time> <time time=\"2026-11-24T18:17:53.24+01:00\">les</time> <time time=\"2026-11-24T18:17:53.31+01:00\">athlètes</time> <time time=\"2026-11-24T18:17:53.73+01:00\">russes</time> <time time=\"2026-11-24T18:17:53.95+01:00\">sous</time> <time time=\"2026-11-24T18:17:54.19+01:00\">leur</time> <time time=\"2026-11-24T18:17:54.36+01:00\">propre</time> <time time=\"2026-11-24T18:17:54.71+01:00\">bannière.</time> <time time=\"2026-11-24T18:17:55.97+01:00\">Cela</time> <time time=\"2026-11-24T18:17:56.59+01:00\">veut</time> <time time=\"2026-11-24T18:17:56.99+01:00\">dire</time> <time time=\"2026-11-24T18:17:57.24+01:00\">des</time> <time time=\"2026-11-24T18:17:57.38+01:00\">drapeaux</time> <time time=\"2026-11-24T18:17:57.83+01:00\">russes</time> <time time=\"2026-11-24T18:17:58.28+01:00\">dans</time> <time time=\"2026-11-24T18:17:58.51+01:00\">les</time> <time time=\"2026-11-24T18:17:58.71+01:00\">compétitions</time> <time time=\"2026-11-24T18:17:59.42+01:00\">sportives,</time> <time time=\"2026-11-24T18:17:59.92+01:00\">c'est</time> <time time=\"2026-11-24T18:18:00.05+01:00\">tout</time> <time time=\"2026-11-24T18:18:00.22+01:00\">simplement</time> <time time=\"2026-11-24T18:18:01+01:00\">inacceptable.</time><recordedTime time=\"2026-11-24T18:18:01+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:18:01+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T18:18:01+01:00\">Dans</time> <time time=\"2026-11-24T18:18:02.63+01:00\">ce</time> <time time=\"2026-11-24T18:18:02.8+01:00\">contexte</time> <time time=\"2026-11-24T18:18:03.37+01:00\">de</time> <time time=\"2026-11-24T18:18:03.59+01:00\">dérives</time> <time time=\"2026-11-24T18:18:03.95+01:00\">de</time> <time time=\"2026-11-24T18:18:04.02+01:00\">nos</time> <time time=\"2026-11-24T18:18:04.24+01:00\">organisations</time> <time time=\"2026-11-24T18:18:04.92+01:00\">sportives</time> <time time=\"2026-11-24T18:18:05.43+01:00\">internationales,</time> <time time=\"2026-11-24T18:18:06.7+01:00\">merci</time> <time time=\"2026-11-24T18:18:07.57+01:00\">Monsieur</time> <time time=\"2026-11-24T18:18:08.06+01:00\">le</time> <time time=\"2026-11-24T18:18:08.12+01:00\">Commissaire</time> <time time=\"2026-11-24T18:18:09.06+01:00\">de</time> <time time=\"2026-11-24T18:18:09.19+01:00\">siffler</time> <time time=\"2026-11-24T18:18:10.06+01:00\">un</time> <time time=\"2026-11-24T18:18:10.19+01:00\">coup</time> <time time=\"2026-11-24T18:18:10.35+01:00\">d'arrêt</time> <time time=\"2026-11-24T18:18:10.94+01:00\">à</time> <time time=\"2026-11-24T18:18:11.08+01:00\">ce</time> <time time=\"2026-11-24T18:18:11.22+01:00\">grand</time> <time time=\"2026-11-24T18:18:11.43+01:00\">n'importe</time> <time time=\"2026-11-24T18:18:11.87+01:00\">quoi</time> <time time=\"2026-11-24T18:18:12.62+01:00\">en</time> <time time=\"2026-11-24T18:18:12.71+01:00\">demandant</time> <time time=\"2026-11-24T18:18:13.34+01:00\">l'arrêt</time> <time time=\"2026-11-24T18:18:13.7+01:00\">de</time> <time time=\"2026-11-24T18:18:13.76+01:00\">la</time> <time time=\"2026-11-24T18:18:13.87+01:00\">participation</time> <time time=\"2026-11-24T18:18:14.7+01:00\">des</time> <time time=\"2026-11-24T18:18:14.78+01:00\">athlètes</time> <time time=\"2026-11-24T18:18:15.02+01:00\">russes</time> <time time=\"2026-11-24T18:18:15.63+01:00\">aux</time> <time time=\"2026-11-24T18:18:15.7+01:00\">compétitions</time> <time time=\"2026-11-24T18:18:16.28+01:00\">organisées</time> <time time=\"2026-11-24T18:18:16.78+01:00\">dans</time> <time time=\"2026-11-24T18:18:16.94+01:00\">l'Union</time> <time time=\"2026-11-24T18:18:17.27+01:00\">européenne</time> <time time=\"2026-11-24T18:18:18.16+01:00\">tant</time> <time time=\"2026-11-24T18:18:18.37+01:00\">que</time> <time time=\"2026-11-24T18:18:18.51+01:00\">durera</time> <time time=\"2026-11-24T18:18:19.09+01:00\">la</time> <time time=\"2026-11-24T18:18:19.21+01:00\">guerre</time> <time time=\"2026-11-24T18:18:19.42+01:00\">d'agression</time> <time time=\"2026-11-24T18:18:20.74+01:00\">russe</time> <time time=\"2026-11-24T18:18:21.52+01:00\">en</time> <time time=\"2026-11-24T18:18:22.24+01:00\">Ukraine.</time><recordedTime time=\"2026-11-24T18:18:22.24+01:00\" type=\"endEvent\"/></p><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T18:18:22.24+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T18:18:22.24+01:00\">J'espère</time> <time time=\"2026-11-24T18:18:22.83+01:00\">que</time> <time time=\"2026-11-24T18:18:23.03+01:00\">les</time> <time time=\"2026-11-24T18:18:23.21+01:00\">États</time> <time time=\"2026-11-24T18:18:23.64+01:00\">membres</time> <time time=\"2026-11-24T18:18:24.15+01:00\">joueront</time> <time time=\"2026-11-24T18:18:24.49+01:00\">le</time> <time time=\"2026-11-24T18:18:24.55+01:00\">jeu,</time> <time time=\"2026-11-24T18:18:24.86+01:00\">à</time> <time time=\"2026-11-24T18:18:24.96+01:00\">la</time> <time time=\"2026-11-24T18:18:25.04+01:00\">suite</time> <time time=\"2026-11-24T18:18:25.28+01:00\">de</time> <time time=\"2026-11-24T18:18:25.38+01:00\">la</time> <time time=\"2026-11-24T18:18:25.49+01:00\">Finlande</time> <time time=\"2026-11-24T18:18:25.92+01:00\">qui</time> <time time=\"2026-11-24T18:18:26.1+01:00\">a</time> <time time=\"2026-11-24T18:18:26.14+01:00\">mis</time> <time time=\"2026-11-24T18:18:26.25+01:00\">en</time> <time time=\"2026-11-24T18:18:26.35+01:00\">place</time> <time time=\"2026-11-24T18:18:26.68+01:00\">des</time> <time time=\"2026-11-24T18:18:26.8+01:00\">restrictions</time> <time time=\"2026-11-24T18:18:27.4+01:00\">de</time> <time time=\"2026-11-24T18:18:27.55+01:00\">visas</time> <time time=\"2026-11-24T18:18:28.09+01:00\">pour</time> <time time=\"2026-11-24T18:18:28.24+01:00\">les</time> <time time=\"2026-11-24T18:18:28.38+01:00\">athlètes</time> <time time=\"2026-11-24T18:18:28.73+01:00\">russes.</time> <time time=\"2026-11-24T18:18:29.65+01:00\">Quand</time> <time time=\"2026-11-24T18:18:29.87+01:00\">on</time> <time time=\"2026-11-24T18:18:30.03+01:00\">représente</time> <time time=\"2026-11-24T18:18:30.55+01:00\">un</time> <time time=\"2026-11-24T18:18:30.64+01:00\">pays,</time> <time time=\"2026-11-24T18:18:31.36+01:00\">qu'on</time> <time time=\"2026-11-24T18:18:31.54+01:00\">concourt</time> <time time=\"2026-11-24T18:18:32.03+01:00\">sous</time> <time time=\"2026-11-24T18:18:32.26+01:00\">un</time> <time time=\"2026-11-24T18:18:32.54+01:00\">drapeau,</time> <time time=\"2026-11-24T18:18:33.11+01:00\">on</time> <time time=\"2026-11-24T18:18:33.17+01:00\">doit</time> <time time=\"2026-11-24T18:18:33.33+01:00\">en</time> <time time=\"2026-11-24T18:18:33.44+01:00\">accepter</time> <time time=\"2026-11-24T18:18:34.44+01:00\">les</time> <time time=\"2026-11-24T18:18:35.06+01:00\">conséquences.</time><recordedTime time=\"2026-11-24T18:18:35.06+01:00\" type=\"endEvent\"/></p></blockContainer></speech></oralStatements>"
+      }
+     }
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-16"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106130019",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T12:03:23.487+01:00",
+    "activity_id": "MTG-PL-2026-11-24-OTH-2017106130019",
+    "activity_label": {
+     "fr": "Heure des votes",
+     "en": "Voting time"
+    },
+    "activity_start_date": "2026-11-24T12:03:19.524+01:00",
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE_SPEECH",
+    "had_participation": {
+     "id": "eli/dl/participation/MTG-PL-2026-11-24-OTH-2017106130019-125042",
+     "type": "Participation",
+     "had_participant_person": [
+      "person/125042"
+     ],
+     "participation_role": "def/ep-roles/SPEAKER"
+    },
+    "recorded_in_a_realization_of": [
+     {
+      "id": "eli/dl/doc/CRE-10-2026-11-24-OTH-2017106130019",
+      "type": "WorkSubdivision",
+      "is_part_of": "eli/dl/doc/CRE-10-2026-11-24-ITM-006",
+      "number": "2-0153-0000",
+      "type_subdivision": "http://publications.europa.eu/resource/authority/subdivision/OTH",
+      "identifier": "CRE-10-2026-11-24-OTH-2017106130019",
+      "notation_speechId": "2017106130019",
+      "numbering": 154,
+      "originalLanguage": [
+       "http://publications.europa.eu/resource/authority/language/ENG"
+      ],
+      "api:xmlFragment": {
+       "de": "<oralStatements><speech endTime=\"2026-11-24T12:03:23.487\" startTime=\"2026-11-24T12:03:19.524\" xml:lang=\"en-t-de-mtec\"><from xml:lang=\"en-t-de-mtec\"><person refersTo=\"epdata:person/125042\">President</person>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T12:03:19.564+01:00\" type=\"startEvent\"/>Nach der Tagesordnung folgt die Abstimmung.<recordedTime time=\"2026-11-24T12:03:22.554+01:00\" type=\"endEvent\"/></p></blockContainer></speech></oralStatements>",
+       "en": "<oralStatements><speech endTime=\"2026-11-24T12:03:23.487\" startTime=\"2026-11-24T12:03:19.524\" xml:lang=\"en\"><from xml:lang=\"en\"><person refersTo=\"epdata:person/125042\">President</person>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T12:03:19.564+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T12:03:19.564+01:00\">The</time> <time time=\"2026-11-24T12:03:21.904+01:00\">next</time> <time time=\"2026-11-24T12:03:22.084+01:00\">item</time> <time time=\"2026-11-24T12:03:22.344+01:00\">is</time> <time time=\"2026-11-24T12:03:22.464+01:00\">the</time> <time time=\"2026-11-24T12:03:22.554+01:00\">vote.</time><recordedTime time=\"2026-11-24T12:03:22.554+01:00\" type=\"endEvent\"/></p></blockContainer></speech></oralStatements>"
+      }
+     }
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-6"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106054291",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T09:33:14.624+01:00",
+    "activity_id": "MTG-PL-2026-11-24-OTH-2017106054291",
+    "activity_label": {
+     "fr": "Rétablissement de l’état de droit et des valeurs fondamentales de l’Union en Hongrie (à la suite des élections législatives de 2026) (débat)",
+     "en": "Restoration of the rule of law and fundamental values of the Union in Hungary (following the 2026 parliamentary elections) (debate)"
+    },
+    "activity_start_date": "2026-11-24T09:32:34.224+01:00",
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE_SPEECH",
+    "had_participation": {
+     "id": "eli/dl/participation/MTG-PL-2026-11-24-OTH-2017106054291-280663",
+     "type": "Participation",
+     "had_participant_person": [
+      "person/280663"
+     ],
+     "participation_role": "def/ep-roles/SPEAKER"
+    },
+    "recorded_in_a_realization_of": [
+     {
+      "id": "eli/dl/doc/CRE-10-2026-11-24-OTH-2017106054291",
+      "type": "WorkSubdivision",
+      "is_part_of": "eli/dl/doc/CRE-10-2026-11-24-ITM-003",
+      "number": "2-0020-0000",
+      "type_subdivision": "http://publications.europa.eu/resource/authority/subdivision/OTH",
+      "identifier": "CRE-10-2026-11-24-OTH-2017106054291",
+      "notation_speechId": "2017106054291",
+      "numbering": 16,
+      "originalLanguage": [
+       "http://publications.europa.eu/resource/authority/language/HUN"
+      ],
+      "api:xmlFragment": {
+       "de": "<oralStatements><question endTime=\"2026-11-24T09:33:14.624\" startTime=\"2026-11-24T09:32:34.224\" xml:lang=\"hu-t-de-mtec\"><from xml:lang=\"hu-t-de-mtec\" xml:space=\"preserve\"><person refersTo=\"epdata:person/280663\">Balázs Orbán</person> (<organization refersTo=\"epdata:org/7150\">PfE</organization>), <process refersTo=\"\">Blaue Karte Frage</process>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T09:32:35.684+01:00\" type=\"startEvent\"/>Sehr geehrter Herr Abgeordneter, Ich möchte Ihnen zwei kurze Fragen stellen. Auf der einen Seite, wann werden Sie sich im Namen der europäischen Elite dafür entschuldigen, dass Sie Ungarn 16 Jahre lang fälschlicherweise der Diktatur beschuldigt haben? Meine andere Frage wäre, warum reden Sie nicht über die Dinge, von denen jeder weiß, was in Ungarn im Namen der Wiederherstellung der Demokratie passiert? Sie verbieten Politikern, für Wahlen zu kandidieren, schließen Institutionen, sperren ein, sprechen über Medienfreiheit und kontrollieren die Medien in Facebook-Posts. Was ist das für eine Freiheit? Ich frage.<recordedTime time=\"2026-11-24T09:33:12.194+01:00\" type=\"endEvent\"/></p></blockContainer></question></oralStatements>",
+       "en": "<oralStatements><question endTime=\"2026-11-24T09:33:14.624\" startTime=\"2026-11-24T09:32:34.224\" xml:lang=\"hu-t-en-mtec\"><from xml:lang=\"hu-t-en-mtec\" xml:space=\"preserve\"><person refersTo=\"epdata:person/280663\">Balázs Orbán</person> (<organization refersTo=\"epdata:org/7150\">PfE</organization>), <process refersTo=\"\">blue card question</process>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T09:32:35.684+01:00\" type=\"startEvent\"/>Honourable Member, I'd like to ask you two short questions. On the one hand, when will you apologize on behalf of the European elite for falsely accusing Hungary of dictatorship for 16 years? My other question would be, why don't you talk about the things that everyone knows what's happening in Hungary in the name of restoring democracy? They ban politicians from running for election, close institutions, imprison, talk about media freedom, and control the media in Facebook posts. What kind of freedom is this? I ask.<recordedTime time=\"2026-11-24T09:33:12.194+01:00\" type=\"endEvent\"/></p></blockContainer></question></oralStatements>",
+       "hu": "<oralStatements><question endTime=\"2026-11-24T09:33:14.624\" startTime=\"2026-11-24T09:32:34.224\" xml:lang=\"hu\"><from xml:lang=\"hu\" xml:space=\"preserve\"><person refersTo=\"epdata:person/280663\">Balázs Orbán</person> (<organization refersTo=\"epdata:org/7150\">PfE</organization>), <process refersTo=\"\">kékkártyás kérdés</process>.</from><blockContainer><p xml:space=\"preserve\"><recordedTime time=\"2026-11-24T09:32:35.684+01:00\" type=\"startEvent\"/><time time=\"2026-11-24T09:32:35.684+01:00\">Tisztelt</time> <time time=\"2026-11-24T09:32:36.034+01:00\">Képviselő</time> <time time=\"2026-11-24T09:32:36.664+01:00\">Asszony!</time> <time time=\"2026-11-24T09:32:37.174+01:00\">Én</time> <time time=\"2026-11-24T09:32:37.584+01:00\">két</time> <time time=\"2026-11-24T09:32:37.944+01:00\">rövid</time> <time time=\"2026-11-24T09:32:38.174+01:00\">kérdést</time> <time time=\"2026-11-24T09:32:38.514+01:00\">szeretnék</time> <time time=\"2026-11-24T09:32:38.834+01:00\">feltenni.</time> <time time=\"2026-11-24T09:32:39.304+01:00\">Egyrészt,</time> <time time=\"2026-11-24T09:32:39.604+01:00\">mikor</time> <time time=\"2026-11-24T09:32:39.854+01:00\">fog</time> <time time=\"2026-11-24T09:32:40.654+01:00\">bocsánatot</time> <time time=\"2026-11-24T09:32:41.174+01:00\">kérni</time> <time time=\"2026-11-24T09:32:41.494+01:00\">Ön</time> <time time=\"2026-11-24T09:32:41.624+01:00\">is</time> <time time=\"2026-11-24T09:32:41.774+01:00\">az</time> <time time=\"2026-11-24T09:32:41.914+01:00\">európai</time> <time time=\"2026-11-24T09:32:43.294+01:00\">elit</time> <time time=\"2026-11-24T09:32:43.634+01:00\">nevében,</time> <time time=\"2026-11-24T09:32:44.154+01:00\">hogy</time> <time time=\"2026-11-24T09:32:44.574+01:00\">16</time> <time time=\"2026-11-24T09:32:45.134+01:00\">évig</time> <time time=\"2026-11-24T09:32:45.554+01:00\">hamisan</time> <time time=\"2026-11-24T09:32:45.984+01:00\">vádolták</time> <time time=\"2026-11-24T09:32:46.564+01:00\">diktatúrával</time> <time time=\"2026-11-24T09:32:47.934+01:00\">Magyarországot?</time> <time time=\"2026-11-24T09:32:49.364+01:00\">Másik</time> <time time=\"2026-11-24T09:32:49.664+01:00\">kérdésem</time> <time time=\"2026-11-24T09:32:50.124+01:00\">az</time> <time time=\"2026-11-24T09:32:50.344+01:00\">lenne,</time> <time time=\"2026-11-24T09:32:51.034+01:00\">hogy</time> <time time=\"2026-11-24T09:32:51.304+01:00\">miért</time> <time time=\"2026-11-24T09:32:51.484+01:00\">nem</time> <time time=\"2026-11-24T09:32:51.634+01:00\">beszél</time> <time time=\"2026-11-24T09:32:52.004+01:00\">azokról</time> <time time=\"2026-11-24T09:32:52.644+01:00\">a</time> <time time=\"2026-11-24T09:32:52.684+01:00\">dolgokról</time> <time time=\"2026-11-24T09:32:53.214+01:00\">a</time> <time time=\"2026-11-24T09:32:53.254+01:00\">demokrácia</time> <time time=\"2026-11-24T09:32:53.934+01:00\">helyreállítása</time> <time time=\"2026-11-24T09:32:54.664+01:00\">nevében,</time> <time time=\"2026-11-24T09:32:56.014+01:00\">amelyekkel</time> <time time=\"2026-11-24T09:32:56.814+01:00\">kapcsolatban</time> <time time=\"2026-11-24T09:32:57.434+01:00\">mindenki</time> <time time=\"2026-11-24T09:32:57.754+01:00\">tudja,</time> <time time=\"2026-11-24T09:32:58.004+01:00\">hogy</time> <time time=\"2026-11-24T09:32:58.124+01:00\">mi</time> <time time=\"2026-11-24T09:32:58.224+01:00\">történik</time> <time time=\"2026-11-24T09:32:58.714+01:00\">Magyarországon?</time> <time time=\"2026-11-24T09:32:59.574+01:00\">Eltiltanak</time> <time time=\"2026-11-24T09:33:00.174+01:00\">politikusokat</time> <time time=\"2026-11-24T09:33:01.044+01:00\">attól,</time> <time time=\"2026-11-24T09:33:01.334+01:00\">hogy</time> <time time=\"2026-11-24T09:33:01.504+01:00\">induljanak</time> <time time=\"2026-11-24T09:33:01.984+01:00\">választásokon,</time> <time time=\"2026-11-24T09:33:03.114+01:00\">bezárnak</time> <time time=\"2026-11-24T09:33:03.804+01:00\">intézményeket,</time> <time time=\"2026-11-24T09:33:04.574+01:00\">bebörtönöznek,</time> <time time=\"2026-11-24T09:33:05.604+01:00\">médiaszabadságról</time> <time time=\"2026-11-24T09:33:07.224+01:00\">beszélnek,</time> <time time=\"2026-11-24T09:33:07.834+01:00\">miközben</time> <time time=\"2026-11-24T09:33:08.224+01:00\">Facebook-posztokban</time> <time time=\"2026-11-24T09:33:09.264+01:00\">irányítják</time> <time time=\"2026-11-24T09:33:09.754+01:00\">a</time> <time time=\"2026-11-24T09:33:09.784+01:00\">médiát.</time> <time time=\"2026-11-24T09:33:10.524+01:00\">Milyen</time> <time time=\"2026-11-24T09:33:10.794+01:00\">szabadság</time> <time time=\"2026-11-24T09:33:11.434+01:00\">ez?</time> <time time=\"2026-11-24T09:33:11.594+01:00\">Kérdezem</time> <time time=\"2026-11-24T09:33:12.194+01:00\">én.</time><recordedTime time=\"2026-11-24T09:33:12.194+01:00\" type=\"endEvent\"/></p></blockContainer></question></oralStatements>"
+      }
+     }
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-3"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-OTH-2017107613782",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_id": "MTG-PL-2026-11-24-OTH-2017107613782",
+    "activity_label": {
+     "fr": "Maintien des sanctions contre la Russie dans le domaine du sport international (débat)",
+     "en": "Continuation of sanctions on Russia in international sports (debate)"
+    },
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE_WRITTEN_STATEMENT",
+    "had_participation": {
+     "id": "eli/dl/participation/MTG-PL-2026-11-24-OTH-2017107613782-129073",
+     "type": "Participation",
+     "had_participant_person": [
+      "person/129073"
+     ],
+     "participation_role": "def/ep-roles/SPEAKER"
+    },
+    "recorded_in_a_realization_of": [
+     {
+      "id": "eli/dl/doc/CRE-10-2026-11-24-OTH-2017107613782",
+      "type": "WorkSubdivision",
+      "is_part_of": "eli/dl/doc/CRE-10-2026-11-24-ITM-016",
+      "number": "2-0482-7500",
+      "type_subdivision": "http://publications.europa.eu/resource/authority/subdivision/OTH",
+      "identifier": "CRE-10-2026-11-24-OTH-2017107613782",
+      "notation_speechId": "2017107613782",
+      "numbering": 467,
+      "originalLanguage": [
+       "http://publications.europa.eu/resource/authority/language/EST"
+      ],
+      "api:xmlFragment": {
+       "de": "<writtenStatements><speech xml:lang=\"et-t-de-mtec\"><from xml:lang=\"et-t-de-mtec\" xml:space=\"preserve\"><person refersTo=\"epdata:person/129073\">Urmas Paet</person> (<organization refersTo=\"epdata:org/7035\">Renew</organization>), <process refersTo=\"\">schriftlich</process></from><blockContainer><p xml:space=\"preserve\">Solange russische Soldaten auf dem Territorium der Ukraine bleiben und solange Russland seine Zerstörung und Tötungen in der Ukraine fortsetzt, lohnt es sich nicht, die Teilnahme von russisch-repräsentativen Athleten an internationalen Wettkämpfen zu berücksichtigen. Die Teilnahme russischer Vertreter an internationalen Sportveranstaltungen, einschließlich der Olympischen Spiele, muss entschieden und unmissverständlich abgelehnt werden, solange der Krieg Russlands gegen die Ukraine andauert. </p><p xml:space=\"preserve\"> </p></blockContainer></speech></writtenStatements>",
+       "en": "<writtenStatements><speech xml:lang=\"et-t-en-mtec\"><from xml:lang=\"et-t-en-mtec\" xml:space=\"preserve\"><person refersTo=\"epdata:person/129073\">Urmas Paet</person> (<organization refersTo=\"epdata:org/7035\">Renew</organization>), <process refersTo=\"\">in writing</process></from><blockContainer><p xml:space=\"preserve\">As long as Russian soldiers remain on the territory of Ukraine and as long as Russia continues its destruction and killings in Ukraine, it is not worth taking into account the participation of Russian-representative athletes in international competitions. There must be firm and unequivocal opposition to the participation of Russian representatives in international sporting events, including the Olympic Games, as long as Russia’s war against Ukraine continues. </p><p xml:space=\"preserve\"> </p></blockContainer></speech></writtenStatements>",
+       "et": "<writtenStatements><speech xml:lang=\"et\"><from xml:lang=\"et\" xml:space=\"preserve\"><person refersTo=\"epdata:person/129073\">Urmas Paet</person> (<organization refersTo=\"epdata:org/7035\">Renew</organization>), <process refersTo=\"\">kirjalikult</process></from><blockContainer><p xml:space=\"preserve\">Kuni Vene sõdurid viibivad Ukraina territooriumil ja kuni Venemaa jätkab hävitustööd ja tapmisi Ukrainas, ei tasu üldse jutukski võtta Venemaad esindavate sportlaste osalemist rahvusvahelistel võistlustel. Tuleb jääda kindlale ja ühemõttelisele vastuseisule Venemaa esindajate osalemisele rahvusvahelistel spordiüritustel, sealhulgas olümpiamängudel, kuni Venemaa sõda Ukraina vastu käib. </p><p xml:space=\"preserve\"> </p></blockContainer></speech></writtenStatements>"
+      }
+     }
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-16"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106133557",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_id": "MTG-PL-2026-11-24-OTH-2017106133557",
+    "activity_label": {
+     "fr": "Plan pluriannuel pour les pêcheries exploitant des stocks démersaux en Méditerranée occidentale (A10-0279/2026 - Carmen Crespo Díaz) (vote)",
+     "en": "Multiannual plan for the fisheries exploiting demersal stocks in the western Mediterranean Sea (A10-0279/2026 - Carmen Crespo Díaz) (vote)"
+    },
+    "had_activity_type": "def/ep-activities/PROCEEDING_ACTIVITY",
+    "recorded_in_a_realization_of": [
+     {
+      "id": "eli/dl/doc/CRE-10-2026-11-24-OTH-2017106133557",
+      "type": "WorkSubdivision",
+      "is_part_of": "eli/dl/doc/CRE-10-2026-11-24-ITM-006-09",
+      "number": "2-0189-0000",
+      "type_subdivision": "http://publications.europa.eu/resource/authority/subdivision/OTH",
+      "identifier": "CRE-10-2026-11-24-OTH-2017106133557",
+      "notation_speechId": "2017106133557",
+      "numbering": 181,
+      "originalLanguage": [
+       "http://publications.europa.eu/resource/authority/language/ENG"
+      ],
+      "api:xmlFragment": {
+       "de": "<communication><narrative xml:lang=\"en-t-de-mtec\">(Die Abstimmung ist abgeschlossen)</narrative></communication>",
+       "en": "<communication><narrative xml:lang=\"en\">(The vote closed)</narrative></communication>"
+      }
+     }
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-6-9"
+    ]
+   }
+  ],
+  "activities": [
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-16",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T18:53:15.037+01:00",
+    "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-16",
+    "activity_label": {
+     "en": "16. Continuation of sanctions on Russia in international sports (debate)",
+     "fr": "16. Maintien des sanctions contre la Russie dans le domaine du sport international (débat)"
+    },
+    "activity_start_date": "2026-11-24T18:02:45.627+01:00",
+    "consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-OTH-2017107613782",
+     "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106165908"
+    ],
+    "executed": [
+     "eli/dl/event/MTG-PL-2026-11-24-OJ-ITM-D-84"
+    ],
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE",
+    "recorded_in_a_realization_of": [
+     "eli/dl/doc/CRE-10-2026-11-24-ITM-016",
+     "eli/dl/doc/PV-10-2026-11-24-ITM-016"
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24",
+     "eli/dl/proc/2026-2984"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-3",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T10:38:08.043+01:00",
+    "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-3",
+    "activity_label": {
+     "en": "3. Restoration of the rule of law and fundamental values of the Union in Hungary (following the 2026 parliamentary elections) (debate)",
+     "fr": "3. Rétablissement de l’état de droit et des valeurs fondamentales de l’Union en Hongrie (à la suite des élections législatives de 2026) (débat)"
+    },
+    "activity_start_date": "2026-11-24T09:01:11.173+01:00",
+    "consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106054291"
+    ],
+    "executed": [
+     "eli/dl/event/MTG-PL-2026-11-24-OJ-ITM-D-76"
+    ],
+    "had_activity_type": "def/ep-activities/PLENARY_DEBATE",
+    "recorded_in_a_realization_of": [
+     "eli/dl/doc/PV-10-2026-11-24-ITM-003",
+     "eli/dl/doc/CRE-10-2026-11-24-ITM-003"
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24",
+     "eli/dl/proc/2026-2946"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-6",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T12:31:44.971+01:00",
+    "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-6",
+    "activity_label": {
+     "fr": "6. Heure des votes",
+     "en": "6. Voting time"
+    },
+    "activity_start_date": "2026-11-24T12:03:19.524+01:00",
+    "consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106130019"
+    ],
+    "had_activity_type": "def/ep-activities/PLENARY_VOTE",
+    "recorded_in_a_realization_of": [
+     "eli/dl/doc/CRE-10-2026-11-24-ITM-006",
+     "eli/dl/doc/PV-10-2026-11-24-ITM-006"
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-6-9",
+    "type": "Activity",
+    "activity_date": "2026-11-24",
+    "activity_end_date": "2026-11-24T12:31:44.971+01:00",
+    "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-6-9",
+    "activity_label": {
+     "fr": "6.9. Plan pluriannuel pour les pêcheries exploitant des stocks démersaux en Méditerranée occidentale (vote)",
+     "en": "6.9. Multiannual plan for the fisheries exploiting demersal stocks in the Western Mediterranean Sea (vote)"
+    },
+    "activity_start_date": "2026-11-24T12:26:27.915+01:00",
+    "consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-OTH-2017106133557"
+    ],
+    "created_a_realization_of": [
+     "eli/dl/doc/TA-10-2026-0388"
+    ],
+    "executed": [
+     "eli/dl/event/MTG-PL-2026-11-24-OJ-ITM-V-74"
+    ],
+    "had_activity_type": "def/ep-activities/PLENARY_VOTE",
+    "recorded_in_a_realization_of": [
+     "eli/dl/doc/CRE-10-2026-11-24-ITM-006-09",
+     "eli/dl/doc/PV-10-2026-11-24-ITM-006-09"
+    ],
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-PVCRE-ITM-6",
+     "eli/dl/proc/2026-2074"
+    ]
+   }
+  ],
+  "decisions": [
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-DEC-200891",
+    "type": "Vote",
+    "activity_date": "2026-11-24",
+    "activity_id": "MTG-PL-2026-11-24-DEC-200891",
+    "activity_label": {
+     "en": "A10-0279/2026 – Carmen Crespo Díaz – § 22/2",
+     "fr": "A10-0279/2026 - Carmen Crespo Díaz - § 22/2"
+    },
+    "activity_order": "24.0",
+    "activity_start_date": "2026-11-24T12:29:48+01:00",
+    "decided_on_a_realization_of": [
+     "eli/dl/doc/MTG-PL-2026-11-24-VOT-ITM-993421-SPLIT-5-2"
+    ],
+    "decision_method": "def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL",
+    "decision_outcome": "def/ep-statuses/ADOPTED",
+    "had_activity_type": "def/ep-activities/PLENARY_OUTCOME",
+    "had_voter_abstention": [
+     "person/124834",
+     "person/124858",
+     "person/204418"
+    ],
+    "had_voter_against": [
+     "person/256877",
+     "person/198373",
+     "person/197794"
+    ],
+    "had_voter_favor": [
+     "person/197672",
+     "person/256870",
+     "person/257065"
+    ],
+    "had_voter_intended_against": [
+     "person/197552"
+    ],
+    "number_of_attendees": 666,
+    "number_of_votes_abstention": 10,
+    "number_of_votes_against": 193,
+    "number_of_votes_favor": 463,
+    "recorded_in_a_realization_of": [
+     "eli/dl/doc/PV-10-2026-11-24-RCV-ITM-026"
+    ],
+    "responsible_organization_label": {
+     "ga": "téacs bunaidh",
+     "sl": "originalno besedilo",
+     "nl": "oorspronkelijke tekst",
+     "hu": "eredeti szöveg",
+     "pt": "texto original",
+     "es": "texto original",
+     "et": "originaaltekst",
+     "cs": "původní znění",
+     "sk": "pôvodný text",
+     "bg": "оригинален текст",
+     "de": "ursprünglicher Text",
+     "ro": "text original",
+     "hr": "originalni tekst",
+     "en": "original text",
+     "lt": "originalus tekstas",
+     "mt": "test oriġinali",
+     "pl": "pierwotny tekst",
+     "it": "testo originale",
+     "fi": "alkuper. teksti",
+     "el": "αρχικό κείμενο",
+     "sv": "originaltexten",
+     "da": "originaltekst",
+     "lv": "sākotnējais teksts"
+    },
+    "was_motivated_by": [
+     "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993421-SPLIT-5"
+    ],
+    "comment": {
+     "en": "2/RCV",
+     "fr": "2/AN"
+    },
+    "notation_votingId": "200891",
+    "decisionAboutId_XMLLiteral": "<am><symbol href=\"https://xx.xx.xx/§\"/></am>",
+    "decisionAboutId_Lang": {
+     "fr": "§",
+     "en": "§"
+    },
+    "decisionAboutId": "§",
+    "referenceText": {
+     "en": "§ 22",
+     "fr": "§ 22"
+    },
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993421"
+    ]
+   },
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-DEC-200585",
+    "type": "Decision",
+    "activity_date": "2026-11-24",
+    "activity_id": "MTG-PL-2026-11-24-DEC-200585",
+    "activity_order": "12.0",
+    "decision_method": "def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL",
+    "decision_outcome": "def/ep-statuses/LAPSED",
+    "had_activity_type": "def/ep-activities/PLENARY_OUTCOME",
+    "comment": {
+     "fr": "AN",
+     "en": "RCV"
+    },
+    "notation_votingId": "200585",
+    "headingLabel": {
+     "en": "Draft legislative act*",
+     "fr": "Projet d'acte législatif"
+    },
+    "referenceText": {
+     "fr": "Proposition de la Commission",
+     "en": "Commission proposal"
+    },
+    "inverse_consists_of": [
+     "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993423"
+    ]
+   }
+  ],
+  "votes": [
+   {
+    "id": "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993421",
+    "activity_id": "MTG-PL-2026-11-24-VOT-ITM-993421",
+    "activity_label": {
+     "fr": "Plan pluriannuel pour les pêcheries exploitant des stocks démersaux en Méditerranée occidentale",
+     "en": "Multiannual plan for the fisheries exploiting demersal stocks in the western Mediterranean Sea"
+    },
+    "based_on_a_realization_of": [
+     "eli/dl/doc/A-10-2026-0279"
+    ],
+    "had_activity_type": "def/ep-activities/PLENARY_VOTE_RESULTS",
+    "inverse_consists_of": [
+     {
+      "id": "eli/dl/event/MTG-PL-2026-11-24",
+      "consists_of": [
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993423",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993435",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993421",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993414",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993428",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993424",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993422",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993418",
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993417"
+      ]
+     },
+     {
+      "id": "eli/dl/proc/2026-2074",
+      "consists_of": [
+       "eli/dl/event/MTG-PL-2026-11-24-VOT-ITM-993421"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "older_decision": {
+  "id": "eli/dl/event/MTG-PL-2022-04-05-DEC-141298",
+  "type": "Vote",
+  "activity_date": "2022-04-05",
+  "activity_id": "MTG-PL-2022-04-05-DEC-141298",
+  "activity_label": {
+   "en": "A9-0045/2022 - Cyrus Engerer - Commission Proposal",
+   "fr": "A9-0045/2022 - Cyrus Engerer - Proposition de la Commission"
+  },
+  "activity_start_date": "2022-04-05T15:21:18+02:00",
+  "decision_method": "def/ep-decision-methods/VOTE_ELECTRONIC_ROLLCALL",
+  "had_activity_type": "def/ep-activities/PLENARY_OUTCOME",
+  "had_voter_abstention": [
+   "person/197438",
+   "person/96698",
+   "person/187917"
+  ],
+  "had_voter_against": [
+   "person/28372",
+   "person/96801",
+   "person/204733"
+  ],
+  "had_voter_favor": [
+   "person/197547",
+   "person/96791",
+   "person/197835"
+  ],
+  "had_voter_intended_abstention": [
+   "person/197416"
+  ],
+  "had_voter_intended_against": [
+   "person/131507",
+   "person/197541"
+  ],
+  "number_of_votes_abstention": 7,
+  "number_of_votes_against": 127,
+  "number_of_votes_favor": 490,
+  "recorded_in_a_realization_of": [
+   "eli/dl/doc/PV-9-2022-04-05-RCV-ITM-003"
+  ],
+  "notation_votingId": "141298"
+ }
+}

@@ -110,6 +110,7 @@ loaded:
   load_eu_sanctions: {source_id: eu-sanctions, scope: eu, cronjobs: [etl-eu-sanctions]}
   sanctions_regimes: {source_id: eu-sanctions-regimes, scope: eu, cronjobs: [etl-sanctions-regimes]}
   load_eu_petitions: {source_id: eu-citizens-initiatives, scope: eu, cronjobs: [etl-eci-petitions]}
+  load_eu_parliament: {source_id: eu-parliament-plenary, scope: eu, cronjobs: [etl-eu-parliament, etl-eu-parliament-procedures]}
   load_firds: {source_id: eu-firds, scope: eu, cronjobs: [etl-firds]}
   load_openfigi: {source_id: openfigi, scope: worldwide, cronjobs: [etl-openfigi]}
   load_venues: {source_id: iso-10383-venues, scope: worldwide, cronjobs: [etl-venues]}
