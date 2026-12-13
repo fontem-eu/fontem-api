@@ -272,6 +272,10 @@ def _roles(power: dict, commercial: bool) -> tuple[str, ...]:
     return tuple(r for r in said if r in RUNS or r in PARTNERS or (r == "99" and commercial))
 
 
+def _registered_name(company: dict) -> str | None:
+    return " ".join(str(company.get("denomination") or "").split()) or None
+
+
 def _officer(power: dict, siren: str, commercial: bool, ended: bool) -> Officer | None:
     """One entry of ``pouvoirs``; None where the role is not one we keep or
     the register does not say who holds it. Nobody is in office at a company
@@ -293,7 +297,7 @@ def _officer(power: dict, siren: str, commercial: bool, ended: bool) -> Officer 
     if holder is None or holder == siren:
         return None
     return Officer(roles, current, siren=holder,
-                   company_name=" ".join(str(company.get("denomination") or "").split()) or None)
+                   company_name=_registered_name(company))
 
 
 def parse(raw: dict) -> Record:
@@ -313,8 +317,7 @@ def parse(raw: dict) -> Record:
     return Record(
         siren=siren, kind=kind, hidden=False, updated_at=str(raw.get("updatedAt") or ""),
         facts=facts, first_created=_registered(formality, company),
-        name=(" ".join(str(company.get("denomination") or "").split()) or None
-              if kind == LEGAL_PERSON else None),
+        name=_registered_name(company) if kind == LEGAL_PERSON else None,
         officers=tuple(_one_person_a_name(
             [o for o in (_officer(p, siren, form.startswith(_COMMERCIAL), ended)
                          for p in powers) if o])))
