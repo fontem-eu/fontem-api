@@ -99,6 +99,19 @@ def test_the_same_record_again_sends_nothing():
     assert events == [] and again == result
 
 
+def test_only_a_company_known_by_its_number_is_named():
+    raw = record(ALPHA)
+    identity = raw["formality"]["content"]["personneMorale"]["identite"]
+    identity["entreprise"]["denomination"] = "ALPHA SA"
+
+    def named(have):
+        events, _ = tell(parse(raw), GID, Known(facts={GID: have}), "s", None)
+        return _facts(events).get("name")
+
+    assert named({"name": f"SIREN {ALPHA}"}) == named({"name": None}) == "ALPHA SA"
+    assert named({"name": "Alpha"}) is None
+
+
 def test_a_filler_date_is_no_date():
     """GLEIF says 1 January 1900 of 5,104 French companies."""
     known = Known(facts={GID: {"entity_creation_date": "1900-01-01T00:00:00.000+01:00"}})
@@ -138,6 +151,16 @@ def test_someone_who_left_is_marked_and_someone_gone_is_taken_back():
     assert gone["predicate"] == "owns" and "/Person/" in gone["src_iri"]
     assert gone["source_dataset"] == DATASET and gone["dst_iri"].endswith(GID)
     assert len(result["edges"]) == 1
+    (person_gone,) = [iri for k, iri, _, _ in events if k == "RetractMintedEntity"]
+    assert person_gone == gone["src_iri"]
+
+
+def test_someone_still_named_in_another_role_is_not_taken_back():
+    _, before = _tell(person("MARTIN", "JEAN", role="30", second="75"))
+    assert {iri.split("/")[-1][37:-37] for iri in before["edges"]} == {"directs", "owns"}
+    events, _ = _tell(person("MARTIN", "JEAN", role="30"), before=before)
+    assert _kinds(events).count("RetractRelationship") == 1
+    assert "RetractMintedEntity" not in _kinds(events)
 
 
 def test_an_id_cannot_be_worked_back_without_the_secret():
@@ -156,6 +179,6 @@ def test_every_event_is_one_the_log_accepts():
                       before={**before, "facts": had}, known=Known(facts={GID: had}))
     assert any(p.get("struck_off_date", "") is None for _, _, _, p in events)
     assert {"UpsertCompany", "UpsertPerson", "UpsertRelationship",
-            "RetractRelationship"} == set(_kinds(events))
+            "RetractRelationship", "RetractMintedEntity"} == set(_kinds(events))
     for kind, _, _, payload in events:
         validate(kind, 1, payload)

@@ -34,7 +34,7 @@ RETURN c.gmr_id AS gmr_id, c.vat AS vat, c.registered_as AS registered_as, c.lei
 
 _FACTS = """
 UNWIND $ids AS id MATCH (c:Company {gmr_id: id})
-RETURN id, c {.activity_code, .entity_creation_date, .struck_off_date, .city, .postal_code,
+RETURN id, c {.name, .activity_code, .entity_creation_date, .struck_off_date, .city, .postal_code,
               .share_capital, .share_capital_currency} AS facts,
        EXISTS { (c)<-[:AWARDED_TO]-(:Contract {source: 'decp-fr'}) } AS decp,
        [(o)-[r:OWNS]->(c) WHERE coalesce(r.source_dataset, '') <> $dataset

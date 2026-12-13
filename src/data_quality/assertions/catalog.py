@@ -790,15 +790,15 @@ ASSERTIONS: list[Assertion] = [
     ),
     Assertion(
         "coverage.decp_contracts_name_a_supplier", COVERAGE,
-        "French register contracts name their supplier", WARN, "cypher",
-        # The intermunicipal bodies (SIREN 2000...): a twentieth of the register.
-        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'decp-fr:2000' "
-        "RETURN count(c) AS total, "
-        "count(CASE WHEN EXISTS { (c)-[:AWARDED_TO]->() } THEN 1 END) AS covered",
-        min_coverage(0.9, "DECP contracts with a supplier"),
-        "96% of DECP contracts name a supplier by its company number (2026-12-11). A fall "
-        "means a feed dropped the holders' ids or the loader stopped reading them, and the "
-        "contracts drop off every company page.",
+        "French register contracts name their supplier, or print that they don't", WARN, "cypher",
+        "MATCH (c:Contract {source: 'decp-fr'}) RETURN count(c) AS total, "
+        "count(CASE WHEN EXISTS { (c)-[:AWARDED_TO]->() } "
+        "OR c.suppliers_withheld_count > 0 THEN 1 END) AS covered",
+        min_coverage(0.95, "DECP contracts with a supplier"),
+        "96% did on 2026-12-13; the rest are blank at the source. A fall means a feed dropped "
+        "the holders' ids or the loader stopped reading them, and the contracts drop off every "
+        "company page. It looked at one twentieth of the register until then, and so never saw "
+        "that EDF prints 'Donnée protégée' for the supplier of each of its 6,754 contracts.",
     ),
     Assertion(
         "coverage.decp_contracts_recent", COVERAGE,
@@ -1017,6 +1017,9 @@ ASSERTIONS: list[Assertion] = [
         # and names no awardee, by design. All 726 prod violations on
         # 2026-09-29 were exactly that.
         "AND coalesce(c.suppliers_withheld_count, 0) = 0 "
+        # France's register leaves it blank on some 3% of contracts:
+        # coverage.decp_contracts_name_a_supplier watches that share.
+        "AND coalesce(c.source, '') <> 'decp-fr' "
         "RETURN count(*) AS violations",
         zero_violations("awarded contracts not awarded to a company or fund"),
         "The awardee may be relabeled :InvestmentFund once GLEIF confirms "
@@ -2498,7 +2501,7 @@ ASSERTIONS: list[Assertion] = [
         "values.supplier_withheld_rate_is_sane", VALUES,
         "Recent contracts withhold at most 1% of their suppliers", WARN,
         "cypher",
-        "MATCH (c:Contract) WHERE c.publication_date >= "
+        "MATCH (c:Contract) WHERE c.source IS NULL AND c.publication_date >= "
         "toString(date() - duration({days: 7})) RETURN count(*) AS total, "
         "sum(CASE WHEN coalesce(c.suppliers_withheld_count, 0) > 0 "
         "THEN 1 ELSE 0 END) AS hits",

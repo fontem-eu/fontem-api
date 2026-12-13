@@ -158,8 +158,11 @@ def _facts_to_tell(record: Record, have: dict[str, Any],
                    mine: dict[str, Any]) -> dict[str, Any]:
     """The facts to send: what the graph lacks or holds a filler for, what
     we said and the register now says otherwise, and a null for what we said
-    and it no longer says. A capital goes with its currency."""
+    and it no longer says. A capital goes with its currency. A name goes
+    only to a company known by its number (DECP has contracts like that)."""
     out = {}
+    if record.name and (have.get("name") or "SIREN ").startswith("SIREN "):
+        out["name"] = record.name
     for key, value in record.facts.items():
         held = have.get(key)
         blank = held in (None, "") or str(held)[:10] in FILLER_DAYS
@@ -200,7 +203,9 @@ def tell(record: Record, gid: str, known: Known, secret: str,
     if changed:
         events += _new_companies(record, known) + _people(record, secret)
         events += [("UpsertRelationship", iri, "company", edges[iri]) for iri in changed]
-    events += take_back({iri: said[iri] for iri in said if iri not in edges})
+    named = {payload["src_iri"] for payload in edges.values()}
+    events += [event for event in take_back({iri: said[iri] for iri in said if iri not in edges})
+               if event[1] not in named]
     ours = {k: v for k, v in {**mine, **facts}.items() if v is not None}
     return events, {"edges": told, "facts": ours}
 
@@ -208,18 +213,23 @@ def tell(record: Record, gid: str, known: Known, secret: str,
 def _fact_event(gid: str, facts: dict[str, Any]) -> Event:
     """UpsertCompany with the facts, nulls included (builders drop them)."""
     stated = {k: v for k, v in facts.items() if v is not None}
-    kind, iri, domain, payload = _company(gid, postal_code=stated.pop("postal_code", None),
+    kind, iri, domain, payload = _company(gid, name=stated.pop("name", None),
+                                          postal_code=stated.pop("postal_code", None),
                                           identity=stated)
     return kind, iri, domain, {**payload, **{k: None for k, v in facts.items() if v is None}}
 
 
 def take_back(said: dict[str, list[str]]) -> list[Event]:
-    """Retract edges sent before. The iri holds the two ids and the
-    predicate between them."""
-    out = []
+    """Retract edges sent before, and the people they came from: the sink
+    keeps a person anything else still links to. The iri holds the two ids
+    and the predicate between them."""
+    out, people = [], set()
     for iri in sorted(said):
         label, ends = said[iri][0], iri.rsplit("/", 1)[1]
         out.append(("RetractRelationship", iri, "company", builders.retract_relationship(
             src_iri=f"{IRI}{label}/{ends[:36]}", dst_iri=f"{IRI}Company/{ends[-36:]}",
             predicate=ends[37:-37], source_dataset=DATASET)))
-    return out
+        if label == "Person":
+            people.add(f"{IRI}Person/{ends[:36]}")
+    return out + [("RetractMintedEntity", iri, "person", builders.retract_minted_entity(
+        entity_iri=iri, source_dataset=DATASET)) for iri in sorted(people)]

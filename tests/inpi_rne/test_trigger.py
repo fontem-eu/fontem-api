@@ -80,7 +80,7 @@ def test_a_company_hidden_since_is_taken_back(tmp_path, register):
     assert later.version() != register.version()
     events, outcomes, _ = _run(later, ALPHA, results=results)
     assert outcomes == {ALPHA: "withheld"}
-    assert [kind for kind, *_ in events] == ["RetractRelationship"]
+    assert [kind for kind, *_ in events] == ["RetractRelationship", "RetractMintedEntity"]
 
 
 def test_seeding_gives_each_number_one_company_the_one_with_a_lei(register):

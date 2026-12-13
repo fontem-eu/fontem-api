@@ -226,3 +226,25 @@ def test_a_whole_run_over_a_file_then_a_second_one(tmp_path):
     d.load_contracts(path, range(16, 17), d.State(None, tmp_path / "slice"), d.Emitter(sliced),
                      {}, TODAY)
     assert sliced.counts["UpsertContract"] == 1
+
+
+def test_every_company_a_contract_names_is_announced_once(tmp_path):
+    """By a number with its activity code, or where nobody is named, as printed."""
+    path = tmp_path / "decp.parquet"
+    _parquet(path, [version(holders=[
+        holder("1000000098121Z", None), holder(COLAS), holder(f"FR70{COLAS[:9]}", None),
+        holder("Donnée protégée", None), holder("12345678Z", None)])])
+    log, state = DryRunEventLog(), d.State(None, tmp_path)
+    counts = d.load_companies(path, range(100), state, d.Emitter(log))
+    assert (counts["companies emitted"], counts["companies known by number"]) == (1, 1)
+    d.load_contracts(path, range(100), state, d.Emitter(log), {}, TODAY, tmp_path)
+    announced = {e["payload"]["gmr_id"]: e["payload"]["name"] for e in log.sample
+                 if e["event_type"] == "UpsertCompany"}
+    contract = next(e["payload"] for e in log.sample if e["event_type"] == "UpsertContract")
+    assert {p["company_gmr_id"] for p in contract["parties"]} == set(announced)
+    assert set(announced.values()) == {"Colas France", "SIREN 100000009"}
+    assert contract["suppliers_withheld"] == [
+        {"name_raw": "Donnée protégée", "reason": "fr.supplier_protected", "role": "winner"}]
+    again = DryRunEventLog()
+    d.load_companies(path, range(100), state, d.Emitter(again))
+    assert again.total == 0
