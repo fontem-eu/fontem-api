@@ -748,9 +748,9 @@ ASSERTIONS: list[Assertion] = [
         "RETURN count(c) AS violations, collect(c.name)[0] AS detail",
         zero_with_detail("nodes that hold two companies"),
         "13 on 2026-12-13, with 96 contracts: Amarante, the security firm that trains EU staff, "
-        "and a dissolved Amarante near Lille. GLEIF's loader takes a TED company for its own by "
-        "name, whatever the VAT number on it says. Found because someone was in office at a "
-        "company struck off.",
+        "and a dissolved Amarante near Lille. A TED supplier is matched by name and country to "
+        "the company with the LEI even where its VAT number is another's, and that number is "
+        "then written on the node. Found because someone was in office at a company struck off.",
     ),
     Assertion(
         "golden.boards_everyone_knows", GOLDEN,
