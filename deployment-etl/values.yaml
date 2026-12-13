@@ -89,6 +89,13 @@ conflicts:
   enabled: false
   version: ""
 
+# European Parliament debates and votes (cronjob-eu-parliament.yaml). Their
+# own image pin, like conflicts; enable only where the Neo4j sink renders
+# UpsertSpeech.
+parliament:
+  enabled: false
+  version: ""
+
 # Image pin for the CELLAR mirror, the legal-act materializer and the EU
 # sanctions regimes projection; empty follows `version`.
 legislative:

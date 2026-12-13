@@ -1,0 +1,311 @@
+"""Load the European Parliament's plenary: what was said and how it voted.
+
+One program for the archive and for the news. A run compares the sittings
+the Parliament lists with the ones loaded and fetches what is missing, so the
+first run loads everything since July 2021 and later runs load the newest
+sitting. A report the Parliament revises, which it does for months, is
+fetched again and emitted only if its content changed.
+
+Each sitting is its own unit: fetched whole, kept as a checksummed artifact
+on the NFS share, emitted in one batch, recorded. A run that dies resumes at
+the next sitting.
+
+The text comes from the Open Data API. The website's report pages refuse
+automated clients; its RSS feed does not, and says which reports are out, so
+a sitting the API does not have yet is logged as waiting and its delay is on
+record (events.parliament_sitting: report_published_at, first_text_at).
+
+GDPR: politicians' names, countries, groups, speeches and votes are the
+public record of their office, published by the Parliament. Birth dates,
+addresses, e-mails and personal accounts in its member records are not taken.
+
+Usage:
+    python -m src.etl.load_eu_parliament                       # what is missing
+    python -m src.etl.load_eu_parliament --from 2026-09-01     # only since then
+    python -m src.etl.load_eu_parliament --refresh-procedures  # law produced since
+    python -m src.etl.load_eu_parliament --dry-run --from ...  # parse, emit nothing
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import gzip
+import hashlib
+import json
+import logging
+import os
+import pathlib
+import sys
+import uuid
+from collections import Counter
+from typing import Iterable
+
+import httpx
+from fontem_events import EventLog
+
+from src.etl.data_description import DataDescription
+from src.etl.load_conflicts import ID
+from src.etl.parliament import records
+from src.etl.parliament.source import FIRST_SITTING, Parliament, SourceError
+from src.etl.parliament.state import SittingStore
+
+DESCRIPTION = DataDescription(
+    producer="load_eu_parliament",
+    label="European Parliament debates and votes",
+    theme="influence",
+    summary=("What is said in the European Parliament's plenary, word for word, and how "
+             "each member votes."),
+    entities=("Politician", "LegislativeProcedure", "Debate", "Speech", "ParliamentVote"),
+    coverage=(
+        "Every plenary sitting since July 2021: speeches, written statements and oral "
+        "explanations of vote, in the language they were made in and in English, and every "
+        "roll-call vote. Committee meetings are not included: the Parliament publishes no "
+        "transcript of them. English text of a speech made in another language is the "
+        "Parliament's translation, mostly by machine; the original is the one to quote."
+    ),
+    upstream="European Parliament Open Data Portal; CELLAR for the acts adopted",
+    update_freq="every three hours; a report appears the day after the sitting or later",
+    answers=(
+        "What did members say about the digital euro in plenary this year",
+        "How did a member vote on the directive on violence against women",
+        "Which debates led to a given EU law",
+    ),
+    use=("Debates and votes linked to the politician, the country, the legislative procedure and "
+         "the EU law it produced, each by the Parliament's own identifier. New and revised "
+         "reports are read every three hours through the event log into the graph."),
+    references=(
+        {
+            "name": "European Parliament Open Data Portal",
+            "publisher": "European Parliament",
+            "url": "https://data.europarl.europa.eu/",
+            "licence": ("Reuse authorised, commercial or not, with acknowledgement: "
+                        "© European Union – Source: European Parliament"),
+            "licence_url": "https://www.europarl.europa.eu/legal-notice/en/",
+        },
+        {
+            "name": "CELLAR SPARQL endpoint (EU law and publications, EUR-Lex)",
+            "publisher": "Publications Office of the European Union",
+            "url": "https://publications.europa.eu/webapi/rdf/sparql",
+            "licence": "EUR-Lex metadata dedicated to the public domain (CC0 1.0)",
+            "licence_url": "https://eur-lex.europa.eu/content/legal-notice/legal-notice.html",
+        },
+    ),
+)
+
+logger = logging.getLogger(__name__)
+
+PRODUCER = "load_eu_parliament"
+DOMAIN = "parliament"
+
+#: Terms whose members sat since FIRST_SITTING.
+_TERMS = (9, 10)
+#: How far back --refresh-procedures looks: law follows the vote by months.
+_REFRESH_DAYS = 900
+
+_EVENTS = {
+    "Politician": ("UpsertPolitician", "person_id"),
+    "LegislativeProcedure": ("UpsertLegislativeProcedure", "process_id"),
+    "Debate": ("UpsertDebate", "debate_id"),
+    "Speech": ("UpsertSpeech", "speech_id"),
+    "ParliamentVote": ("UpsertParliamentVote", "vote_id"),
+}
+
+
+def due(listed: Iterable[dt.date], loaded: dict, revised: dict[dt.date, dt.datetime],
+        today: dt.date) -> list[dt.date]:
+    """Sittings to fetch, oldest first: held and not loaded, or revised at
+    the source since they were loaded."""
+    out = set()
+    for day in listed:
+        if not FIRST_SITTING <= day <= today:
+            continue
+        if day not in loaded or (day in revised and revised[day] > loaded[day].loaded_at):
+            out.add(day)
+    return sorted(out)
+
+
+class Directory:
+    """Politicians and procedures, each looked up once per run."""
+
+    def __init__(self, source: Parliament) -> None:
+        self._source = source
+        self._members: set[str] | None = None
+        self._bodies: dict[str, dict] = {}
+        self._people: set[str] = set()
+        self._procedures: dict[str, dict] = {}
+
+    def politicians(self, sitting: records.Sitting) -> list[dict]:
+        """Payloads for the people of a sitting this run has not emitted."""
+        if self._members is None:
+            self._members = set().union(*(self._source.member_ids(t) for t in _TERMS))
+        new = sitting.person_ids - self._people
+        members = list(self._source.members(new & self._members))
+        groups = set().union(*(records.group_ids(m) for m in members)) - set(self._bodies)
+        self._bodies.update((b["identifier"], b) for b in self._source.bodies(groups))
+        out = [records.parse_member(m, self._bodies) for m in members]
+        out += [records.other_speaker(person, sitting.speakers[person])
+                for person in sorted(new - self._members)
+                if sitting.speakers.get(person, {}).get("name")]
+        self._people |= {p["person_id"] for p in out}
+        return out
+
+    def procedures(self, ids: set[str]) -> list[dict]:
+        """The API's records of these procedures."""
+        new = ids - set(self._procedures)
+        self._procedures.update((p["process_id"], p) for p in self._source.procedures(new))
+        return [self._procedures[i] for i in sorted(ids) if i in self._procedures]
+
+
+def content_hash(sitting: records.Sitting) -> str:
+    """What would be emitted, as a checksum: a report re-issued with the
+    same words is not a change."""
+    body = json.dumps([sitting.debates, sitting.speeches, sitting.votes],
+                      ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def write_artifact(raw: dict, day: dt.date, sha256: str, data_dir: str) -> str:
+    """The sitting as the API sent it, every language and word timing in it,
+    one file per version with its checksum beside it."""
+    folder = pathlib.Path(data_dir) / "sittings" / str(day)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{sha256[:12]}.json.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump(raw, fh, ensure_ascii=False)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(f"{sha256[:12]}.manifest.json").write_text(json.dumps({
+        "file": path.name, "sha256": digest, "content_sha256": sha256,
+        "records": {name: len(rows) for name, rows in raw.items()}}), encoding="utf-8")
+    return str(path)
+
+
+def emit(log: EventLog, payloads: dict[str, list[dict]]) -> None:
+    """One batch, people and procedures before what refers to them."""
+    with log.batch(uuid.uuid4(), producer=PRODUCER, chunk=200) as out:
+        for label, (event, key) in _EVENTS.items():
+            for payload in payloads.get(label, ()):
+                out.upsert(event, iri=f"{ID}/{label}/{payload[key]}", domain=DOMAIN,
+                           payload=payload)
+
+
+class Loader:
+    """Fetches, keeps, emits and records sittings."""
+
+    def __init__(self, source: Parliament, store: SittingStore | None, log: EventLog | None,
+                 data_dir: str | None) -> None:
+        self._source, self._store, self._log = source, store, log
+        self._data_dir = data_dir
+        self._directory = Directory(source)
+        self.totals: Counter = Counter()
+
+    def sitting(self, day: dt.date, known_hash: str | None = None) -> None:
+        """Load one sitting, unless the API has no speeches for it yet or it
+        says what was already loaded."""
+        raw = self._source.sitting(day)
+        agenda = self._directory.procedures(records.agenda_process_ids(raw))
+        sitting = records.parse_sitting(raw, records.documents_by_procedure(agenda))
+        if not sitting.speeches:
+            logger.info("%s: waiting, the API has no text yet", day)
+            self.totals["waiting"] += 1
+            return
+        sha256 = content_hash(sitting)
+        artifact = None
+        if sha256 != known_hash:
+            procedures = self._directory.procedures(sitting.process_ids)
+            payloads = {
+                "Politician": self._directory.politicians(sitting),
+                "LegislativeProcedure": self._with_acts(procedures),
+                "Debate": sitting.debates, "Speech": sitting.speeches,
+                "ParliamentVote": sitting.votes}
+            if self._data_dir:
+                artifact = write_artifact(raw, day, sha256, self._data_dir)
+            if self._log:
+                emit(self._log, payloads)
+            self.totals.update({label: len(rows) for label, rows in payloads.items()})
+        self.totals["unchanged" if sha256 == known_hash else "loaded"] += 1
+        if self._store:
+            self._store.save(
+                day, loaded_at=dt.datetime.now(dt.timezone.utc), sha256=sha256,
+                artifact=artifact, speeches=len(sitting.speeches), votes=len(sitting.votes),
+                procedure_ids=sorted(sitting.process_ids))
+        logger.info("%s: %d debates, %d speeches, %d votes (%d without a procedure)%s; "
+                    "left out: %s", day, len(sitting.debates), len(sitting.speeches),
+                    len(sitting.votes),
+                    sum(1 for v in sitting.votes if not v.get("procedure_ids")),
+                    ", unchanged" if sha256 == known_hash else "", dict(sitting.skipped))
+
+    def _with_acts(self, procedures: list[dict]) -> list[dict]:
+        acts = self._source.acts(p["process_id"] for p in procedures)
+        return [records.parse_procedure(p, acts.get(p["process_id"])) for p in procedures]
+
+    def refresh_procedures(self, ids: set[str]) -> None:
+        """Emit procedures again, with the stage and the law they have now."""
+        payloads = self._with_acts(self._directory.procedures(ids))
+        if self._log:
+            emit(self._log, {"LegislativeProcedure": payloads})
+        self.totals["LegislativeProcedure"] += len(payloads)
+
+
+def _arguments(argv) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    parser.add_argument("--from", dest="start", type=dt.date.fromisoformat,
+                        default=FIRST_SITTING, help="first sitting to consider")
+    parser.add_argument("--to", dest="end", type=dt.date.fromisoformat, default=None,
+                        help="last sitting to consider (default: today)")
+    parser.add_argument("--refresh-procedures", action="store_true",
+                        help="re-emit recent procedures instead of loading sittings")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="fetch and parse, report, write and emit nothing")
+    return parser.parse_args(argv)
+
+
+def run(args: argparse.Namespace, loader: Loader, source: Parliament,
+        store: SittingStore | None) -> int:
+    """Load what is due; one sitting's bad answer does not stop the rest."""
+    today = dt.datetime.now(dt.timezone.utc).date()
+    if args.refresh_procedures:
+        if store is None:
+            raise SystemExit("--refresh-procedures reads the loaded sittings; no --dry-run")
+        loader.refresh_procedures(store.procedure_ids(today - dt.timedelta(days=_REFRESH_DAYS)))
+        return 0
+    if store:
+        store.report_published(source.published_reports())
+    end = min(args.end or today, today)
+    listed = [day for year in range(args.start.year, end.year + 1)
+              for day in source.sittings(year) if args.start <= day <= end]
+    loaded = store.loaded() if store else {}
+    days = due(listed, loaded, source.revised_reports(), today)
+    logger.info("%d sittings listed, %d loaded, %d due", len(listed), len(loaded), len(days))
+    failed = []
+    for day in days:
+        try:
+            loader.sitting(day, loaded[day].content_sha256 if day in loaded else None)
+        except (SourceError, httpx.HTTPError) as exc:
+            logger.error("%s: %s", day, exc)
+            failed.append(day)
+    logger.info("done: %s", dict(loader.totals))
+    if failed:
+        logger.error("not loaded, next run tries again: %s", ", ".join(map(str, failed)))
+    return 1 if failed else 0
+
+
+def main(argv=None) -> int:
+    """CLI entry point; returns the process exit code."""
+    args = _arguments(argv)
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    source = Parliament()
+    if args.dry_run:
+        return run(args, Loader(source, None, None, None), source, None)
+    store = SittingStore(os.environ["EVENTS_DATABASE_URL"])
+    log = EventLog.from_env()
+    data_dir = os.environ.get("PARLIAMENT_DATA_DIR", "/edgar-data/parliament")
+    try:
+        return run(args, Loader(source, store, log, data_dir), source, store)
+    finally:
+        log.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

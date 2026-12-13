@@ -1,0 +1,341 @@
+"""load_eu_parliament: what is said and voted in plenary, from the
+Parliament's records to events.
+
+The fixture is cut from the API's answer for the sitting of 24 November 2026
+(and one decision of 5 April 2022): whole records, with fewer languages and
+three voters a side.
+"""
+# pylint: disable=redefined-outer-name
+from __future__ import annotations
+
+import contextlib
+import copy
+import datetime as dt
+import gzip
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fontem_event_schemas import validate
+
+from src.etl import load_eu_parliament as lp
+from src.etl.parliament import records
+from src.etl.parliament.source import Parliament, SourceError
+from src.etl.parliament.state import Loaded
+
+FIXTURE = Path(__file__).parent / "fixtures" / "parliament" / "sitting_2026_11_24.json"
+DAY = dt.date(2026, 11, 24)
+UTC = dt.timezone.utc
+
+KELLER = {
+    "identifier": "22858", "label": "Fabienne KELLER", "givenName": "Fabienne",
+    "familyName": "Keller", "bday": "1959-10-20", "hasEmail": "mailto:someone@example.eu",
+    "hasMembership": [
+        {"organization": "org/7035",
+         "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP",
+         "memberDuring": {"startDate": "2024-07-16"}},
+        {"organization": "org/ep-10", "role": "def/ep-roles/MEMBER_PARLIAMENT",
+         "represents": ["http://publications.europa.eu/resource/authority/country/FRA"],
+         "memberDuring": {"startDate": "2024-07-16"}},
+        {"organization": "org/ep-9", "role": "def/ep-roles/MEMBER_PARLIAMENT",
+         "represents": ["http://publications.europa.eu/resource/authority/country/FRA"],
+         "memberDuring": {"startDate": "2019-07-02", "endDate": "2024-07-15"}},
+    ],
+}
+RENEW = {"identifier": "7035", "label": "Renew", "prefLabel": {"en": "Renew Europe Group"}}
+
+
+@pytest.fixture
+def raw():
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def sitting(raw):
+    return records.parse_sitting(raw["sitting"], {})
+
+
+def _speech(sitting, number):
+    return next(s for s in sitting.speeches if s["speech_id"].endswith(number))
+
+
+# ── Records ───────────────────────────────────────────────────────────
+
+
+def test_every_record_is_a_valid_event(sitting):
+    assert (len(sitting.debates), len(sitting.speeches), len(sitting.votes)) == (3, 4, 1)
+    for event, payloads in (("UpsertDebate", sitting.debates), ("UpsertSpeech", sitting.speeches),
+                            ("UpsertParliamentVote", sitting.votes)):
+        for payload in payloads:
+            validate(event, 1, payload)
+
+
+def test_a_speech_keeps_its_own_language_beside_the_translation(sitting):
+    speech = _speech(sitting, "2017106165908")
+    assert speech["language"] == "fr"
+    assert speech["text"].startswith("Madame la Présidente, Monsieur le Commissaire")
+    assert speech["text_en"].startswith("Madam President, Commissioner, ladies and gentlemen")
+    assert speech["text_en_origin"] == "machine"
+    assert (speech["speaker_name"], speech["speaker_group"]) == ("Laurence Farreng", "Renew")
+    assert speech["speaker_role"] == "on behalf of the Group Renew"
+    assert "Farreng" not in speech["text"] and "<" not in speech["text"]
+
+
+def test_a_speech_made_in_english_has_no_translation(sitting):
+    speech = _speech(sitting, "2017106130019")
+    assert speech["language"] == "en" and "text_en" not in speech
+
+
+def test_a_blue_card_question_and_a_written_statement_are_told_apart(sitting):
+    question = _speech(sitting, "2017106054291")
+    assert (question["kind"], question["speaker_role"]) == ("speech", "blue card question")
+    assert _speech(sitting, "2017107613782")["kind"] == "written_statement"
+
+
+def test_the_reports_own_remarks_are_not_speech(sitting):
+    assert sitting.skipped["PROCEEDING_ACTIVITY"] == 1
+    assert not [s for s in sitting.speeches if "vote closed" in s["text"].lower()]
+
+
+def test_a_translation_never_stands_in_for_a_missing_original(raw):
+    """Without the Estonian text there is nothing to quote: the statement is
+    counted as left out, not loaded as if made in another language."""
+    work = raw["sitting"]["speeches"][3]["recorded_in_a_realization_of"][0]
+    del work["api:xmlFragment"]["et"]
+    sitting = records.parse_sitting(raw["sitting"], {})
+    assert sitting.skipped["original not among the texts"] == 1
+    assert len(sitting.speeches) == 3
+
+
+def test_an_older_untagged_translation_is_not_called_a_machines(raw):
+    work = raw["sitting"]["speeches"][0]["recorded_in_a_realization_of"][0]
+    work["api:xmlFragment"]["en"] = work["api:xmlFragment"]["en"].replace(
+        ' xml:lang="fr-t-en-mtec"', "")
+    speech = _speech(records.parse_sitting(raw["sitting"], {}), "2017106165908")
+    assert speech["text_en_origin"] == "unstated"
+
+
+def test_a_roll_call_names_its_voters_and_its_procedure(sitting):
+    vote, = sitting.votes
+    assert (vote["votes_for"], vote["votes_against"], vote["votes_abstention"]) == (463, 193, 10)
+    assert vote["voters_for"] == ["197672", "256870", "257065"]
+    assert vote["corrected_to_against"] == ["197552"]
+    assert vote["procedure_ids"] == ["2026-2074"]
+    assert vote["titles"]["en"].startswith("Multiannual plan for the fisheries")
+
+
+def test_a_lapsed_roll_call_is_not_a_vote(sitting):
+    assert sitting.skipped["roll call without a count"] == 1
+
+
+def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
+    raw["sitting"]["decisions"] = [raw["older_decision"]]
+    documents = records.documents_by_procedure([
+        {"process_id": "2021-0202", "created_a_realization_of": ["eli/dl/doc/A-9-2022-0045"]}])
+    vote, = records.parse_sitting(raw["sitting"], documents).votes
+    assert vote["procedure_ids"] == ["2021-0202"]
+
+
+def test_a_document_two_procedures_share_decides_nothing():
+    shared = [{"process_id": p, "created_a_realization_of": ["eli/dl/doc/A-9-2022-0045"]}
+              for p in ("2021-0202", "2021-0203")]
+    assert records.documents_by_procedure(shared) == {}
+
+
+def test_a_member_is_their_office_and_no_private_detail():
+    politician = records.parse_member(KELLER, {"7035": RENEW})
+    validate("UpsertPolitician", 1, politician)
+    assert politician["name"] == "Fabienne Keller" and politician["country"] == "FRA"
+    assert [m["term"] for m in politician["mandates"]] == [9, 10]
+    assert politician["groups"] == [
+        {"code": "Renew", "name": "Renew Europe Group", "start_date": "2024-07-16"}]
+    assert "1959" not in json.dumps(politician) and "example.eu" not in json.dumps(politician)
+
+
+# ── Source ────────────────────────────────────────────────────────────
+
+
+def _parliament(answer) -> Parliament:
+    """A client whose every request gets `answer(url, params)`."""
+    def get(url, *, params=None, timeout, follow_redirects):
+        assert timeout and follow_redirects
+        response = answer(url, params or {})
+        response.request = httpx.Request("GET", url)
+        return response
+    return Parliament(get=get, min_interval_s=0)
+
+
+def test_a_list_shorter_than_its_total_is_refused():
+    """Paging lost 7% of a sitting's speeches without any error."""
+    source = _parliament(lambda *_: httpx.Response(
+        200, json={"data": [{"id": "a"}, {"id": "a"}], "meta": {"total": 2}}))
+    with pytest.raises(SourceError, match="1 records, 2 announced"):
+        source.sitting(DAY)
+
+
+def test_a_sitting_is_asked_for_whole_with_its_text():
+    asked = []
+    def answer(url, params):
+        asked.append((url.rsplit("/v2/", 1)[1], params))
+        return httpx.Response(204)
+    assert _parliament(answer).sitting(DAY) == {
+        "speeches": [], "activities": [], "decisions": [], "votes": []}
+    path, params = asked[0]
+    assert path == "speeches" and "offset" not in params
+    assert params["include-output"] == "xml_fragment" and params["limit"] == 1000
+    assert params["sitting-date"] == params["sitting-date-end"] == "2026-11-24"
+
+
+def test_ids_are_asked_for_in_addresses_the_api_accepts():
+    """Over about 1 KB it answers 403."""
+    asked = []
+    def answer(url, _params):
+        asked.append(url)
+        return httpx.Response(200, json={"data": [
+            {"id": i, "process_id": i} for i in url.rsplit("/", 1)[1].split(",")]})
+    ids = [f"2024-{n:04d}" for n in range(45)]
+    assert [p["process_id"] for p in _parliament(answer).procedures(ids)] == ids
+    assert len(asked) == 3 and max(map(len, asked)) < 900
+
+
+def test_the_feeds_say_which_reports_are_out_and_which_were_revised():
+    rss = ("<rss><channel><item><link>https://www.europarl.europa.eu/doceo/document/"
+           "CRE-10-2026-11-26_EN.html</link><pubDate>Fri, 27 Nov 2026 11:13:47 GMT</pubDate>"
+           "</item></channel></rss>")
+    atom = ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>https://data.europarl.europa.eu/'
+            "eli/dl/doc/CRE-10-2026-11-24</id><updated>2026-12-08T21:24:44.241Z</updated></entry>"
+            "<entry><id>https://data.europarl.europa.eu/eli/dl/doc/PV-10-2026-11-24</id>"
+            "<updated>2026-12-09T00:00:00Z</updated></entry></feed>")
+    source = _parliament(lambda url, _: httpx.Response(200, text=rss if "/rss/" in url else atom))
+    assert source.published_reports() == {
+        dt.date(2026, 11, 26): dt.datetime(2026, 11, 27, 11, 13, 47, tzinfo=UTC)}
+    assert source.revised_reports() == {
+        DAY: dt.datetime(2026, 12, 8, 21, 24, 44, 241000, tzinfo=UTC)}
+
+
+def test_the_law_a_procedure_produced_comes_from_cellar_by_number():
+    def answer(_url, params):
+        assert "<http://publications.europa.eu/resource/procedure/2022_66>" in params["query"]
+        return httpx.Response(200, json={"results": {"bindings": [{
+            "procedure": {"value": "http://publications.europa.eu/resource/procedure/2022_66"},
+            "celex": {"value": "32024L1385"}}]}})
+    assert _parliament(answer).acts(["2022-0066", "2023-0212"]) == {"2022-0066": ["32024L1385"]}
+
+
+# ── Loading ───────────────────────────────────────────────────────────
+
+
+def test_due_is_what_is_missing_or_revised_since():
+    at = dt.datetime(2026, 11, 28, tzinfo=UTC)
+    days = [dt.date(2021, 6, 23), dt.date(2026, 11, 23), DAY, dt.date(2026, 11, 25),
+            dt.date(2026, 12, 14)]
+    loaded = {d: Loaded(d, at, "x") for d in (DAY, dt.date(2026, 11, 25))}
+    revised = {DAY: at + dt.timedelta(days=10), dt.date(2026, 11, 25): at - dt.timedelta(days=1)}
+    assert lp.due(days, loaded, revised, today=dt.date(2026, 12, 13)) == [
+        dt.date(2026, 11, 23), DAY]
+
+
+class _Source:
+    """The source as the loader uses it, over the fixture."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def sitting(self, _day):
+        return copy.deepcopy(self.raw)
+
+    def member_ids(self, _term):
+        return {"22858"}
+
+    def members(self, ids):
+        return [{**KELLER, "identifier": i} for i in sorted(ids)]
+
+    def bodies(self, _ids):
+        return [RENEW]
+
+    def procedures(self, ids):
+        return [{"process_id": i, "label": f"{i[:4]}/{i[5:]}(INI)",
+                 "process_type": "def/ep-procedure-types/INI"} for i in sorted(ids)]
+
+    def acts(self, _ids):
+        return {}
+
+
+class _Log:
+    """Captures what is emitted, batch by batch."""
+
+    def __init__(self):
+        self.batches = []
+
+    @contextlib.contextmanager
+    def batch(self, _batch_id, producer, *, chunk):
+        assert producer == "load_eu_parliament" and chunk > 1
+        self.batches.append([])
+        yield self
+
+    def upsert(self, event, *, iri, domain, payload):
+        assert domain == "parliament"
+        validate(event, 1, payload)
+        self.batches[-1].append((event, iri))
+
+
+def test_a_sitting_is_one_batch_with_people_before_their_speeches(raw, tmp_path):
+    log = _Log()
+    lp.Loader(_Source(raw["sitting"]), None, log, str(tmp_path)).sitting(DAY)
+    assert len(log.batches) == 1
+    batch = log.batches[0]
+    events = [event for event, _ in batch]
+    assert events == sorted(events, key=[
+        "UpsertPolitician", "UpsertLegislativeProcedure", "UpsertDebate", "UpsertSpeech",
+        "UpsertParliamentVote"].index)
+    assert events.count("UpsertSpeech") == 4
+    assert ("UpsertSpeech", "http://data.fontem.eu/id/Speech/"
+            "MTG-PL-2026-11-24-OTH-2017106165908") in batch
+
+
+def test_the_artifact_keeps_every_language_the_events_leave_out(raw, tmp_path):
+    lp.Loader(_Source(raw["sitting"]), None, None, str(tmp_path)).sitting(DAY)
+    path, = tmp_path.glob("sittings/2026-11-24/*.json.gz")
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        assert json.load(fh) == raw["sitting"]
+    assert path.with_name(path.name.replace(".json.gz", ".manifest.json")).exists()
+
+
+def test_a_report_reissued_with_the_same_words_emits_nothing(raw, tmp_path):
+    same = lp.content_hash(records.parse_sitting(raw["sitting"], {}))
+    log = _Log()
+    loader = lp.Loader(_Source(raw["sitting"]), None, log, str(tmp_path))
+    loader.sitting(DAY, known_hash=same)
+    assert not log.batches and not list(tmp_path.iterdir())
+    assert loader.totals["unchanged"] == 1
+    loader.sitting(DAY, known_hash="what it said before")
+    assert len(log.batches) == 1
+
+
+def test_a_sitting_without_text_yet_is_left_for_the_next_run(raw, tmp_path):
+    log = _Log()
+    loader = lp.Loader(_Source({**raw["sitting"], "speeches": []}), None, log, str(tmp_path))
+    loader.sitting(DAY)
+    assert not log.batches and loader.totals["waiting"] == 1
+
+
+def test_a_commissioner_is_loaded_from_what_the_report_prints():
+    printed = {"name": "Johannes Hahn", "role": "Member of the Commission", "group": ""}
+    payload = records.other_speaker("101463", printed)
+    validate("UpsertPolitician", 1, payload)
+    assert payload["is_member"] is False and payload["role"] == "Member of the Commission"
+
+
+# ── Schedule ──────────────────────────────────────────────────────────
+
+
+def test_both_jobs_are_scheduled_watched_and_credited():
+    from src.data_quality.assertions.catalog import (  # pylint: disable=import-outside-toplevel
+        SOURCE_CADENCE_HOURS)
+    root = Path(__file__).parent.parent
+    chart = (root / "deployment-etl/templates/cronjob-eu-parliament.yaml").read_text("utf-8")
+    catalogue = (root / "src/catalogue/sources.yaml").read_text("utf-8")
+    for job in ("etl-eu-parliament", "etl-eu-parliament-procedures"):
+        assert f'"name" "{job}"' in chart and job in catalogue
+        assert job in SOURCE_CADENCE_HOURS
