@@ -678,8 +678,9 @@ ASSERTIONS: list[Assertion] = [
         "RETURN count(*) AS violations, collect(c.name)[0] AS detail",
         zero_with_detail("companies with two current majority holders"),
         "163 on 2026-12-13, all AMF's: a holder that sells declares nothing more, so its last "
-        "stake stays current beside the buyer's (Tivoly: Holding Tivoly, 2014, and Peugeot "
-        "Frères Industrie, 2022). A newer majority should end the older one.",
+        "stake stood beside the buyer's (Tivoly: Holding Tivoly, 2014, and Peugeot Frères "
+        "Industrie, 2022). Its loader now ends a stake a later one leaves no room for. The 65 "
+        "left are for a reader: two notices about one sale, or a person and their own holding.",
     ),
     Assertion(
         "values.nobody_runs_a_struck_off_company", VALUES,
@@ -798,7 +799,7 @@ ASSERTIONS: list[Assertion] = [
         "96% did on 2026-12-13; the rest are blank at the source. A fall means a feed dropped "
         "the holders' ids or the loader stopped reading them, and the contracts drop off every "
         "company page. It looked at one twentieth of the register until then, and so never saw "
-        "that EDF prints 'Donnée protégée' for the supplier of each of its 6,754 contracts.",
+        "that EDF prints 'Donnée protégée' for the supplier of each of its 6,750 contracts.",
     ),
     Assertion(
         "coverage.decp_contracts_recent", COVERAGE,
