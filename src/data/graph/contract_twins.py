@@ -40,7 +40,7 @@ import unicodedata
 from typing import Any, Callable
 from urllib.parse import quote
 
-from fontem_event_schemas.integrity import contract_red_flags
+from fontem_event_schemas.integrity import UNCLASSIFIED_PROCEDURES, contract_red_flags
 
 #: A value difference smaller than this share of the larger value, or than one
 #: euro, is rounding, not a disagreement.
@@ -58,9 +58,6 @@ _NAME_NOISE = frozenset("""
 _BUYER_NOISE = _NAME_NOISE | frozenset("""
     camara municipal municipio
 """.split())
-
-#: TED codes that classify nothing (a legacy catch-all): not compared.
-_UNCLASSIFIED_PROCEDURES = frozenset({"oth-single", "oth-mult"})
 
 #: The register's public page for one of its contracts, by its own id.
 SOURCE_URLS = {
@@ -340,7 +337,7 @@ def _buyer_conflict(ted: dict, bases: list[dict]) -> dict | None:
 def _procedure_conflict(ted: dict, bases: list[dict]) -> dict | None:
     tp = ted.get("procedure_type")
     bp = sorted({b["procedure_type"] for b in bases if b.get("procedure_type")})
-    if not tp or tp in _UNCLASSIFIED_PROCEDURES or not bp or tp in bp:
+    if not tp or tp in UNCLASSIFIED_PROCEDURES or not bp or tp in bp:
         return None
     return {"field": "procedure_type", "ted": tp, "base": bp}
 
@@ -427,12 +424,15 @@ def _base_reading(field: str, bases: list[dict]) -> Any:
 
 def _shown(field: str, ted_value: Any, bases: list[dict], disputed: set[str]) -> Any:
     """The value the page shows: the register's where the two disagree, else
-    TED's, else the register's where only it states one. Not the price:
-    ``register_priced`` (module doc)."""
+    TED's, else the register's where only it states one. A procedure TED
+    files as "other" states none. Not the price: ``register_priced`` (module
+    doc)."""
     base = _base_reading(field, bases)
-    if field in disputed and base is not None:
+    says_nothing = ted_value is None or (
+        field == "procedure_type" and ted_value in UNCLASSIFIED_PROCEDURES)
+    if base is not None and (says_nothing or field in disputed):
         return base
-    return ted_value if ted_value is not None else base
+    return ted_value
 
 
 #: What a row or page says about TED's own value. None of it describes the

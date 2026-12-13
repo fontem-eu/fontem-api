@@ -1,5 +1,6 @@
 """Checks written after reading INPI's first load by eye (2026-12-13)."""
 import pytest
+from fontem_event_schemas.integrity import UNCLASSIFIED_PROCEDURES
 
 from src.data_quality.assertions.catalog import BLOCK, WARN, by_id
 from src.etl.company_dates import FILLER_DAYS, real_creation_date
@@ -80,3 +81,8 @@ def test_two_companies_on_one_node_are_told_from_a_mistyped_vat():
 def test_the_lag_is_the_consumers_that_runs():
     query = by_id()["linguistics.embedding_sink_lag"].query
     assert "consumer_name = 'embedding_sink')" in query
+
+
+def test_the_check_names_the_procedures_the_flags_leave_out():
+    query = by_id()["values.other_procedure_flags_nothing"].query
+    assert all(f"'{code}'" in query for code in UNCLASSIFIED_PROCEDURES)

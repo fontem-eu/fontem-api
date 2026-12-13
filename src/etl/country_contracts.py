@@ -15,9 +15,8 @@ trusted. Per year and per where the contract is published:
 
 ``no_call`` counts contracts awarded without a call for tenders, out of the
 ``call_known`` ones whose procedure says. It is read from the procedure, not
-from the contract's ``is_no_call`` flag: the flag also marks TED's "other
-single-stage procedure", which says nothing about a call, and is missing on
-France's "procédure adaptée", which needs one and is half of DECP.
+from the contract's ``is_no_call`` flag, which is missing on France's
+"procédure adaptée": that one needs a call and is half of DECP.
 ``framework`` is the part of the money that is framework agreements: what may
 be bought under one, not what was.
 
