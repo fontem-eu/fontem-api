@@ -678,8 +678,9 @@ ASSERTIONS: list[Assertion] = [
         "RETURN count(*) AS violations, collect(c.name)[0] AS detail",
         zero_with_detail("companies with two current majority holders"),
         "163 on 2026-12-13, all AMF's: a holder that sells declares nothing more, so its last "
-        "stake stays current beside the buyer's (Tivoly: Holding Tivoly, 2014, and Peugeot "
-        "Frères Industrie, 2022). A newer majority should end the older one.",
+        "stake stood beside the buyer's (Tivoly: Holding Tivoly, 2014, and Peugeot Frères "
+        "Industrie, 2022). Its loader now ends a stake a later one leaves no room for. The 65 "
+        "left are for a reader: two notices about one sale, or a person and their own holding.",
     ),
     Assertion(
         "values.nobody_runs_a_struck_off_company", VALUES,
@@ -791,14 +792,15 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "coverage.decp_contracts_name_a_supplier", COVERAGE,
         "French register contracts name their supplier, or print that they don't", WARN, "cypher",
-        "MATCH (c:Contract {source: 'decp-fr'}) RETURN count(c) AS total, "
-        "count(CASE WHEN EXISTS { (c)-[:AWARDED_TO]->() } "
-        "OR c.suppliers_withheld_count > 0 THEN 1 END) AS covered",
+        # By key, and no property read where there is a supplier: 70 s otherwise.
+        "MATCH (c:Contract) WHERE c.contract_key STARTS WITH 'decp-fr:' "
+        "RETURN count(c) AS total, count(CASE WHEN EXISTS { (c)-[:AWARDED_TO]->() } THEN 1 "
+        "WHEN c.suppliers_withheld_count > 0 THEN 1 END) AS covered",
         min_coverage(0.95, "DECP contracts with a supplier"),
         "96% did on 2026-12-13; the rest are blank at the source. A fall means a feed dropped "
         "the holders' ids or the loader stopped reading them, and the contracts drop off every "
         "company page. It looked at one twentieth of the register until then, and so never saw "
-        "that EDF prints 'Donnée protégée' for the supplier of each of its 6,754 contracts.",
+        "that EDF prints 'Donnée protégée' for the supplier of each of its 6,750 contracts.",
     ),
     Assertion(
         "coverage.decp_contracts_recent", COVERAGE,
@@ -2412,7 +2414,8 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "values.framework_id_is_normalised", VALUES,
         "Every framework_id is a canonical grouping key", BLOCK, "cypher",
-        "MATCH (c:Contract) WHERE c.framework_id IS NOT NULL AND ("
+        # A register's framework numbers are its own ("decp-fr:…:2021AC-04").
+        "MATCH (c:Contract) WHERE c.source IS NULL AND c.framework_id IS NOT NULL AND ("
         "c.framework_id =~ '^0[0-9]*-[0-9]{4}$' OR "
         "c.framework_id =~ '.*-[0-9]{2}$' OR "
         "c.framework_id =~ '^0+$') "
@@ -2432,7 +2435,7 @@ ASSERTIONS: list[Assertion] = [
         "coverage.framework_key_present", COVERAGE,
         "Framework contracts published since 2025 carry a framework key "
         "(>=70%)", WARN, "cypher",
-        "MATCH (c:Contract) WHERE c.is_framework = true "
+        "MATCH (c:Contract) WHERE c.source IS NULL AND c.is_framework = true "
         "AND c.publication_date >= '2025-01-01' "
         "RETURN count(*) AS total, count(c.framework_id) AS covered",
         min_coverage(0.70, "framework key"),
@@ -2821,7 +2824,7 @@ ASSERTIONS: list[Assertion] = [
         "coverage.ted_bidder_disclosure_rate", COVERAGE,
         "Recent contracts mostly carry a bidder count", WARN, "cypher",
         "MATCH (c:Contract {is_current: true}) "
-        "WHERE c.publication_date >= '2025' "
+        "WHERE c.source IS NULL AND c.publication_date >= '2025' "
         "RETURN count(*) AS total, count(c.tenders_received) AS covered",
         min_coverage(0.75, "recent contracts with a bidder count"),
         "Guards the 2026-07-26 t-esubm fix. The extractor accepted only "
