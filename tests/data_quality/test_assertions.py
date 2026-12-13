@@ -147,6 +147,9 @@ def test_values_block_except_documented_warn():
         # whose EPS is in another scale. It warns when that population
         # grows, which means a loader started mis-scaling.
         "values.eps_scale_consistent",
+        # What a register itself mistypes: a year, or a holding put in as a person.
+        "values.company_creation_date_is_a_date",
+        "values.company_ended_after_it_began", "values.person_is_a_person",
     }
 
 

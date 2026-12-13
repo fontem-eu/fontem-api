@@ -17,14 +17,17 @@ def person(surname, *given, born="1960-05", role="30", active=True, usage=None, 
                 "nomUsage": usage}}}
 
 
-def company(siren, name, role="73", active=True, sole=False):
+def company(siren, name, role="73", active=True, single=False):
+    """``single``: that company has a single shareholder itself."""
     return {"typeDePersonne": "ENTREPRISE", "roleEntreprise": role, "actif": active,
-            "entreprise": {"siren": siren, "denomination": name, "indicateurAssocieUnique": sole}}
+            "entreprise": {"siren": siren, "denomination": name,
+                           "indicateurAssocieUnique": single}}
 
 
 def record(siren, *powers, kind="personneMorale", hidden=False, updated="2026-01-01",
            form="5710", **more):
-    body = {"identite": {"entreprise": {"codeApe": "7022Z", "dateImmat": "2001-02-03"},
+    body = {"identite": {"entreprise": {"codeApe": "7022Z", "dateImmat": "2001-02-03",
+                                        "dateDebutActiv": "1998-06-30"},
                          "description": {"montantCapital": 50000.0, "deviseCapital": "EUR"}},
             "adresseEntreprise": {"adresse": {"commune": "LYON", "codePostal": "69003"}},
             "composition": {"pouvoirs": list(powers)}}

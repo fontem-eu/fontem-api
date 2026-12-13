@@ -645,6 +645,135 @@ ASSERTIONS: list[Assertion] = [
         "The register gives officers' month of birth. It is used to tell two people of one "
         "name apart and is neither stored nor shown (the owner, 2026-12-10).",
     ),
+    # ---- What reading INPI's first load by eye turned up (2026-12-13) --------
+    # Each of these was found by hand that night. They look at every source.
+    Assertion(
+        "values.inpi_stake_has_no_percentage", VALUES,
+        "No stake from INPI's register carries a percentage", BLOCK, "cypher",
+        "MATCH ()-[r:OWNS]->() WHERE r.source_dataset = 'inpi-rne' "
+        "AND r.pct_capital IS NOT NULL RETURN count(r) AS violations",
+        zero_violations("stakes with a percentage"),
+        "The register names partners, never shares. A flag on officers' companies, read as "
+        "'sole shareholder', had put 100% on 7,765 stakes; it says that the officer company "
+        "has a single shareholder itself (it is set on auditors), and GLEIF's parents agreed "
+        "no more often with it than without.",
+    ),
+    Assertion(
+        "grain.one_owner_of_the_whole", GRAIN,
+        "No company has two holders who each own all of it", BLOCK, "cypher",
+        "MATCH (o)-[r:OWNS]->(c:Company) "
+        "WHERE r.pct_capital >= 99.9 AND coalesce(r.current, r.valid_to IS NULL) "
+        "WITH c, r.source_dataset AS ds, count(DISTINCT o) AS n WHERE n > 1 "
+        "RETURN count(*) AS violations, collect(c.name)[0] AS detail",
+        zero_with_detail("companies owned whole by two holders at once"),
+        "It cannot be. 883 companies had two or more 'sole' shareholders before the flag "
+        "above was understood: the contradiction gives a misread field away.",
+    ),
+    Assertion(
+        "grain.one_majority_owner", GRAIN,
+        "A company has one majority holder at a time, per source", WARN, "cypher",
+        "MATCH (o)-[r:OWNS]->(c:Company) "
+        "WHERE r.pct_capital > 50 AND coalesce(r.current, r.valid_to IS NULL) "
+        "WITH c, r.source_dataset AS ds, count(DISTINCT o) AS n WHERE n > 1 "
+        "RETURN count(*) AS violations, collect(c.name)[0] AS detail",
+        zero_with_detail("companies with two current majority holders"),
+        "163 on 2026-12-13, all AMF's: a holder that sells declares nothing more, so its last "
+        "stake stays current beside the buyer's (Tivoly: Holding Tivoly, 2014, and Peugeot "
+        "Frères Industrie, 2022). A newer majority should end the older one.",
+    ),
+    Assertion(
+        "values.nobody_runs_a_struck_off_company", VALUES,
+        "Nobody is in office at a company INPI has struck off", BLOCK, "cypher",
+        "MATCH ()-[r:DIRECTS|DIRECTOR_OF|OWNS]->(c:Company) "
+        "WHERE r.source_dataset = 'inpi-rne' AND r.current AND c.struck_off_date IS NOT NULL "
+        "RETURN count(r) AS violations",
+        zero_violations("people or companies in office at a dissolved company"),
+        "The register leaves officers marked active after the strike-off: 10,741 were loaded "
+        "so. The strike-off date itself was right for 199 of 200 checked with INSEE.",
+    ),
+    Assertion(
+        "values.company_creation_date_is_a_date", VALUES,
+        "Company creation dates are dates, not filler (sample of 1 in 32)", WARN, "cypher",
+        "MATCH (c:Company) WHERE c.gmr_id < '08' AND c.entity_creation_date IS NOT NULL "
+        "RETURN count(c) AS total, "
+        "count(CASE WHEN left(c.entity_creation_date, 10) IN ['1900-01-01', '1901-01-01'] "
+        "OR c.entity_creation_date < '0700' THEN 1 END) AS violations",
+        zero_violations("filler creation dates", "total"),
+        "1 January 1900, or a year cut short (0021-03-14). About 4 in 1,000, from GLEIF, "
+        "whose loader no longer passes them on; what is there goes as companies are sent again.",
+    ),
+    Assertion(
+        "values.company_ended_after_it_began", VALUES,
+        "No company was struck off before it was created (sample of 1 in 32)", WARN, "cypher",
+        "MATCH (c:Company) WHERE c.gmr_id < '08' AND c.struck_off_date IS NOT NULL "
+        "AND c.entity_creation_date IS NOT NULL RETURN count(c) AS total, "
+        "count(CASE WHEN c.struck_off_date < left(c.entity_creation_date, 10) THEN 1 END) "
+        "AS violations",
+        zero_violations("companies that ended before they began", "total"),
+        "The creation date was first read from the day a company joined its present court's "
+        "register, which starts anew when its seat moves. One in five was a year or more off.",
+    ),
+    Assertion(
+        "values.person_is_a_person", VALUES,
+        "People from registers are not organisations", WARN, "cypher",
+        "MATCH (p:Person) WHERE toUpper(p.name) =~ '(^|.* )(HOLDING|FEDERATION|COMITE|"
+        "REPRESENTANT|SYNDICAT|ASSOCIATION|MUTUELLE|SOCIETE|LIMITED|LTD|GMBH|CONSULTANTS|"
+        "CHAMBRE|MAIRIE|SARL)( .*|$)' OR p.name =~ '.*[0-9:].*' "
+        "RETURN count(p) AS violations, collect(p.name)[0] AS detail",
+        zero_with_detail("people named like an organisation or a note"),
+        "Clerks enter organisations in the person form: 'Vigot Holding', 'Comité "
+        "interprofessionnel du vin de Champagne', 'Représentant la ville de Créteil: ...'.",
+    ),
+    Assertion(
+        "grain.nobody_runs_150_companies", GRAIN,
+        "No person is in office at 150 companies or more", WARN, "cypher",
+        "MATCH (p:Person) WITH p, COUNT { (p)-[r:DIRECTS WHERE coalesce(r.current, true)]->() } "
+        "AS n WHERE n >= 150 RETURN count(p) AS violations, collect(p.name)[0] AS detail",
+        zero_with_detail("people in office at 150 companies or more"),
+        "The sign of several people made one. The most on 2026-12-13 was 70 in Latvia and 64 "
+        "in France (a financier of leased aircraft), each looked at and real.",
+    ),
+    Assertion(
+        "golden.boards_everyone_knows", GOLDEN,
+        "Well-known chairs are on their companies' boards (4 of 5)", BLOCK, "cypher",
+        "UNWIND [['775670417', 'ARNAULT'], ['582110987', 'ARNAULT'], ['542107651', 'CLAMADIEU'], "
+        "['552032534', 'SCHNEPP'], ['552081317', 'FONTANA']] AS x "
+        "MATCH (n:Company) WHERE n.registered_as = x[0] AND n.country = 'FRA' "
+        "WITH x, collect(n) AS ns UNWIND ns AS n "
+        "OPTIONAL MATCH (n)-[:SAME_AS*1..3]-(t:Company) "
+        "WITH x, ns, collect(DISTINCT t) AS joined WITH x, ns + joined AS cls "
+        "WITH x, any(c IN cls WHERE EXISTS { (c)<-[r:DIRECTS WHERE r.current]-(p:Person) "
+        "WHERE toUpper(p.name) ENDS WITH x[1] }) AS found "
+        "RETURN count(DISTINCT CASE WHEN found THEN x END) AS found",
+        at_least("found", 4, "chairs found"),
+        "LVMH and Christian Dior (Arnault), Engie (Clamadieu), Danone (Schnepp), EDF (Fontana). "
+        "The dry run lost LVMH's chairman, whom INPI files under 'Autre'; no count showed it. "
+        "People leave: when two are gone, look them up and change the list.",
+    ),
+    Assertion(
+        "coverage.register_twins_joined", COVERAGE,
+        "Records of one French company number are joined (at most 3% not)", WARN, "cypher",
+        "MATCH (c:Company) WHERE c.country = 'FRA' AND c.registered_as IS NOT NULL "
+        "WITH c.registered_as AS number, count(c) AS n, "
+        "sum(CASE WHEN EXISTS { (c)-[:SAME_AS]-() } THEN 0 ELSE 1 END) AS alone WHERE n > 1 "
+        "RETURN 1000 * sum(CASE WHEN alone > 0 THEN 1 ELSE 0 END) / count(*) AS permille",
+        le_threshold("permille", 30, "per thousand not joined"),
+        "Officers hang on one record and a page reads them over SAME_AS; from a record not "
+        "joined yet, a company seems to have none. 54 per thousand on 2026-12-13, waiting "
+        "for a consolidator days behind.",
+    ),
+    Assertion(
+        "coverage.contracts_after_strike_off", COVERAGE,
+        "Few French contracts are signed half a year after the supplier was struck off (<= 1%)",
+        WARN, "cypher",
+        "MATCH (k:Contract)-[:AWARDED_TO]->(c:Company) "
+        "WHERE k.contract_key STARTS WITH 'decp-fr:2000' "
+        "RETURN 1000 * count(CASE WHEN date(k.signed_date) > date(c.struck_off_date) "
+        "+ duration({days: 180}) THEN 1 END) / count(k) AS permille",
+        le_threshold("permille", 10, "per thousand"),
+        "3 per thousand on 2026-12-13: buyers still giving a dissolved company's number after "
+        "a merger (Socotec France, 2018). More would mean a strike-off date read wrongly.",
+    ),
     # ---- France's DECP (load_decp_fr) ----------------------------------------
     Assertion(
         "grain.decp_amounts_believable", GRAIN,

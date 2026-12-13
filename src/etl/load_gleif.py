@@ -37,6 +37,7 @@ from src.etl.data_description import DataDescription
 
 from . import gmr_id
 from ._http import HTTP_HEADERS
+from .company_dates import real_creation_date
 
 DESCRIPTION = DataDescription(
     producer="load_gleif",
@@ -192,7 +193,8 @@ def _gleif_record(entity, elem, lei):
         "registration_status": (
             _text(reg, TAG_REGISTRATION_STATUS) if reg is not None else None)
         or None,
-        "entity_creation_date": _text(entity, TAG_ENTITY_CREATION_DATE) or None,
+        # Filler would overwrite the date a national register gave.
+        "entity_creation_date": real_creation_date(_text(entity, TAG_ENTITY_CREATION_DATE)),
         "address": legal.get("address") or None,
         "city": legal.get("city") or None,
         "region": legal.get("region") or None,

@@ -35,7 +35,7 @@ RETURN c.gmr_id AS gmr_id, c.vat AS vat, c.registered_as AS registered_as, c.lei
 _FACTS = """
 UNWIND $ids AS id MATCH (c:Company {gmr_id: id})
 RETURN id, c {.activity_code, .entity_creation_date, .struck_off_date, .city, .postal_code,
-              .share_capital} AS facts,
+              .share_capital, .share_capital_currency} AS facts,
        EXISTS { (c)<-[:AWARDED_TO]-(:Contract {source: 'decp-fr'}) } AS decp,
        [(o)-[r:OWNS]->(c) WHERE coalesce(r.source_dataset, '') <> $dataset
         | coalesce(o.gmr_id, o.authority_id)] AS owners
@@ -179,7 +179,7 @@ class InpiRegister(Trigger):
             events, result = graph.tell(record, gid, known, self.secret, task.result)
             step.events += _once(events, sent)
             outcome = "loaded" if result["edges"] or record.kind != LEGAL_PERSON else "no officers"
-            step.ended.append(Done(task.key, outcome, result if result["edges"] else None))
+            step.ended.append(Done(task.key, outcome, result))
         return step
 
     def _known(self, batch: list[tuple[Task, Record]]) -> tuple[graph.Known, set[str]]:
