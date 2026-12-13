@@ -221,6 +221,23 @@ def test_ted_catch_all_procedures_and_multi_lot_fields_are_not_compared():
                           _lot(value_eur=500.0, tenders_received=2, cpv="50100000")])
 
 
+def _flags(out):
+    return {k: out["integrity"].get(k) for k in ("is_no_call", "is_non_open")}
+
+
+def test_the_register_says_whether_there_was_a_call_where_ted_does_not():
+    """TED: "other, single stage". France: "Appel d'offres ouvert"."""
+    detail = _detail(procedure_type="oth-single", integrity={"procedure_type": "oth-single"})
+    ted = {**TED, "procedure_type": "oth-single"}
+    out = unify(detail, [ted, _lot(procedure_type="open")])
+    assert out["procedure_type"] == "open" and not out["conflicts"]
+    assert _flags(out) == {"is_no_call": False, "is_non_open": False}
+    detail = _detail(procedure_type="oth-single", integrity={"procedure_type": "oth-single"})
+    out = unify(detail, [ted, _lot(procedure_type=None)])
+    assert out["procedure_type"] == "oth-single"
+    assert _flags(out) == {"is_no_call": None, "is_non_open": None}
+
+
 def test_several_lots_keep_what_they_share_on_the_procedure_and_the_rest_per_lot():
     lots = [_lot(contract_key="base-pt:1", source_id="1", lot_title="Lote 1", value_eur=400.0),
             _lot(contract_key="base-pt:2", source_id="2", lot_title="Lote 2", value_eur=600.0,
