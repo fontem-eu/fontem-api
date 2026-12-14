@@ -298,7 +298,7 @@ class FontemStatsSource:
     # ── Catalog ──────────────────────────────────────────────────────
 
     _DATASETS_CORE_SQL = """
-        SELECT d.code, d.label, d.theme, d.nuts_levels, d.time_unit,
+        SELECT d.code, d.label, d.theme, d.source, d.nuts_levels, d.time_unit,
                d.update_freq::text AS update_freq, d.enabled,
                d.notes, d.dim_ids,
                -- Without the region names: 81% of the catalog on prod

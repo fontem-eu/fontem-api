@@ -140,3 +140,11 @@ def test_counts_are_the_stores_whatever_is_listed():
     answer = _service(Found(hits=listed, counts={"company": 2, "contract": 40}),
                       datasets=Found(hits=[crime])).search(Asked(query="banco"))
     assert answer.counts == {"company": 2, "contract": 40, "dataset": 1}
+
+
+def test_a_match_the_reader_cannot_see_is_shown():
+    act = _hit("legislation", "31992R1587", "Regulation on the supply of refined rape seed oil",
+               titles={"pt": "Regulamento relativo ao fornecimento de óleo de colza"})
+    stores = _service(Found(hits=[act]))
+    assert "rape seed" in stores.search(Asked(query="rape", lang="pt")).results[0]["matched"]
+    assert "matched" not in stores.search(Asked(query="rape", lang="en")).results[0]

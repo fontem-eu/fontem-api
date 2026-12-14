@@ -156,9 +156,10 @@ def card(one: Scored, asked: Asked) -> dict:
         out["title_original"] = hit.title
     if hit.other_names:
         out["other_names"] = hit.other_names
-    # Why this is here, when neither the title nor its original says so.
-    if one.matched and fold(one.matched) not in (fold(title), fold(hit.title)) \
-            and not any(has_every_word(asked.query, shown) for shown in (title, hit.title)):
+    # Why this is here, when the title shown does not say so: the reader of a
+    # translated title does not see that the original has the word.
+    if one.matched and fold(one.matched) != fold(title) \
+            and not has_every_word(asked.query, title):
         out["matched"] = snippet(asked.query, one.matched)
     return out
 
