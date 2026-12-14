@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -44,10 +45,13 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 import pycountry
 
-from src.api import search_lex
+from src.api import graph_schema, search_lex
 from src.analysis.contract_data_source import ContractDataSource
 from src.api.lang import safe_lang
 from src.data.linguistics.client import LinguisticsClient
+from src.search.model import Filters
+from src.search.scoring import Near
+from src.search.service import Asked, SearchService
 
 # ISO alpha-2 → alpha-3 lookup for the NUTS-0 country fallback below.
 # Contract/authority events in the search table only carry the alpha-3
@@ -65,6 +69,8 @@ def _nuts_country_iso3(nuts: str | None) -> str | None:
 
 
 logger = logging.getLogger(__name__)
+
+_COUNTRY = re.compile(r"^[A-Z]{3}$")
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -174,6 +180,14 @@ def _search_dsn() -> str | None:
         return None
     return (dsn.replace("postgresql+asyncpg://", "postgresql://")
                .replace("postgresql+psycopg://", "postgresql://"))
+
+
+def _require_dsn() -> str:
+    if dsn := _search_dsn():
+        return dsn
+    raise HTTPException(
+        status_code=503,
+        detail="search unavailable (SEARCH_DATABASE_URL / EVENTS_DATABASE_URL unset)")
 
 
 def _vec_literal(v: list[float]) -> str:
@@ -406,21 +420,20 @@ def search_results(
     *,
     linguistics: FromDishka[LinguisticsClient | None],
     contracts: FromDishka[ContractDataSource],
+    stores: FromDishka[SearchService],
 ) -> dict[str, Any]:
     """Faceted hybrid search across every entity type in one page.
 
     Returns SearchView-shaped envelope:
       {query, results, counts, has_more, timing_ms, mode, backend}
+
+    Where SEARCH_ENGINE is "stores" the stores answer themselves (src/search):
+    the envelope is the same, with ``mode`` "stores", and ``partial`` naming
+    the kinds whose store did not answer in time.
     """
-    dsn = _search_dsn()
-    if not dsn:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "search unavailable "
-                "(SEARCH_DATABASE_URL / EVENTS_DATABASE_URL unset)"
-            ),
-        )
+    if graph_schema.searches_stores():
+        return _stores_page(_asked(q, types, filters, lang, (limit, offset)), stores, contracts)
+    dsn = _require_dsn()
 
     types_arr = [t.strip() for t in (types or "").split(",") if t.strip()] or None
     f = filters
@@ -516,6 +529,63 @@ def search_results(
             "total": round(t_embed_ms + t_sql_ms, 1),
         },
     }
+
+
+def _asked(q: str, types: str | None, f: SearchFilters, lang: str | None,
+           page: tuple[int, int]) -> Asked:
+    """The request as the engines take it. A country that is not a code
+    matches nothing, as in the Postgres copy."""
+    country = f.country.upper() if f.country else None
+    return Asked(
+        query=q, types=tuple(t.strip() for t in (types or "").split(",") if t.strip()) or None,
+        filters=Filters(
+            country=country if country is None or _COUNTRY.match(country) else "none",
+            nuts=f.nuts, nuts_country=_nuts_country_iso3(f.nuts), sector=f.sector,
+            date_from=f.date_from, date_to=f.date_to),
+        near=_near_region(f.near), near_code=f.near, lang=safe_lang(lang),
+        limit=page[0], offset=page[1])
+
+
+def _near_region(near: str | None) -> Near | None:
+    """The reader's region at every level, in every NUTS version."""
+    if not near:
+        return None
+    params = search_lex.ranking_params(near)
+    return Near(level3=frozenset(params["near3"] or ()), level2=frozenset(params["near2"] or ()),
+                level1=frozenset(params["near1"] or ()), country=params["near_country"])
+
+
+def _stores_page(asked: Asked, stores: SearchService, contracts: ContractDataSource) -> dict:
+    """The page ``asked`` for, from the stores themselves."""
+    answer = stores.search(asked)
+    end = asked.offset + asked.limit
+    # Copies: the answer is kept for the next page, and the cards below are
+    # completed in place.
+    results = [dict(r) for r in answer.results[asked.offset:end]]
+    _attach_stored_figures(results)
+    _register_cards(results, asked.lang, contracts)
+    return {
+        "query": asked.query, "results": results, "counts": answer.counts,
+        "has_more": len(answer.results) > end, "mode": "stores", "backend": None,
+        "ranked": True, "partial": answer.partial, "timing_ms": answer.timing_ms,
+    }
+
+
+def _attach_stored_figures(results: list[dict]) -> None:
+    """The contracts each company won or public body awarded, where the rank
+    job has counted them. Cards are whole without them."""
+    dsn = _search_dsn()
+    keys = [(r["type"], r["id"]) for r in results if r["type"] in _FIGURE_TYPES]
+    if not dsn or not keys:
+        return
+    try:
+        with psycopg.connect(dsn, connect_timeout=2) as conn:
+            conn.read_only = True
+            with conn.cursor() as cur:
+                cur.execute("SET statement_timeout = 1000")
+                _attach_figures(results, _figures_for(conn, cur, keys))
+    except psycopg.Error:
+        logger.warning("search: contract figures unavailable", exc_info=True)
 
 
 @router.get("/health")

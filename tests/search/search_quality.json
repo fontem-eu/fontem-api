@@ -1,0 +1,16 @@
+[
+  ["violações", "Violações", 1.0],
+  ["violacoes", "Violações", 1.0],
+  ["violações", "Violação", 0.7225],
+  ["violações", "Violações em crianças na Europa", 0.8333],
+  ["rape", "Trapeze artists", 0.0],
+  ["deutsche bahn", "Deutsche Bahn AG", 0.9167],
+  ["bahn deutsche", "Deutsche Bahn AG", 0.7167],
+  ["hospital", "Hospitality Invest AS", 0.2188],
+  ["ΔΗΜΟΣ ΑΘΗΝΑΙΩΝ", "Δήμος Αθηναίων", 1.0],
+  ["school cleaning contracts", "Cleaning of schools", 0.3042],
+  ["câmara municipal de lisboa", "Câmara Municipal Lisboa", 1.0],
+  ["municipality of athens", "Municipality of Athens - Technical Services", 0.875],
+  ["", "Anything", 0.0],
+  ["anything", "", 0.0]
+]

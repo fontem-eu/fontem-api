@@ -1,0 +1,187 @@
+"""One search: ask every engine, score, merge, page."""
+from __future__ import annotations
+
+import logging
+import time
+from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as Late
+from dataclasses import dataclass
+
+from src.api.ttl_cache import KeyedStore
+from src.search.datasets import DatasetsEngine
+from src.search.graph import KEEP, GraphEngine
+from src.search.model import Filters, Found
+from src.search.scoring import Near, Scored, score
+from src.search.text import fold, has_every_word, lucene_terms, stem, words
+
+logger = logging.getLogger(__name__)
+
+#: How long a search waits for its engines. One that is late is named in the
+#: answer (``partial``) instead of holding up the others.
+DEADLINE_S = 3.0
+#: Results kept per kind at most, however deep the reader pages.
+MAX_KEEP = 1_000
+#: The same search again, a page further or in a shared link.
+CACHE_S = 120.0
+_CACHE = KeyedStore(maxsize=64)
+_POOL = ThreadPoolExecutor(max_workers=12, thread_name_prefix="search")
+
+#: A match on less than this is noise: a word that merely starts like one of
+#: several asked for.
+MIN_QUALITY = 0.05
+#: How much of a longer text a card quotes around the match.
+SNIPPET = 160
+
+
+@dataclass(frozen=True)
+class Asked:  # pylint: disable=too-many-instance-attributes
+    """A search as the router understood it."""
+    query: str
+    types: tuple[str, ...] | None = None
+    filters: Filters = Filters()
+    near: Near | None = None
+    near_code: str | None = None
+    lang: str | None = None
+    limit: int = 20
+    offset: int = 0
+
+
+@dataclass(frozen=True)
+class Answer:
+    """Every result in order; the router cuts the page out of it."""
+    results: list[dict]
+    counts: dict[str, int]
+    partial: list[str]
+    timing_ms: dict[str, float]
+
+
+class SearchService:  # pylint: disable=too-few-public-methods
+    """Searches every store for one query."""
+
+    def __init__(self, graph: GraphEngine, datasets: DatasetsEngine) -> None:
+        self._graph = graph
+        self._datasets = datasets
+
+    def search(self, asked: Asked) -> Answer:
+        """Everything that matches, best first."""
+        # Deep enough for the page asked for; a narrow choice of kinds gets
+        # more of each, as they have the page to themselves.
+        few = asked.types is not None and len(asked.types) <= 3
+        keep = min(MAX_KEEP, max(KEEP * (3 if few else 1), asked.offset + asked.limit + 60))
+        key = (" ".join(asked.query.casefold().split()), asked.types, asked.filters,
+               asked.near_code, asked.lang, keep)
+        return _CACHE.get_or_compute(
+            key, CACHE_S, lambda: self._ask(asked, keep), keep=lambda a: not a.partial)
+
+    def _ask(self, asked: Asked, keep: int) -> Answer:
+        types = list(asked.types) if asked.types is not None else None
+        started = time.perf_counter()
+        running = {"datasets": _POOL.submit(self._datasets.search, types, asked.filters)}
+        if terms := lucene_terms(asked.query):
+            running["graph"] = _POOL.submit(
+                self._graph.search, terms, types, asked.filters, keep, asked.near)
+        found, timing = _gather(running, started)
+        merged = merge([s for s in (score(asked.query, h, asked.near) for h in found.hits)
+                        if s.quality >= MIN_QUALITY])
+        # A store counts past what it hands over; the list, what nothing counts.
+        shown = Counter(one.hit.type for one in merged)
+        counts = {kind: max(n, found.counts.get(kind, 0)) for kind, n in shown.items()}
+        timing["total"] = round((time.perf_counter() - started) * 1000, 1)
+        return Answer(results=[card(s, asked) for s in merged], counts=counts,
+                      partial=sorted(set(found.partial)), timing_ms=timing)
+
+
+def _gather(running: dict[str, Future], started: float) -> tuple[Found, dict[str, float]]:
+    """Every engine's answer that came by the deadline, and when each did."""
+    found, timing = Found(), {}
+    for name, future in running.items():
+        left = DEADLINE_S - (time.perf_counter() - started)
+        try:
+            part = future.result(timeout=max(0.0, left))
+        except Late:
+            logger.warning("search: %s is later than %.1f s", name, DEADLINE_S)
+            part = Found(partial=[name])
+        timing[name] = round((time.perf_counter() - started) * 1000, 1)
+        found.hits += part.hits
+        found.partial += part.partial
+        found.counts.update(part.counts)
+    return found, timing
+
+
+def merge(scored: list[Scored]) -> list[Scored]:
+    """One result per entity, best first.
+
+    Hits that stand for a common record are one: a company matched under two
+    of its names, a public body by its own name and by Wikidata's. It ranks by
+    the best of them and shows that one, but a public body before a company.
+    """
+    best: dict[str, int] = {}          # member -> group
+    groups: list[list[Scored] | None] = []
+    for one in scored:
+        joined = sorted({best[m] for m in one.hit.members if m in best})
+        target = joined[0] if joined else len(groups)
+        if not joined:
+            groups.append([])
+        for other in joined[1:]:
+            groups[target] += groups[other]
+            for member in (m for s in groups[other] for m in s.hit.members):
+                best[member] = target
+            groups[other] = None
+        groups[target].append(one)
+        for member in one.hit.members:
+            best[member] = target
+    out = []
+    for group in groups:
+        if not group:
+            continue
+        shown = min(group, key=lambda s: (s.hit.type != "authority", -s.score, s.hit.key))
+        top = max(group, key=lambda s: s.score)
+        for other in group:
+            shown.hit.titles.update(
+                {k: v for k, v in other.hit.titles.items() if k not in shown.hit.titles})
+        out.append(Scored(hit=shown.hit, score=top.score, quality=top.quality,
+                          matched=top.matched))
+    return sorted(out, key=lambda s: (-s.score, s.hit.key))
+
+
+def card(one: Scored, asked: Asked) -> dict:
+    """A result as the page reads it."""
+    hit = one.hit
+    title = (hit.titles.get(asked.lang) if asked.lang else None) or hit.title
+    out = {
+        "type": hit.type, "id": hit.id, "title": title, "subtitle": hit.subtitle,
+        "context": hit.context, "country": hit.country, "date": hit.date, "score": one.score,
+        "meta": {"nuts": hit.nuts, **hit.meta},
+    }
+    if title != hit.title:
+        out["title_original"] = hit.title
+    if hit.other_names:
+        out["other_names"] = hit.other_names
+    # Why this is here, when neither the title nor its original says so.
+    if one.matched and fold(one.matched) not in (fold(title), fold(hit.title)) \
+            and not any(has_every_word(asked.query, shown) for shown in (title, hit.title)):
+        out["matched"] = snippet(asked.query, one.matched)
+    return out
+
+
+def snippet(query: str, text: str) -> str:
+    """The part of ``text`` around the first word that matches ``query``."""
+    flat = " ".join(text.split())
+    if len(flat) <= SNIPPET:
+        return flat
+    stems = {stem(w) for w in words(query)}
+    position = 0
+    for word in flat.split():
+        if any(any(w.startswith(s) for s in stems) for w in words(word)):
+            break
+        position += len(word) + 1
+    else:
+        position = 0
+    start = max(0, position - SNIPPET // 3)
+    if start:
+        start = flat.find(" ", start) + 1
+    piece = flat[start:start + SNIPPET]
+    if start + SNIPPET < len(flat):
+        piece = piece.rsplit(" ", 1)[0] + "…"
+    return ("…" if start else "") + piece
