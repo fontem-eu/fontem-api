@@ -24,6 +24,9 @@ _OFFICIAL = re.compile(r"^[a-z]{2}$")
 #: document, whose id is A-9-2022-0045 or RC-9-2021-0425.
 _DOCUMENT = re.compile(r"\b(RC-B|A|B|C)(\d{1,2})-(\d{4})/(\d{4})\b")
 
+#: Between the two of whatever a shared procedure number has two of.
+_BOTH = " / "
+
 #: The API's three-letter language codes, as the two letters its texts use.
 LANGUAGES = {
     "BUL": "bg", "CES": "cs", "DAN": "da", "DEU": "de", "ELL": "el", "ENG": "en",
@@ -47,6 +50,12 @@ def _list(value: Any) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def _only(value: Any) -> Any:
+    """A value the source states once; None where it states several."""
+    values = _list(value)
+    return values[0] if len(values) == 1 else None
 
 
 def _tail(uri: Any) -> str:
@@ -75,13 +84,13 @@ def _process_ids(*values: Any) -> list[str]:
     return sorted(found)
 
 
-def _titles(label: dict | None) -> dict[str, str]:
-    """One title per language; where the API has two, the first."""
+def _titles(label: dict | None, every: bool = False) -> dict[str, str]:
+    """One title per language; where the API has two, the first, or both."""
     out = {}
     for lang, title in (label or {}).items():
-        first = next((html.unescape(t).strip() for t in _list(title) if t and t.strip()), None)
-        if first and _OFFICIAL.match(lang):
-            out[lang] = first
+        found = [html.unescape(t).strip() for t in _list(title) if t and t.strip()]
+        if found and _OFFICIAL.match(lang):
+            out[lang] = _BOTH.join(found) if every else found[0]
     return out
 
 
@@ -178,18 +187,42 @@ def documents_by_procedure(procedures: Iterable[dict]) -> dict[str, str]:
     return {doc: next(iter(ids)) for doc, ids in owners.items() if len(ids) == 1}
 
 
+class Agenda:
+    """Which agenda item a speech was made under.
+
+    The speech's own report section decides. What the items list is only the
+    fallback, and only where one item lists it: for 28 April 2026 the API
+    blends two numberings of the agenda a step apart, so each item lists its
+    neighbour's speeches too, and 302 of 461 would have had two debates."""
+
+    def __init__(self, activities: list[dict]) -> None:
+        self._by_section: dict[str, dict] = {}
+        self._listed: dict[str, list[dict]] = {}
+        for item in activities:
+            for section in _tails(item.get("recorded_in_a_realization_of")):
+                self._by_section.setdefault(section, item)
+            for part in _tails(item.get("consists_of")):
+                self._listed.setdefault(part, []).append(item)
+
+    def item(self, record: dict) -> dict | None:
+        """The item of a speech, or None where the source leaves it open."""
+        for work in _list(record.get("recorded_in_a_realization_of")):
+            if found := self._by_section.get(_tail(work.get("is_part_of"))):
+                return found
+        return _only(self._listed.get(record["activity_id"]))
+
+
 def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
     """Debates, speeches and roll-call votes of one sitting."""
     out = Sitting()
-    item_of = {_tail(part): item for item in raw["activities"]
-               for part in _list(item.get("consists_of"))}
+    agenda = Agenda(raw["activities"])
     used: dict[str, dict] = {}
     for record in raw["speeches"]:
         kind = next((KINDS[t] for t in _types(record) if t in KINDS), None)
         if kind is None:
             out.skipped.update(t for t in _types(record) or ["untyped"])
             continue
-        item = item_of.get(record["activity_id"])
+        item = agenda.item(record)
         speech = _speech(record, kind, item, out)
         if speech:
             out.speeches.append(speech)
@@ -203,12 +236,14 @@ def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
 
 
 def _debate(item: dict) -> dict:
+    """An agenda item. Times stated twice are another item's too: left out."""
     report = next((r for r in _tails(item.get("recorded_in_a_realization_of"))
                    if r.startswith("CRE-")), None)
     return builders.upsert_debate(
         debate_id=item["activity_id"], sitting_date=item["activity_date"],
         kind=next(iter(_types(item)), None), titles=_titles(item.get("activity_label")),
-        start_time=item.get("activity_start_date"), end_time=item.get("activity_end_date"),
+        start_time=_only(item.get("activity_start_date")),
+        end_time=_only(item.get("activity_end_date")),
         procedure_ids=_process_ids(item.get("inverse_consists_of")), report_id=report)
 
 
@@ -359,9 +394,15 @@ def other_speaker(person_id: str, printed: dict[str, str]) -> dict:
 
 
 def parse_procedure(procedure: dict, celexes: list[str] | None) -> dict:
-    """A procedure as UpsertLegislativeProcedure, with the law it produced."""
+    """A procedure as UpsertLegislativeProcedure, with the law it produced.
+
+    A number is not always one procedure: 2025/0803 is the ECB's statistics
+    (CNS) and the appointment of the European Chief Prosecutor (NLE). The API
+    merges the two into one record whose lists are in no common order, so
+    they cannot be told apart, and the payload names both."""
+    labels = _list(procedure["label"])
     return builders.upsert_legislative_procedure(
-        process_id=procedure["process_id"], label=procedure["label"],
-        procedure_type=_tail(procedure.get("process_type")),
-        titles=_titles(procedure.get("process_title")),
-        stage=_tail(procedure.get("current_stage")), act_celexes=celexes)
+        process_id=procedure["process_id"], label=_BOTH.join(sorted(labels)),
+        procedure_type=_BOTH.join(sorted(_tails(procedure.get("process_type")))),
+        titles=_titles(procedure.get("process_title"), every=len(labels) > 1),
+        stage=_BOTH.join(sorted(_tails(procedure.get("current_stage")))), act_celexes=celexes)
