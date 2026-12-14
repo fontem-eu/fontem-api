@@ -175,6 +175,12 @@ def test_a_speaker_is_shown_as_they_were_that_day():
     assert speaker_view(KELLER, {"sitting_date": "2023-05-09"})["party"] == "Agir"
 
 
+def test_a_speaker_nobody_names_is_shown_as_the_report_prints_them():
+    unnamed = speaker_view({"person_id": "229629"}, {
+        "sitting_date": "2022-02-14", "speaker_role": "Petitions Committee"})
+    assert unnamed["name"] == "Petitions Committee"
+
+
 def test_a_minister_has_the_role_they_are_known_by():
     minister = {"person_id": "9", "name": "X", "is_member": False, "role": "Minister"}
     assert speaker_view(minister, {"sitting_date": "2026-11-26"})["role"] == "Minister"

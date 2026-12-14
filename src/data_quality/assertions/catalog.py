@@ -3451,10 +3451,13 @@ ASSERTIONS: list[Assertion] = [
         "refs.speech_speaker_known", REFS,
         "Every speech is linked to a politician the graph knows", BLOCK, "cypher",
         "MATCH (s:Speech) WHERE NOT EXISTS { (s)-[:SPOKEN_BY]->(p:Politician) "
-        "WHERE p._stub IS NULL } RETURN count(s) AS violations",
+        "WHERE p._stub IS NULL } AND s.speech_id <> 'MTG-PL-2022-02-14-OTH-11270000' "
+        "RETURN count(s) AS violations",
         zero_violations("speeches without a known speaker"),
         "A sitting's people are emitted with its speeches. A placeholder here "
-        "means someone the loader could not describe, and words with no name.",
+        "means someone the loader could not describe, and words with no name. "
+        "One is known and left out: a speech of 14 February 2022 whose "
+        "speaker neither the report nor the Parliament's API names.",
     ),
     Assertion(
         "golden.parliament_vaw_directive", GOLDEN,
