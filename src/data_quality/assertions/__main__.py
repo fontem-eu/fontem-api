@@ -82,11 +82,12 @@ def _build_sql_runner(dsn: str | None):
 def _build_consistency_runner(client: Neo4jClient):
     # The mirror checks need Virtuoso (SPARQL) and, for the :LegalAct spine,
     # Neo4j. Lazy imports keep this off the hot path; without Virtuoso they
-    # raise, which the runner reports as WARN. The identity checks read
-    # Neo4j alone, several queries each.
+    # raise, which the runner reports as WARN. The identity checks and the
+    # search indexes read Neo4j alone.
     from src.data.sparql.virtuoso_client import VirtuosoClient  # pylint: disable=import-outside-toplevel
     from src.data_quality.assertions import consistency  # pylint: disable=import-outside-toplevel
-    from src.data_quality import company_identity  # pylint: disable=import-outside-toplevel
+    from src.data_quality import company_identity, mirrored_names  # pylint: disable=import-outside-toplevel
+    from src.etl.mirror_names import ACTS, ITEMS  # pylint: disable=import-outside-toplevel
     virtuoso = VirtuosoClient.from_env()
 
     def _http_get(url: str, params: Mapping[str, str]):
@@ -99,21 +100,30 @@ def _build_consistency_runner(client: Neo4jClient):
     def _timed(query: str) -> Query:
         return Query(query, timeout=CYPHER_TIMEOUT_S)
 
+    # What reads Neo4j, or a mirror of its own, whatever this environment has:
+    # Wikidata's is in prod Virtuoso.
+    anywhere = {
+        "SameAsClasses": lambda: company_identity.same_as_classes(client, _timed),
+        "CompanyNodes": lambda: company_identity.company_nodes(client, _timed),
+        "SearchIndexes": lambda: mirrored_names.search_indexes(client, _timed),
+        "MirroredItemNames": lambda: mirrored_names.sample_agrees(client, _timed, ITEMS),
+    }
+    with_virtuoso = {
+        "CellarMirror": lambda: consistency.cellar_mirror_check(
+            os.environ["VIRTUOSO_SPARQL_URL"], _http_get),
+        "LegislativeSpine": lambda: consistency.legal_act_spine_check(client, virtuoso),
+        "CellarFtIndex": lambda: consistency.cellar_ft_index_check(virtuoso),
+        "MirroredActTitles": lambda: mirrored_names.sample_agrees(client, _timed, ACTS),
+    }
+
     def _run(entity_type: str) -> Mapping[str, Any]:
-        if entity_type == "SameAsClasses":
-            return company_identity.same_as_classes(client, _timed)
-        if entity_type == "CompanyNodes":
-            return company_identity.company_nodes(client, _timed)
+        if entity_type in anywhere:
+            return anywhere[entity_type]()
+        if entity_type not in with_virtuoso:
+            raise ValueError(f"unknown consistency check: {entity_type}")
         if virtuoso is None:
             raise RuntimeError("Virtuoso is not configured")
-        if entity_type == "CellarMirror":
-            return consistency.cellar_mirror_check(
-                os.environ["VIRTUOSO_SPARQL_URL"], _http_get)
-        if entity_type == "LegislativeSpine":
-            return consistency.legal_act_spine_check(client, virtuoso)
-        if entity_type == "CellarFtIndex":
-            return consistency.cellar_ft_index_check(virtuoso)
-        raise ValueError(f"unknown consistency check: {entity_type}")
+        return with_virtuoso[entity_type]()
     return _run
 
 
