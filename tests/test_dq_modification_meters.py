@@ -36,7 +36,8 @@ def test_split_meter_resolves_both_back_link_forms():
     q = catalog.by_id()["grain.split_modifications"].query
     assert "[0-9a-f-]{36}-[0-9]+" in q, "versioned notice UUID form"
     assert "[0-9]+-[0-9]{4}" in q, "TED publication-number form"
-    assert "ted_notice_id: ref_uuid" in q and "ted_publication_number: ref_pub" in q
+    assert "ted_notice_id: ref_uuid" in q
+    assert "a2.ted_publication_number IN [ref_pub, " in q, "with and without leading zeros"
 
 
 def test_split_meter_does_not_count_a_back_link_the_sink_rejected():
