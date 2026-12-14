@@ -92,6 +92,10 @@ def _esef_guarded(column: str, inner: str) -> str:
 #: load_amf_notices creates it on its first run (src/amf/store.py).
 _AMF_NOTICE = "amf.notice"
 
+#: load_ted_notices creates them on its first run (src/ted_notices/store.py).
+_TED_NOTICE = "ted.notice"
+_TED_SOURCE = "ted.source"
+
 #: load_inpi_accounts creates it on its first run (src/inpi/accounts.py).
 _INPI_ACCOUNT = "inpi.account"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
@@ -437,6 +441,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # Monthly (the 12th); a week of slack. A run with no new stock still
     # succeeds, so this watches the job; stats.inpi_accounts_recent the data.
     "etl-inpi-accounts": 912,
+    "etl-ted-notices": 30,            # daily
     # Weekly (Mondays) national contract registers: Portugal's BASE and
     # France's DECP; a day of slack.
     "etl-base-pt": 192,
@@ -1381,6 +1386,33 @@ ASSERTIONS: list[Assertion] = [
         zero_violations("full years with fewer than 500 notices"),
         "BDIF holds 800 to 1,600 threshold notices a year from 2006 (gitops#823). A loaded "
         "year far below that was cut short (a fetch that stopped, a window too narrow).",
+    ),
+
+    # ---- TED notices kept whole (load_ted_notices; 2026-12-14) ---------------
+    Assertion(
+        "stats.ted_notices_every_month", STATS,
+        "Every month of TED since 2011 is kept whole", WARN, "stats",
+        _stats_guarded(_TED_SOURCE, ("violations",),
+                       "SELECT count(*) AS violations FROM generate_series('2011-01-01'::date, "
+                       "date_trunc('month', current_date - 45), '1 month') AS m "
+                       "WHERE NOT EXISTS (SELECT 1 FROM ted.source s "
+                       "WHERE s.name = to_char(m, 'YYYY-MM') AND s.notices > 10000)"),
+        zero_violations("months without their notices"),
+        "ted.source names every monthly package read. The leanest month since 2011 has some "
+        "30,000 notices, and a package comes out within two weeks of the month's end, so a "
+        "month missing after 45 days was not read (the object store, TED's server) or was "
+        "cut short.",
+    ),
+    Assertion(
+        "stats.ted_suppliers_have_a_town", STATS,
+        "TED's suppliers are kept with their town", WARN, "stats",
+        _stats_guarded(_TED_NOTICE, ("covered", "total"),
+                       "SELECT count(town) AS covered, count(*) AS total "
+                       "FROM ted.party TABLESAMPLE SYSTEM (0.1) WHERE 'winner' = ANY(roles)"),
+        min_coverage(0.85, "sampled winning suppliers with a town"),
+        "A supplier that gives no number is told from its namesakes by its town and postcode. "
+        "Measured on 320 notices of 2012 to 2026: 91% in 2012, all since 2021. Far fewer "
+        "means an address is read from the wrong element. A 0.1% sample of pages.",
     ),
 
     # ---- INPI filed annual accounts (load_inpi_accounts; 2026-12-11) ---------

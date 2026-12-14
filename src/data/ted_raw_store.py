@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import gzip
 import io
+from datetime import datetime
 from pathlib import Path
 import logging
 import os
@@ -120,6 +121,20 @@ class TedRawStore:
                 resp.release_conn()
             yield obj.object_name, (gzip.decompress(data)
                                     if obj.object_name.endswith(".gz") else data)
+
+    def iter_since(self, since: datetime | None) -> Iterator[tuple[datetime, bytes]]:
+        """Every notice stored after ``since`` as (when, XML bytes)."""
+        for obj in self._client.list_objects(self._bucket, recursive=True):
+            if since and obj.last_modified <= since:
+                continue
+            resp = self._client.get_object(self._bucket, obj.object_name)
+            try:
+                data = resp.read()
+            finally:
+                resp.close()
+                resp.release_conn()
+            yield obj.last_modified, (gzip.decompress(data)
+                                      if obj.object_name.endswith(".gz") else data)
 
     def exists(self, identifier: str) -> bool:
         key = _safe_key(identifier)
