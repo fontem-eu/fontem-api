@@ -1489,16 +1489,19 @@ ASSERTIONS: list[Assertion] = [
         "refs.register_sameas_numbers_agree", REFS,
         "Every register-number SAME_AS joins two companies whose numbers agree", BLOCK, "cypher",
         "MATCH (a:Company)-[r:SAME_AS {rule: 'exact_register_number_match'}]->(b:Company) "
-        "WITH a, b, [x IN [a.registered_as, b.registered_as] | toUpper(replace(replace(replace("
-        "replace(coalesce(x, ''), ' ', ''), '.', ''), '-', ''), '/', ''))] AS n "
+        "WITH [x IN [a.registered_as, b.registered_as] | toUpper(replace(replace(replace(replace("
+        "replace(coalesce(x, ''), ' ', ''), '\u00a0', ''), '.', ''), '-', ''), '/', ''))] AS n, "
+        "[x IN [toUpper(coalesce(a.vat, '')), toUpper(coalesce(b.vat, ''))] | "
+        "CASE WHEN x =~ 'BE[1-9][0-9]{8}' THEN 'BE0' + substring(x, 2) ELSE x END] AS v "
         "WHERE NOT (n[0] <> '' AND n[0] = n[1]) "
-        "AND NOT (n[1] <> '' AND toUpper(coalesce(a.vat, '')) CONTAINS n[1]) "
-        "AND NOT (n[0] <> '' AND toUpper(coalesce(b.vat, '')) CONTAINS n[0]) "
+        "AND NOT (n[1] <> '' AND v[0] CONTAINS n[1]) "
+        "AND NOT (n[0] <> '' AND v[1] CONTAINS n[0]) "
         "RETURN count(*) AS violations",
         zero_violations("register-number SAME_AS whose numbers disagree"),
         "The rule asserts only on the same register number in one country, or on a VAT that "
-        "is the other company's register number. An assertion that meets neither was made on "
-        "something else: a regression in the rule, or a number edited after the merge.",
+        "is the other company's register number (a Belgian VAT of before 2005 lacks the number's "
+        "leading 0). An assertion that meets neither was made on something else: a regression "
+        "in the rule, or a number edited after the merge.",
     ),
     Assertion(
         "refs.register_sameas_one_lei", REFS,
