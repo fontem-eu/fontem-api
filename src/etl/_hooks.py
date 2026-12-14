@@ -80,7 +80,7 @@ ResolveHint = Literal["matched", "ambiguous", "no_match"]
 
 
 @dataclass
-class ResolveMatch:
+class ResolveMatch:  # pylint: disable=too-many-instance-attributes  # the wire form
     gmr_id: str
     name: str
     country: str | None
@@ -90,6 +90,9 @@ class ResolveMatch:
     # Records the match stands for: more than one when the graph holds the
     # entity several times, joined by :SAME_AS.
     records: int = 1
+    # The record has an official number. Read as True where an older
+    # consolidator does not say: then a name is not matched to it.
+    identified: bool = True
 
 
 @dataclass
@@ -164,4 +167,5 @@ def _parse_match(d: dict | None) -> ResolveMatch | None:
         country=d.get("country"), lei=d.get("lei"),
         tier=d["tier"], confidence=float(d["confidence"]),
         records=int(d.get("records") or 1),
+        identified=bool(d.get("identified", True)),
     )

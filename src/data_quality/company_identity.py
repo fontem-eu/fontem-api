@@ -21,6 +21,8 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from rapidfuzz.distance import Levenshtein
+
 #: Country -> VAT prefix, the part of the VAT that is the register number,
 #: and the register number's own shape.
 _COUNTRIES: dict[str, tuple[str, re.Pattern, re.Pattern]] = {
@@ -102,9 +104,10 @@ def official_numbers(country: str | None, vat: str | None,
 
 
 def _slip(a: str, b: str) -> bool:
-    """At most two digits apart, as two swapped ones are: typed wrong, and
-    one number in ten still passes its check."""
-    return sum(x != y for x, y in zip(a, b)) <= 2
+    """Two strokes of the keys apart: digits swapped, or one too many here
+    and one too few there (Olympus Iberia: 980047471 and 980474710). One
+    mistyped number in ten still passes its check."""
+    return Levenshtein.distance(a, b, score_cutoff=2) <= 2
 
 
 def contradiction(numbers: Iterable[tuple[str, str]]) -> tuple[str, str, str] | None:
