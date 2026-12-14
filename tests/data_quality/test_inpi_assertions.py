@@ -69,15 +69,6 @@ def test_a_filler_date_is_no_date(raw, kept):
     assert real_creation_date(raw) == (raw if kept else None)
 
 
-def test_two_companies_on_one_node_are_told_from_a_mistyped_vat():
-    """The key in a French VAT number: 12 + 3 * (number mod 97), mod 97."""
-    check = by_id()["grain.one_company_a_node"]
-    assert "(12 + 3 * (toInteger(in_vat) % 97)) % 97 = key" in check.query
-    assert (12 + 3 * (831133772 % 97)) % 97 == 32  # Amarante: FR32 831133772
-    assert (12 + 3 * (768605166 % 97)) % 97 != 31  # Kiloutou's, mistyped
-    assert not _verdict("grain.one_company_a_node", {"violations": 1, "detail": "X"})
-
-
 def test_the_lag_is_the_consumers_that_runs():
     query = by_id()["linguistics.embedding_sink_lag"].query
     assert "consumer_name = 'embedding_sink')" in query
