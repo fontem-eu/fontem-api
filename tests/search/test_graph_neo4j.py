@@ -12,10 +12,12 @@ and that Lucene folds, matches and filters as text.py and graph.py assume.
 """
 # pylint: disable=redefined-outer-name,missing-function-docstring
 import os
+from dataclasses import replace
 
 import pytest
 from neo4j import GraphDatabase
 
+from src.data_quality.mirrored_names import sample_agrees, search_indexes
 from src.etl.mirror_names import KINDS, copy_names
 from src.search.graph import GraphEngine, index_statements
 from src.search.model import Filters
@@ -153,8 +155,9 @@ def test_names_are_copied_once(graph):
 
     def titles(_endpoint, keys):
         read.append(keys)
-        return {"32016R0679": {"title_pt": "Regulamento Geral sobre a Proteção de Dados"}}
-    kind = type(acts)(acts.what, acts.label, acts.key, titles)
+        return {"32016R0679": {"title_pt": ["Regulamento Geral sobre a Proteção de Dados"],
+                               "title_en": ["General Data Protection Regulation"]}}
+    kind = replace(acts, read=titles)
     for _ in range(2):
         copy_names(graph.driver, "x", kind, 100, pause=0)
     assert read == [["32016R0679"]]
@@ -162,3 +165,22 @@ def test_names_are_copied_once(graph):
         session.run("CALL db.awaitIndexes(60)").consume()
     hit = _find(graph, "proteção de dados", ["legislation"]).hits[0]
     assert hit.titles["pt"] == "Regulamento Geral sobre a Proteção de Dados"
+
+
+def test_the_copied_names_are_compared_with_the_mirror(graph):
+    """After the copy above: agreeing, then with one language changed there."""
+    mirror = {"title_pt": ["Regulamento Geral sobre a Proteção de Dados"],
+              "title_en": ["General Data Protection Regulation"]}
+    kind = replace(KINDS[0], read=lambda _e, keys: {k: mirror for k in keys})
+    assert sample_agrees(graph, str, kind, "x") == {"total": 2, "hits": 0, "detail": ""}
+    mirror["title_fr"] = ["Règlement général sur la protection des données"]
+    found = sample_agrees(graph, str, kind, "x")
+    assert (found["total"], found["hits"], found["detail"]) == (3, 1, "32016R0679 title_fr")
+
+
+def test_the_indexes_are_checked(graph):
+    assert search_indexes(graph, str)["violations"] == 0
+    with graph.session() as session:
+        session.run("DROP INDEX search_petition").consume()
+    found = search_indexes(graph, str)
+    assert (found["violations"], found["detail"]) == (1, "search_petition is missing")
