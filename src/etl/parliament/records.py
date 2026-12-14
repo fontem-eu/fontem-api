@@ -52,6 +52,12 @@ def _list(value: Any) -> list:
     return value if isinstance(value, list) else [value]
 
 
+def _only(value: Any) -> Any:
+    """A value the source states once; None where it states several."""
+    values = _list(value)
+    return values[0] if len(values) == 1 else None
+
+
 def _tail(uri: Any) -> str:
     """The last segment of an identifier, given bare or as an object."""
     if isinstance(uri, dict):
@@ -181,18 +187,42 @@ def documents_by_procedure(procedures: Iterable[dict]) -> dict[str, str]:
     return {doc: next(iter(ids)) for doc, ids in owners.items() if len(ids) == 1}
 
 
+class Agenda:
+    """Which agenda item a speech was made under.
+
+    The speech's own report section decides. What the items list is only the
+    fallback, and only where one item lists it: for 28 April 2026 the API
+    blends two numberings of the agenda a step apart, so each item lists its
+    neighbour's speeches too, and 302 of 461 would have had two debates."""
+
+    def __init__(self, activities: list[dict]) -> None:
+        self._by_section: dict[str, dict] = {}
+        self._listed: dict[str, list[dict]] = {}
+        for item in activities:
+            for section in _tails(item.get("recorded_in_a_realization_of")):
+                self._by_section.setdefault(section, item)
+            for part in _tails(item.get("consists_of")):
+                self._listed.setdefault(part, []).append(item)
+
+    def item(self, record: dict) -> dict | None:
+        """The item of a speech, or None where the source leaves it open."""
+        for work in _list(record.get("recorded_in_a_realization_of")):
+            if found := self._by_section.get(_tail(work.get("is_part_of"))):
+                return found
+        return _only(self._listed.get(record["activity_id"]))
+
+
 def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
     """Debates, speeches and roll-call votes of one sitting."""
     out = Sitting()
-    item_of = {_tail(part): item for item in raw["activities"]
-               for part in _list(item.get("consists_of"))}
+    agenda = Agenda(raw["activities"])
     used: dict[str, dict] = {}
     for record in raw["speeches"]:
         kind = next((KINDS[t] for t in _types(record) if t in KINDS), None)
         if kind is None:
             out.skipped.update(t for t in _types(record) or ["untyped"])
             continue
-        item = item_of.get(record["activity_id"])
+        item = agenda.item(record)
         speech = _speech(record, kind, item, out)
         if speech:
             out.speeches.append(speech)
@@ -206,12 +236,14 @@ def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
 
 
 def _debate(item: dict) -> dict:
+    """An agenda item. Times stated twice are another item's too: left out."""
     report = next((r for r in _tails(item.get("recorded_in_a_realization_of"))
                    if r.startswith("CRE-")), None)
     return builders.upsert_debate(
         debate_id=item["activity_id"], sitting_date=item["activity_date"],
         kind=next(iter(_types(item)), None), titles=_titles(item.get("activity_label")),
-        start_time=item.get("activity_start_date"), end_time=item.get("activity_end_date"),
+        start_time=_only(item.get("activity_start_date")),
+        end_time=_only(item.get("activity_end_date")),
         procedure_ids=_process_ids(item.get("inverse_consists_of")), report_id=report)
 
 
