@@ -272,7 +272,8 @@ def _described(kind: Kind, row: dict) -> Hit:
 
 
 #: What a politician's card says of them.
-POLITICIAN_FIELDS = ("group", "group_name", "party", "party_name", "role", "is_member")
+POLITICIAN_FIELDS = ("group", "group_name", "party", "party_name", "role", "is_member",
+                     "in_office")
 
 
 def _politician(kind: Kind, row: dict) -> Hit:
@@ -328,7 +329,9 @@ KINDS: tuple[Kind, ...] = (
          inflects=False,
          importance="2.0 + log(1 + COUNT { (n)<-[:SPOKEN_BY]-() })",
          country_in="country",
-         extra=tuple((p, f"n.{p}") for p in POLITICIAN_FIELDS), shape=_politician),
+         extra=(*((p, f"n.{p}") for p in POLITICIAN_FIELDS if p != "in_office"),
+                ("in_office", "n.is_member AND last(n.mandate_ends) = ''")),
+         shape=_politician),
     Kind("contract", "Contract", "contract_key", "search_contract", _in_languages("title"),
          importance=f"log(1 + coalesce({trusted_value('n')}, 0.0) / 1e6)",
          where=f"({canonical_predicate('n')} OR coalesce(n.covered, false))",

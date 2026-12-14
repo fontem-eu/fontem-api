@@ -123,7 +123,8 @@ MATCH (p:Politician) WHERE p.person_id > $after AND p._stub IS NULL
 WITH p ORDER BY p.person_id LIMIT $page
 RETURN p.person_id AS person_id, p.name AS name, p.country AS country,
        p.group AS `group`, p.group_name AS group_name, p.party AS party,
-       p.party_name AS party_name, p.role AS role, p.is_member AS is_member
+       p.party_name AS party_name, p.role AS role, p.is_member AS is_member,
+       p.is_member AND last(p.mandate_ends) = '' AS in_office
 """
 
 
@@ -132,7 +133,7 @@ def politician_row(rec: dict) -> Row | None:
     if not rec.get("name"):
         return None
     meta = {k: rec.get(k) for k in ("group", "group_name", "party", "party_name", "role",
-                                    "is_member") if rec.get(k) is not None}
+                                    "is_member", "in_office") if rec.get(k) is not None}
     known_as = " · ".join(filter(None, (
         rec.get("party_name") or rec.get("party") or rec.get("role"), rec.get("group"))))
     return Row(

@@ -25,8 +25,10 @@ from src.analysis.person_data_source import PersonDataSource
 from src.api import graph_schema
 from src.api.lang import authority_name_expr, safe_lang
 from src.api.listed_companies import ListedCompanies
+from src.api.parliament_texts import title_of
 from src.api.ttl_cache import KeyedStore
 from src.data.graph.authority_ensemble import company_side
+from src.data.graph.graph_parliament_source import GraphParliamentSource
 from src.data.graph.identity import authority_twin
 from src.data.graph.wikidata_link import linked_qid
 from src.data.graph.neo4j_client import Neo4jClient
@@ -141,6 +143,8 @@ class TitleTranslationsRequest(BaseModel):
     buyer_contract_keys: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
     #: Transparency Register ids whose goals summary a briefing card shows.
     lobbyist_ids: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
+    #: The European Parliament's debates (src/api/routers/parliament.py).
+    debate_ids: list[str] = Field(default_factory=list, max_length=MAX_TRANSLATION_KEYS)
 
 
 @router.post("/translations/titles")
@@ -149,6 +153,7 @@ def title_translations(
     body: TitleTranslationsRequest,
     *,
     source: FromDishka[ContractDataSource],
+    parliament: FromDishka[GraphParliamentSource],
 ):
     """Translated titles of contracts and cohesion grants, by key.
 
@@ -159,18 +164,23 @@ def title_translations(
     ``lobbyists`` is what each registrant named works for: ``{"summary",
     "summary_lang"}``, the tweet-long summary of its goals in ``lang`` or in
     the goals' own language (src/api/register_texts), absent without one.
+    ``debates`` are titles the Parliament itself publishes, without the
+    agenda number the stored ones have: ``{"title"}``, in English where it
+    has none in ``lang``.
     """
     lang = safe_lang(body.lang)
     if lang is None:
         return {"lang": None, "contracts": {}, "notices": {}, "cohesion": {}, "authorities": {},
-                "buyers": {}, "lobbyists": {}}
+                "buyers": {}, "lobbyists": {}, "debates": {}}
     lobbyists = source.get_register_cards(lang, lobbyist_ids=body.lobbyist_ids)["lobbyists"] \
         if body.lobbyist_ids else {}
+    debates = parliament.debate_titles(body.debate_ids) if body.debate_ids else {}
     return {"lang": lang, **source.get_title_translations(
         lang, contract_keys=body.contract_keys, notice_ids=body.notice_ids,
         cohesion_ids=body.cohesion_ids, authority_ids=body.authority_ids,
         buyer_contract_keys=body.buyer_contract_keys,
-    ), "lobbyists": {key: card for key, card in lobbyists.items() if card.get("summary")}}
+    ), "lobbyists": {key: card for key, card in lobbyists.items() if card.get("summary")},
+        "debates": {key: {"title": title_of(debate, lang)} for key, debate in debates.items()}}
 
 
 @router.get("/companies/{gmr_id}")

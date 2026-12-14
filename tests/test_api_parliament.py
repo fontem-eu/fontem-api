@@ -3,7 +3,7 @@ Titles, speeches and votes are records of November 2026, cut short."""
 # pylint: disable=redefined-outer-name
 import pytest
 
-from src.api.parliament_texts import politician_view, title_of
+from src.api.parliament_texts import groups_of, politician_view, speaker_view, title_of
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
 DEBATE = {
@@ -35,6 +35,13 @@ VOTE = {"vote_id": "MTG-PL-2024-04-24-DEC-169241", "sitting_date": "2024-04-24",
         "votes_against": 27, "votes_abstention": 72, "voters_for": None}
 
 
+#: In Parliament until the end of November 2024, in the Commission since.
+VIRKKUNEN = {
+    "person_id": "124726", "name": "Henna Virkkunen", "is_member": True, "country": "FIN",
+    "group_codes": ["PPE", "PPE"], "group_names": ["EPP then", "EPP"],
+    "group_starts": ["2019-07-02", "2024-07-16"], "group_ends": ["2024-07-15", "2024-11-30"]}
+
+
 class _Source:
     """The graph's answers; every list has one row more than a page of one."""
 
@@ -64,10 +71,14 @@ class _Source:
         if debate_id != DEBATE["debate_id"]:
             return None
         return {"debate": DEBATE, "speeches": 73, "speakers": 59, "procedures": [VAW],
-                "groups": [{"group": "PfE", "speakers": 14}], "votes": [{"vote": VOTE}]}
+                "votes": [{"vote": VOTE}], "spoke": [
+                    {"speaker": KELLER, "spoke_for": "Renew"},
+                    {"speaker": {"person_id": "1"}, "spoke_for": "PfE"},
+                    {"speaker": KELLER, "spoke_for": None},
+                    {"speaker": VIRKKUNEN, "spoke_for": None}]}
 
     def speeches_in(self, *_args):
-        return [{"speech": SPEECH, "speaker": {"person_id": "22858", "name": "Fabienne Keller"}}]
+        return [{"speech": SPEECH, "speaker": KELLER}]
 
 
 @pytest.fixture
@@ -132,10 +143,38 @@ def test_the_debates_list_and_one_debate(client):
     assert body["total"] == 2053 and (row["speeches"], row["speakers"]) == (73, 59)
     assert len(row["laws"]) == 1   # one act, though two procedures name it
     one = client.get(f"/debates/{DEBATE['debate_id']}").json()
-    assert one["groups"] == [{"group": "PfE", "speakers": 14}]
+    assert one["groups"] == [{"group": "Renew", "speakers": 2}, {"group": "PfE", "speakers": 1},
+                             {"group": None, "speakers": 1}]
     assert one["votes"][0]["subject"] == "Provisional agreement"
     said = client.get(f"/debates/{DEBATE['debate_id']}/speeches").json()
-    assert said["results"][0]["speaker"]["name"] == "Fabienne Keller"
+    speaker = said["results"][0]["speaker"]
+    assert (speaker["group"], speaker["party"]) == ("Renew", "Ren")
+    assert "group_codes" not in speaker
+
+
+def test_a_speaker_is_shown_as_they_were_that_day():
+    commissioner = speaker_view(VIRKKUNEN, {
+        "sitting_date": "2026-11-26", "speaker_role": "Executive Vice-President of the Commission"})
+    assert commissioner["group"] is None and commissioner["group_name"] is None
+    assert commissioner["role"] == "Executive Vice-President of the Commission"
+    member = speaker_view(VIRKKUNEN, {"sitting_date": "2024-11-30", "speaker_role": "Rapporteur:"})
+    assert (member["group"], member["group_name"], member["role"]) == ("PPE", "EPP", "Rapporteur")
+    # The report says who they spoke for: it has the last word.
+    other = speaker_view(VIRKKUNEN, {"sitting_date": "2024-11-30", "speaker_group": "NI",
+                                     "speaker_role": "on behalf of the club NI"})
+    assert (other["group"], other["group_name"], other["role"]) == ("NI", None, None)
+    assert speaker_view(KELLER, {"sitting_date": "2023-05-09"})["party"] == "Agir"
+
+
+def test_a_minister_has_the_role_they_are_known_by():
+    minister = {"person_id": "9", "name": "X", "is_member": False, "role": "Minister"}
+    assert speaker_view(minister, {"sitting_date": "2026-11-26"})["role"] == "Minister"
+
+
+def test_someone_in_no_group_that_day_is_counted_apart():
+    spoke = [{"speaker": VIRKKUNEN, "spoke_for": None}]
+    assert groups_of(spoke, "2024-11-30") == [{"group": "PPE", "speakers": 1}]
+    assert groups_of(spoke, "2026-11-26") == [{"group": None, "speakers": 1}]
 
 
 @pytest.mark.parametrize("title, shown", [

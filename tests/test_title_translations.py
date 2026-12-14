@@ -199,9 +199,23 @@ def test_translations_endpoint():
     assert ok.json()["contracts"]["k1"]["title"] == "Bypass"
     assert source.get_title_translations.call_args.args == ("en",)
     assert unknown.json() == {"lang": None, "contracts": {}, "notices": {}, "cohesion": {},
-                              "authorities": {}, "buyers": {}, "lobbyists": {}}
+                              "authorities": {}, "buyers": {}, "lobbyists": {}, "debates": {}}
     assert source.get_title_translations.call_count == 1
     assert too_many.status_code == 422
+
+
+def test_debates_are_named_as_the_parliament_names_them():
+    source, parliament = MagicMock(), MagicMock()
+    source.get_title_translations.return_value = {}
+    parliament.debate_titles.return_value = {"MTG-PL-1": {
+        "debate_id": "MTG-PL-1", "title_en": "3. Wildfires in Europe (debate)",
+        "title_pt": "3. Incêndios florestais na Europa (debate)"}}
+    client = make_test_client(contract_source=source, parliament_source=parliament)
+    asked = client.post("/translations/titles", json={"lang": "pt", "debate_ids": ["MTG-PL-1"]})
+    client.post("/translations/titles", json={"lang": "pt", "contract_keys": ["k1"]})
+    cleanup_dishka()
+    assert asked.json()["debates"] == {"MTG-PL-1": {"title": "Incêndios florestais na Europa"}}
+    parliament.debate_titles.assert_called_once_with(["MTG-PL-1"])
 
 
 # ── search cards ──────────────────────────────────────────────────────

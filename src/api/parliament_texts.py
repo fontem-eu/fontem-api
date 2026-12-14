@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 #: "14. Political and media hate speech … (debate)": the item's number on the
@@ -99,6 +100,41 @@ def _memberships(person: dict[str, Any], prefix: str) -> list[dict]:
                for name in ("codes", "names", "starts", "ends")]
     return [{"code": code, "name": name or None, "start_date": start, "end_date": end or None}
             for code, name, start, end in reversed(list(zip(*columns)))]
+
+
+def _membership_on(person: dict[str, Any], prefix: str, day: str) -> dict:
+    """The membership a day falls in; empty when they had none."""
+    return next((m for m in _memberships(person, prefix) if m["start_date"] <= day
+                 and (m["end_date"] is None or day <= m["end_date"])), {})
+
+
+def speaker_view(person: dict[str, Any], speech: dict[str, Any]) -> dict[str, Any]:
+    """Who spoke, as they were that day. A commissioner who sat with a group
+    until last year does not speak for it, and a member may have changed
+    groups since: the report names the group spoken for, the history of
+    their memberships fills in where it does not.
+
+    The role is who they spoke as: a commissioner, the rapporteur. Where the
+    report names a group, its "role" only says so again, in as many wordings
+    as there are translations ("on behalf of the club PPE")."""
+    day = speech.get("sitting_date") or ""
+    group, party = _membership_on(person, "group", day), _membership_on(person, "party", day)
+    code = speech.get("speaker_group") or group.get("code")
+    role = None if speech.get("speaker_group") else speech.get("speaker_role")
+    return {
+        "person_id": person["person_id"], "name": person.get("name"),
+        "is_member": bool(person.get("is_member")), "country": person.get("country"),
+        "group": code, "group_name": group.get("name") if code == group.get("code") else None,
+        "party": party.get("code"), "party_name": party.get("name"),
+        "role": (role or person.get("role") or "").rstrip(": ") or None,
+    }
+
+
+def groups_of(spoke: list[dict], day: str) -> list[dict]:
+    """How many spoke from each group, most first; None for those in none."""
+    count = Counter(row["spoke_for"] or _membership_on(row["speaker"], "group", day).get("code")
+                    for row in spoke)
+    return [{"group": group, "speakers": n} for group, n in count.most_common()]
 
 
 def politician_view(person: dict[str, Any], lang: str | None) -> dict[str, Any]:
