@@ -126,3 +126,10 @@ def test_a_check_that_could_not_run_does_not_pass_for_one_that_held():
     for name in ("same_as_class", "company_node"):
         check = by_id()[f"consistency.{name}_is_one_company"]
         assert evaluate_assertion(check, None, None, consistency=None).status == ERROR
+
+
+def test_the_register_links_check_reads_an_old_belgian_vat():
+    """BE447050630 is register number 0447050630 as written until 2005."""
+    query = by_id()["refs.register_sameas_numbers_agree"].query
+    assert "x =~ 'BE[1-9][0-9]{8}' THEN 'BE0' + substring(x, 2)" in query
+    assert "'\u00a0'" in query, "GLEIF writes 806\u00a0520 649"
