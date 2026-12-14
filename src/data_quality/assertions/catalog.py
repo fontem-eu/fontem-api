@@ -527,6 +527,11 @@ def _cadence_freshness_query() -> str:
 # --------------------------------------------------------------------------
 # The catalog.
 # --------------------------------------------------------------------------
+#: The nodes named from Virtuoso's mirrors: id part, what one is called, label.
+_MIRRORED = (("act", "legal act", "LegalAct"), ("item", "Wikidata item", "WikidataItem"))
+#: mirror_names.REFRESH_DAYS and a month for the runs to get round to it.
+MIRRORED_NAMES_MAX_DAYS = 150
+
 ASSERTIONS: list[Assertion] = [
     # ---- Family A: primary keys (BLOCK) -----------------------------------
     Assertion(
@@ -2925,6 +2930,64 @@ ASSERTIONS: list[Assertion] = [
         "though the index rule existed (found 2026-07-13: 15.2M rows "
         "pending on shared, 1.2B on prod). This assertion is the 'is the "
         "index actually done' signal during and after backfills.",
+    ),
+    # ── Names copied from Virtuoso for the search ─────────────────────
+    # src/etl/mirror_names.py writes them, src/data_quality/mirrored_names.py
+    # says what can go wrong. One of each for acts and for Wikidata items.
+    *(Assertion(
+        f"coverage.{what}_names_read", COVERAGE,
+        f"The names of nearly every {noun} were copied from Virtuoso", WARN, "cypher",
+        f"MATCH (n:{label}) RETURN count(n) AS total, count(n.names_read_at) AS covered",
+        min_coverage(0.98, f"{noun}s whose names were read"),
+        "Search finds them by these names. etl-mirror-names reads 20,000 new nodes a day; "
+        "more than 2% waiting means it stopped, or a load outran it.",
+    ) for what, noun, label in _MIRRORED),
+    *(Assertion(
+        f"coverage.{what}_names_present", COVERAGE,
+        f"Nearly every {noun} that was read has a name", WARN, "cypher",
+        f"MATCH (n:{label}) WHERE n.names_read_at IS NOT NULL RETURN count(n) AS total, "
+        "count(CASE WHEN any(k IN keys(n) WHERE k STARTS WITH "
+        f"'{prefix}_' AND n[k] IS NOT NULL) THEN 1 END) AS covered",
+        min_coverage(floor, f"{noun}s with a name"),
+        "A node without one cannot be found by it, and nothing else says so. On 2026-12-14 a "
+        "quarter of the items had none: the loader did not ask for Wikidata's code for \"the "
+        "same in every language\".",
+    ) for (what, noun, label), prefix, floor in zip(_MIRRORED, ("title", "label"), (0.95, 0.97))),
+    *(Assertion(
+        f"coverage.{what}_names_recent", COVERAGE,
+        f"No {noun}'s names were last read more than {MIRRORED_NAMES_MAX_DAYS} days ago",
+        WARN, "cypher",
+        f"MATCH (n:{label}) WHERE n.names_read_at < datetime() - "
+        f"duration({{days: {MIRRORED_NAMES_MAX_DAYS}}}) RETURN count(n) AS violations",
+        zero_violations(f"{noun}s with stale names"),
+        "etl-mirror-names reads every node again after 120 days, so a corrected title or a "
+        "renamed company arrives. Older than that plus a month means the rereading stopped.",
+    ) for what, noun, label in _MIRRORED),
+    Assertion(
+        "consistency.act_names_match_mirror", CONSISTENCY,
+        "Legal acts' titles are the mirror's, language by language (sampled)", WARN,
+        "consistency", "MirroredActTitles",
+        at_most_share(0.01, "act titles differ from the mirror"),
+        "300 random acts, every language of each: a title missing here, one the mirror does not "
+        "have, and one that differs all count. An act's title does not change, so more than 1% "
+        "is the loader's doing.",
+    ),
+    Assertion(
+        "consistency.item_names_match_mirror", CONSISTENCY,
+        "Wikidata items' names are the mirror's, language by language (sampled)", WARN,
+        "consistency", "MirroredItemNames",
+        at_most_share(0.05, "item names differ from the mirror"),
+        "300 random items, as for the acts. Wikidata is edited all the time and an item is read "
+        "again after 120 days, so some differ; more than 5% is not editing.",
+    ),
+    Assertion(
+        "consistency.search_indexes", CONSISTENCY,
+        "Every full-text index the search reads exists, is online and complete", WARN,
+        "consistency", "SearchIndexes",
+        zero_with_detail("search indexes wrong"),
+        "The API creates them at startup and only logs a refusal. A kind whose index is missing "
+        "is left out of every search and named in the answer's `partial`; one whose index lacks "
+        "a language is found less, silently.",
     ),
     # ── Linguistics enrichment (translations + embeddings) ────────────
     # The name embedding is the consolidator's (authority_name_embedding,

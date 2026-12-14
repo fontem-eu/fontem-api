@@ -119,10 +119,15 @@ class Kind:  # pylint: disable=too-many-instance-attributes
         """Cypher for its date."""
         return f"n.{self.date_in}" if self.date_in else "null"
 
+    @property
+    def indexed(self) -> tuple[str, ...]:
+        """Everything its index covers: the texts, and what the filters read."""
+        return self.texts + tuple(
+            p for p in (self.country_in, self.nuts_in, self.date_in) if p)
+
     def create_index(self) -> str:
         """The statement that creates its index."""
-        facets = tuple(p for p in (self.country_in, self.nuts_in, self.date_in) if p)
-        each = ", ".join(f"n.{p}" for p in self.texts + facets)
+        each = ", ".join(f"n.{p}" for p in self.indexed)
         return (f"CREATE FULLTEXT INDEX {self.index} IF NOT EXISTS FOR (n:{self.label}) "
                 f"ON EACH [{each}] OPTIONS {{indexConfig: "
                 "{`fulltext.analyzer`: 'standard-folding'}}")
@@ -368,17 +373,29 @@ KINDS: tuple[Kind, ...] = (
          extra=tuple((p, f"n.{p}") for p in ("doc_type", "in_force", "eli")), shape=_legal_act),
     # What Wikidata calls the entity an item describes: a way to find the
     # entity, not a result of its own.
-    Kind(WIKIDATA, "WikidataItem", "qid", "search_wikidata",
-         ("label_en", *(f"label_{x}" for x in LANGUAGES if x != "en")),
+    Kind(WIKIDATA, "WikidataItem", "qid", "search_wikidata_names",
+         # "mul" is Wikidata's for the same name in every language.
+         ("label_en", "label_mul", *(f"label_{x}" for x in LANGUAGES if x != "en")),
          importance="COUNT { (n)<-[:HAS_WIKI]-() } * 1.0", shape=_described),
 )
 
 BY_TYPE = {kind.type: kind for kind in KINDS}
 
 
+#: Indexes this engine no longer reads. "IF NOT EXISTS" goes by the name, so a
+#: kind that gains a property needs an index of a new name; the old goes here.
+RETIRED_INDEXES = ("search_wikidata",)
+
+
 def index_statements() -> list[str]:
     """The indexes this engine reads (graph_schema creates them at startup)."""
-    return [kind.create_index() for kind in KINDS]
+    return [*(kind.create_index() for kind in KINDS),
+            *(f"DROP INDEX {name} IF EXISTS" for name in RETIRED_INDEXES)]
+
+
+def expected_indexes() -> dict[str, frozenset[str]]:
+    """Index name -> the properties it has to cover, for the check that they do."""
+    return {kind.index: frozenset(kind.indexed) for kind in KINDS}
 
 
 # ── The queries ────────────────────────────────────────────────────────

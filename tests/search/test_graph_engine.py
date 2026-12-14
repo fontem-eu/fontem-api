@@ -46,8 +46,9 @@ def _company(key, name, **more):
 
 
 def test_every_kind_has_an_index_over_what_it_is_searched_by():
-    statements = index_statements()
+    statements = [s for s in index_statements() if s.startswith("CREATE")]
     assert len(statements) == len(graph.KINDS)
+    assert not set(graph.RETIRED_INDEXES) & set(graph.expected_indexes())
     contract = next(s for s in statements if "search_contract" in s)
     assert "n.title_pt" in contract and "n.nuts" in contract and "standard-folding" in contract
 
