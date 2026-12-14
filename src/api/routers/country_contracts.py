@@ -6,7 +6,7 @@ published: in TED, the EU's journal, only above its thresholds; in the
 country's own register, where one is loaded (Portugal's BASE, France's DECP);
 or in both, matched to each other.
 
-Computed nightly by the search-rank job (src/etl/country_contracts.py, which
+Computed nightly by the rank job (src/etl/country_contracts.py, which
 says how contracts and money are counted) and read here as stored.
 """
 from __future__ import annotations

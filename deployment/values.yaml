@@ -33,21 +33,6 @@ virtuoso:
   dbaPasswordSecret: virtuoso-credentials
   dbaPasswordKey: VIRTUOSO_DBA_PASSWORD
 
-# Keyword extraction for legislative title search (stop-word removal).
-# The singleton fontem-linguistics deployment serves every env over
-# cluster DNS; disabled by default for envs without the service.
-linguistics:
-  enabled: false
-  url: "http://fontem-linguistics.linguistics-service.svc.cluster.local:8080"
-
-# What answers /search/results. "lexicon" is the Postgres copy of the graph
-# (search.entity_embeddings); "stores" asks Neo4j, Virtuoso and the
-# statistics database themselves (src/search) and creates the graph's
-# full-text indexes at startup. The chart renders from main in every
-# environment, so each turns "stores" on in its own values.
-search:
-  engine: lexicon
-
 # Service type. Default NodePort keeps backward compat with non-prod
 # envs; real prod overrides to ClusterIP since fontem-web reverse-proxies
 # /api/ over cluster DNS.
@@ -59,17 +44,6 @@ service:
 eventsStore:
   secretName: fontem-postgres-credentials
   secretKey: EVENTS_DATABASE_URL
-
-# The PreSync hook that keeps search.entity_embeddings in step with what
-# routers/search.py queries. Same postgres image the events bootstrap uses,
-# so psql and the server are the same build.
-searchMigrate:
-  image: contribute.void42.internal/fontem/postgres-fontem:16.15-pgv0.8.1-r1
-  # The thin lexical table + its trigger (sql/search_lex.sql). Off by
-  # default: the chart renders from main in every environment, prod
-  # included, so each environment turns it on in its own values — prod
-  # through fontem-prod-release.
-  lex: false
 
 # Consolidator the admin review proxy forwards to. Empty means
 # namespace-relative (`http://fontem-consolidator:8000`), which is

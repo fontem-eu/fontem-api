@@ -36,7 +36,7 @@ class _Graph:
 
 
 class _Conn:
-    """The search store: the top buyers and the clusters it knows."""
+    """The rank tables: the top buyers and the clusters it knows."""
 
     def __init__(self, buyers=(), clusters=()):
         self.answers = {cc._TOP_BUYERS: list(buyers), cc._CLUSTERS: list(clusters)}

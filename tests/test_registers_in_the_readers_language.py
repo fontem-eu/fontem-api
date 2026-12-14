@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import psycopg
 import pytest
 
 from src.data.graph.graph_contract_source import GraphContractSource
+from src.search.service import Answer
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
 VIDEOGAMES_OBJECTIVES = "Require publishers that sell videogames to leave them playable."
@@ -89,70 +89,32 @@ class _Graph:
         pass
 
 
-SEARCH_COLUMNS = ["entity_type", "entity_id", "embed_text", "country", "event_date",
-                  "rrf_score", "lex_rank", "vec_rank", "nuts", "sector", "meta"]
+def _found(etype, eid, title, meta):
+    return {"type": etype, "id": eid, "title": title, "subtitle": "", "context": "",
+            "country": None, "date": None, "score": 1.0, "meta": meta}
 
 
-def _row(etype, eid, text, meta=None):
-    return (etype, eid, text, None, None, 0.5, 1, None, None, None, meta or {})
+class _Search:
+    """What the search finds: the initiative and the registrant, by their
+    published names."""
 
-
-#: What the search index holds for them: the English initiative with its
-#: objectives in full, and the registrant's name with the register's tag.
-INDEXED = [
-    _row("petition", "ECI(2024)000007",
-         "Stop Destroying Videogames — Require publishers that sell videogames — "
-         "to leave them playable.", {"status": "ANSWERED"}),
-    _row("eu_lobbying", "71234567890-12", "Deutscher Brauer-Bund — eu-lobbying",
-         {"system": "eu-lobbying"}),
-]
-
-
-class _Cursor:
-    def __init__(self, rows):
-        self._rows = rows
-        self.description = [MagicMock() for _ in SEARCH_COLUMNS]
-        for m, name in zip(self.description, SEARCH_COLUMNS):
-            m.name = name
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return None
-
-    def execute(self, *_a, **_k):
-        return None
-
-    def fetchall(self):
-        return self._rows
-
-
-class _Conn:
-    read_only = False
-
-    def __init__(self, rows):
-        self._rows = rows
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return None
-
-    def cursor(self):
-        return _Cursor(self._rows)
+    def search(self, _asked):
+        """Both, whatever is asked."""
+        return Answer(results=[
+            _found("petition", "ECI(2024)000007", "Stop Destroying Videogames",
+                   {"status": "ANSWERED"}),
+            _found("eu_lobbying", "71234567890-12", "Deutscher Brauer-Bund", {}),
+        ], counts={}, partial=[], timing_ms={})
 
 
 @pytest.fixture
 def search(monkeypatch):
-    """GET /search/results against an index holding INDEXED and `graph`."""
-    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x:x@localhost:5432/x")
-    monkeypatch.delenv("LINGUISTICS_URL", raising=False)
-    monkeypatch.setattr(psycopg, "connect", lambda *_a, **_k: _Conn(INDEXED))
+    """GET /search/results over those two and `graph`."""
+    for name in ("SEARCH_DATABASE_URL", "EVENTS_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
 
     def run(query, graph):
-        client = make_test_client(neo4j_client=graph,
+        client = make_test_client(neo4j_client=graph, search=_Search(),
                                   contract_source=GraphContractSource(graph))
         try:
             r = client.get("/search/results", params={"q": query, **_lang_of(query)})

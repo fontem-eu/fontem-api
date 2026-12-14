@@ -69,11 +69,6 @@ def test_a_filler_date_is_no_date(raw, kept):
     assert real_creation_date(raw) == (raw if kept else None)
 
 
-def test_the_lag_is_the_consumers_that_runs():
-    query = by_id()["linguistics.embedding_sink_lag"].query
-    assert "consumer_name = 'embedding_sink')" in query
-
-
 def test_the_check_names_the_procedures_the_flags_leave_out():
     query = by_id()["values.other_procedure_flags_nothing"].query
     assert all(f"'{code}'" in query for code in UNCLASSIFIED_PROCEDURES)

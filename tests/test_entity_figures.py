@@ -1,11 +1,11 @@
 """The search result cards' figures: the queries that read them from the
 graph. What they do against Postgres (the cluster sums, the change-only
-writes) is covered by tests/test_search_lex_pg.py against a real database.
+writes) is covered by tests/test_entity_ranks_pg.py against a real database.
 """
 from __future__ import annotations
 
 from src.data.graph._value_quality import canonical_count, trusted_value_sum
-from src.etl import search_figures as sf
+from src.etl import entity_figures as sf
 
 
 def test_figures_count_what_each_page_totals_in_pages_by_key():
