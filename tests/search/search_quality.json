@@ -11,6 +11,7 @@
   ["school cleaning contracts", "Cleaning of schools", 0.3042],
   ["câmara municipal de lisboa", "Câmara Municipal Lisboa", 1.0],
   ["municipality of athens", "Municipality of Athens - Technical Services", 0.875],
+  ["proteção de dados", "Regulamento relativo à proteção das pessoas singulares no que diz respeito ao tratamento de dados pessoais (Regulamento Geral sobre a Proteção de Dados)", 0.7812],
   ["", "Anything", 0.0],
   ["anything", "", 0.0]
 ]
