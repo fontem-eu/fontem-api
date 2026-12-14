@@ -968,6 +968,18 @@ ASSERTIONS: list[Assertion] = [
         "notice UUID, a key no later modification can match. Baseline 751,437.",
     ),
     Assertion(
+        "grain.notice_held_under_one_number", GRAIN,
+        "No notice is held with and without its number's leading zeros", BLOCK, "cypher",
+        "MATCH (n:Notice) WHERE n.ted_notice_id =~ '[1-9][0-9]{0,4}-[0-9]{4}' "
+        "AND EXISTS { MATCH (:Notice {ted_notice_id: right('000000' + n.ted_notice_id, 11)}) } "
+        "RETURN count(n) AS violations",
+        zero_violations("notices held a second time without their leading zeros"),
+        "TED's search API writes 92074-2023 where the notice prints 092074-2023. Two "
+        "loaders each took one form, and 18,560 modifications were held twice, 2,618 of "
+        "them as contracts of their own (fontem-api#812). `src.etl.retire_unpadded_twins` "
+        "retires the copies.",
+    ),
+    Assertion(
         "grain.split_modifications", GRAIN,
         "Modification notices resolve to their award's entity", WARN, "cypher",
         "MATCH (m:Notice) WHERE m.notice_type = 'can-modif' "
@@ -976,16 +988,19 @@ ASSERTIONS: list[Assertion] = [
         "WITH m, CASE WHEN m.modifies_publication_number =~ '[0-9a-f-]{36}-[0-9]+' "
         "THEN left(m.modifies_publication_number, 36) END AS ref_uuid, "
         "CASE WHEN m.modifies_publication_number =~ '[0-9]+-[0-9]{4}' "
-        "THEN m.modifies_publication_number END AS ref_pub "
+        "THEN ltrim(m.modifies_publication_number, '0') END AS ref_pub "
         "OPTIONAL MATCH (a1:Notice {ted_notice_id: ref_uuid}) "
-        "OPTIONAL MATCH (a2:Notice {ted_publication_number: ref_pub}) "
+        "OPTIONAL MATCH (a2:Notice) WHERE a2.ted_publication_number IN "
+        "[ref_pub, CASE WHEN size(ref_pub) < 11 THEN right('000000' + ref_pub, 11) END] "
         "WITH m, coalesce(a1, a2) AS a "
-        "RETURN count(*) AS total, "
+        "RETURN count(DISTINCT m) AS total, "
         "sum(CASE WHEN a IS NOT NULL AND a.contract_key <> m.contract_key "
         "THEN 1 ELSE 0 END) AS violations",
         zero_violations("modifications whose award sits under another key"),
         "A back-link is a TED publication number or the award's versioned "
-        "notice UUID; both are seekable since the 2026-09-12 indexes. A "
+        "notice UUID; both are seekable since the 2026-09-12 indexes. A number is "
+        "looked up with and without leading zeros: read literally, this check passed "
+        "over 5,477 modifications kept apart from their award (2026-12-14). A "
         "resolvable back-link whose award carries a different contract_key "
         "is one real contract counted twice. Baseline 11,349. A back-link "
         "the sink REJECTED (a buyer's typo naming another country's "
