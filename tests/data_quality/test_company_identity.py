@@ -3,6 +3,7 @@ import pytest
 
 from src.data_quality import company_identity as ci
 from src.data_quality.assertions.catalog import by_id
+from src.data_quality.assertions.runner import ERROR, evaluate_assertion
 
 AMARANTE, OTHER = "831133772", "788678720"
 
@@ -119,3 +120,9 @@ def test_a_small_share_passes_and_a_larger_one_names_an_example():
     held, said = check.evaluate({"total": 1000, "hits": 2, "detail": "A = B"})
     assert not held and said.endswith("(0.20%, max 0.1%): A = B")
     assert check.evaluate({})[0]
+
+
+def test_a_check_that_could_not_run_does_not_pass_for_one_that_held():
+    for name in ("same_as_class", "company_node"):
+        check = by_id()[f"consistency.{name}_is_one_company"]
+        assert evaluate_assertion(check, None, None, consistency=None).status == ERROR

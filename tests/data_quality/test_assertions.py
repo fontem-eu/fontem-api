@@ -488,9 +488,6 @@ def test_consistency_engine_dispatch_and_missing_runner():
     # no runner wired -> WARN (not a crash)
     miss = evaluate_assertion(a, None, None, consistency=None)
     assert miss.status == WARN
-    # a blocking one that could not run does not pass for one that held
-    blocking = by_id()["consistency.company_node_is_one_company"]
-    assert evaluate_assertion(blocking, None, None, consistency=None).status == ERROR
 
 
 def test_fund_assertions_shapes():
