@@ -1,7 +1,7 @@
 """What a search asks of an engine, and what an engine answers."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from src.search.text import Text
 
@@ -20,6 +20,10 @@ class Filters:
     def active(self) -> bool:
         """Whether any is set."""
         return any((self.country, self.nuts, self.sector, self.date_from, self.date_to))
+
+    def within(self, country: str) -> "Filters":
+        """These, and in ``country``."""
+        return replace(self, country=country)
 
 
 @dataclass

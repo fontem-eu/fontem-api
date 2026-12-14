@@ -18,7 +18,8 @@ def _no_cache():
 
 
 def _hit(kind, key, title, *, members=(), texts=(), **more):
-    return Hit(type=kind, id=key, title=title, texts=[Text(title), *texts], members=frozenset({f"{kind}:{key}", *members}), **more)
+    return Hit(type=kind, id=key, title=title, texts=[Text(title), *texts],
+               members=frozenset({f"{kind}:{key}", *members}), **more)
 
 
 class _Engine:

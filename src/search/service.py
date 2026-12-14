@@ -116,33 +116,31 @@ def merge(scored: list[Scored]) -> list[Scored]:
     of its names, a public body by its own name and by Wikidata's. It ranks by
     the best of them and shows that one, but a public body before a company.
     """
-    best: dict[str, int] = {}          # member -> group
-    groups: list[list[Scored] | None] = []
-    for one in scored:
-        joined = sorted({best[m] for m in one.hit.members if m in best})
-        target = joined[0] if joined else len(groups)
-        if not joined:
-            groups.append([])
-        for other in joined[1:]:
-            groups[target] += groups[other]
-            for member in (m for s in groups[other] for m in s.hit.members):
-                best[member] = target
-            groups[other] = None
-        groups[target].append(one)
-        for member in one.hit.members:
-            best[member] = target
-    out = []
-    for group in groups:
-        if not group:
-            continue
-        shown = min(group, key=lambda s: (s.hit.type != "authority", -s.score, s.hit.key))
-        top = max(group, key=lambda s: s.score)
-        for other in group:
-            shown.hit.titles.update(
-                {k: v for k, v in other.hit.titles.items() if k not in shown.hit.titles})
-        out.append(Scored(hit=shown.hit, score=top.score, quality=top.quality,
-                          matched=top.matched))
-    return sorted(out, key=lambda s: (-s.score, s.hit.key))
+    return sorted((_as_one(group) for group in _groups(scored)),
+                  key=lambda s: (-s.score, s.hit.key))
+
+
+def _groups(scored: list[Scored]) -> list[list[Scored]]:
+    """``scored`` by entity: those that share a member, directly or through
+    another."""
+    groups: dict[int, list[Scored]] = {}
+    group_of: dict[str, int] = {}      # member -> group
+    for number, one in enumerate(scored):
+        joined = {group_of[m] for m in one.hit.members if m in group_of}
+        groups[number] = [one, *(s for other in joined for s in groups.pop(other))]
+        group_of.update((m, number) for s in groups[number] for m in s.hit.members)
+    return list(groups.values())
+
+
+def _as_one(group: list[Scored]) -> Scored:
+    """The result an entity's hits make: the best one's score and match, on
+    the public body's card if there is one."""
+    top = max(group, key=lambda s: s.score)
+    shown = min(group, key=lambda s: (s.hit.type != "authority", -s.score, s.hit.key))
+    for other in group:
+        for lang, title in other.hit.titles.items():
+            shown.hit.titles.setdefault(lang, title)
+    return Scored(hit=shown.hit, score=top.score, quality=top.quality, matched=top.matched)
 
 
 def card(one: Scored, asked: Asked) -> dict:

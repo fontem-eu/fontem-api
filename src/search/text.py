@@ -175,26 +175,33 @@ class Term:
 def lucene_terms(query: str, *, typing: bool = False) -> list[Term]:
     """``query`` for the graph's indexes; empty when no word of it is indexed.
 
-    Each word asks for itself (four times the weight) or for what starts with
-    its stem. ``typing``: the last word is still being typed, so it matches
-    as a beginning however short.
+    ``typing``: the last word is still being typed, so it matches as a
+    beginning however short.
     """
-    terms = []
     tokens = _index_words(query)
-    for i, token in enumerate(tokens):
-        unfinished = typing and i == len(tokens) - 1
-        if token in _ANALYZER_DROPS and not unfinished:
-            continue
-        spellings = _greek_spellings(token) if _GREEK.search(token) else [token]
-        forms = [f"{s}^4" for s in spellings]
-        begin = token if unfinished else stem(token)
-        if unfinished or len(begin) >= _MIN_PREFIX:
-            starts = _greek_spellings(begin) if _GREEK.search(begin) else [begin]
-            forms += [f"{s}*" for s in starts]
-        script = "el" if _GREEK.search(token) else "bg" if _CYRILLIC.search(token) else None
-        terms.append(Term(tuple(forms), len(token) <= 3 or any(c.isdigit() for c in token),
-                          script))
-    return terms
+    unfinished = tokens.pop() if typing and tokens else None
+    terms = [_term(token) for token in tokens if token not in _ANALYZER_DROPS]
+    return terms + [_term(unfinished, unfinished=True)] if unfinished else terms
+
+
+def _term(token: str, *, unfinished: bool = False) -> Term:
+    """``token`` itself, at four times the weight, or what starts with its stem."""
+    script = _script(token)
+    begin = token if unfinished else stem(token)
+    starts = [begin] if unfinished or len(begin) >= _MIN_PREFIX else []
+    whole = [token]
+    if script == "el":
+        whole = _greek_spellings(token)
+        starts = [s for start in starts for s in _greek_spellings(start)]
+    return Term(forms=(*(f"{s}^4" for s in whole), *(f"{s}*" for s in starts)),
+                code=len(token) <= 3 or any(c.isdigit() for c in token), script=script)
+
+
+def _script(token: str) -> str | None:
+    """The one language of the site that writes in ``token``'s script."""
+    if _GREEK.search(token):
+        return "el"
+    return "bg" if _CYRILLIC.search(token) else None
 
 
 # ── How well a text answers a query ────────────────────────────────────

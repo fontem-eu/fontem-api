@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
@@ -166,33 +166,46 @@ def _hit(kind: Kind, row: dict) -> Hit:
 def _organisation(kind: Kind, row: dict) -> Hit:
     """A company or a public body, with every record it is joined to."""
     hit = _hit(kind, row)
-    members = row.get("members") or []
+    members = [m for m in row.get("members") or [] if m.get("id")]
     hit.subtitle = row["node"].get("city") or ""
     if len(members) < 2:
         hit.other_names = _flat(row["node"].get("aliases"))[:3]
         return hit
-    hit.members = frozenset(f"{m['type']}:{m['id']}" for m in members if m.get("id"))
-    # Relationship by relationship over all the records: two of them on
-    # Wikidata is still one thing known about the entity.
-    totals = [sum(c) for c in zip(*(m["links"] for m in members))]
-    hit.importance = sum(math.log1p(c) for c in totals)
-    # A public body the Recovery Fund lists as a company is SAME_AS its
-    # :Authority, and the two are a public body (fontem/gitops#765).
+    hit.members = frozenset(f"{m['type']}:{m['id']}" for m in members)
+    hit.importance = _together(members)
     if kind.type == "company":
-        body = max((m for m in members if m["type"] == "authority" and m.get("name")),
-                   key=lambda m: sum(m["links"]), default=None)
-        if body:
-            hit.type, hit.id, hit.title = "authority", body["id"], body["name"]
-            hit.nuts = hit.nuts or body.get("nuts")
-    seen = {hit.title.casefold()}
-    for member in members:
-        for name in (member.get("name"), *_flat(member.get("aliases"))):
-            if name and name.casefold() not in seen:
-                seen.add(name.casefold())
-                hit.texts.append(Text(name, 1.0 if name == member.get("name") else ALIAS))
-                hit.other_names.append(name)
+        _shown_as_public_body(hit, members)
+    named = {hit.title.casefold()}
+    for text in _names(members):
+        if text.value.casefold() not in named:
+            named.add(text.value.casefold())
+            hit.texts.append(text)
+            hit.other_names.append(text.value)
     hit.other_names = hit.other_names[:3]
     return hit
+
+
+def _together(members: list[dict]) -> float:
+    """The importance of an entity's records as one: relationship by
+    relationship, so two of them on Wikidata is still one thing known."""
+    return sum(math.log1p(sum(counts)) for counts in zip(*(m["links"] for m in members)))
+
+
+def _shown_as_public_body(hit: Hit, members: list[dict]) -> None:
+    """A public body the Recovery Fund lists as a company is SAME_AS its
+    :Authority, and the two are a public body (fontem/gitops#765)."""
+    bodies = [m for m in members if m["type"] == "authority" and m.get("name")]
+    if bodies:
+        body = max(bodies, key=lambda m: sum(m["links"]))
+        hit.type, hit.id, hit.title = "authority", body["id"], body["name"]
+        hit.nuts = hit.nuts or body.get("nuts")
+
+
+def _names(members: list[dict]) -> list[Text]:
+    """What an entity's records are called, aliases after the name."""
+    return [text for m in members for text in (
+        *(Text(name) for name in _flat([m.get("name")])),
+        *(Text(alias, ALIAS) for alias in _flat(m.get("aliases"))))]
 
 
 def _contract(kind: Kind, row: dict) -> Hit:
@@ -249,11 +262,10 @@ def _described(kind: Kind, row: dict) -> Hit:
     shown = max(linked, key=lambda m: (m["type"] == "authority", sum(m["links"])), default=None)
     if shown is None:
         return Hit(type=WIKIDATA, id=row["id"], title="", texts=[])
-    totals = [sum(c) for c in zip(*(m["links"] for m in linked))]
     return Hit(
         type=shown["type"], id=shown["id"], title=shown["name"],
         texts=[*labels, *(Text(m["name"]) for m in linked)],
-        importance=sum(math.log1p(c) for c in totals), country=shown.get("country"),
+        importance=_together(linked), country=shown.get("country"),
         nuts=shown.get("nuts"), meta={"qid": row["id"]},
         members=frozenset(f"{m['type']}:{m['id']}" for m in linked),
     )
@@ -576,7 +588,7 @@ class _Asking:
     def near(self, near: Near, *, every: bool) -> list[dict]:
         """The best matches of the reader's country. Of thousands, the best in
         Europe are not the reader's own; with these too, the score decides."""
-        local = replace(self.filters, country=near.country)
+        local = self.filters.within(near.country or "")
         return self._run(candidates_query(self.kind, self.filters, near=True),
                          lucene(self.kind, self.terms, local, every=every),
                          near3=list(near.level3), near2=list(near.level2),
