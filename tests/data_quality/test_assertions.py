@@ -341,6 +341,7 @@ def test_summarise_counts():
 
 def test_format_report_contains_verdict_and_families():
     results = run_catalog(_all_clean_cypher, _all_clean_sql,
+                          consistency=lambda et: {"violations": 0, "total": 1, "detail": ""},
                           consolidator=_all_clean_consolidator,
                           stats=lambda q: {"violations": 0, "detail": ""})
     text = format_report(results, "staging")
@@ -478,7 +479,7 @@ def test_critical_indexes_count_matches_pairs():
 
 
 def test_consistency_engine_dispatch_and_missing_runner():
-    a = next(x for x in ASSERTIONS if x.engine == "consistency")
+    a = next(x for x in ASSERTIONS if x.engine == "consistency" and x.severity == WARN)
     # wired runner -> evaluates the returned row
     ok = evaluate_assertion(
         a, None, None,
@@ -487,6 +488,9 @@ def test_consistency_engine_dispatch_and_missing_runner():
     # no runner wired -> WARN (not a crash)
     miss = evaluate_assertion(a, None, None, consistency=None)
     assert miss.status == WARN
+    # a blocking one that could not run does not pass for one that held
+    blocking = by_id()["consistency.company_node_is_one_company"]
+    assert evaluate_assertion(blocking, None, None, consistency=None).status == ERROR
 
 
 def test_fund_assertions_shapes():

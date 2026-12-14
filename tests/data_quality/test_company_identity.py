@@ -115,7 +115,7 @@ def test_the_records_are_read_a_country_at_a_time():
 
 def test_a_small_share_passes_and_a_larger_one_names_an_example():
     check = by_id()["consistency.same_as_class_is_one_company"]
-    assert check.evaluate({"total": 1000, "hits": 5, "detail": "a"})[0]
-    held, said = check.evaluate({"total": 1000, "hits": 6, "detail": "A = B"})
-    assert not held and said.endswith("(0.60%, max 0.5%): A = B")
+    assert check.evaluate({"total": 1000, "hits": 1, "detail": "a"})[0]
+    held, said = check.evaluate({"total": 1000, "hits": 2, "detail": "A = B"})
+    assert not held and said.endswith("(0.20%, max 0.1%): A = B")
     assert check.evaluate({})[0]
