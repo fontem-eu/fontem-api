@@ -26,8 +26,11 @@ IMPORTANCE_LIFT = 2.0
 IMPORTANCE_HALF = 5.0
 
 #: What being in the reader's NUTS 3 region, NUTS 2, NUTS 1 or country adds.
-#: Tuned on prod data (2026-11-20, search_lex.NEAR_BOOST).
-NEAR_BOOST = {"level3": 2.0, "level2": 1.0, "level1": 0.6, "country": 0.4}
+#: A quarter of search_lex.NEAR_BOOST: there few of the reader's own were among
+#: the candidates, here their country's best always are, and at the old values
+#: they were all of the first page. Of the first 20 near Lisbon (2026-12-14):
+#: "bank" 2, "siemens" 5, "water supply" 3, "hospital" 19.
+NEAR_BOOST = {"level3": 0.5, "level2": 0.35, "level1": 0.25, "country": 0.15}
 
 
 @dataclass(frozen=True)

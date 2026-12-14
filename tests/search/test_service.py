@@ -7,7 +7,7 @@ import pytest
 from src.search import service
 from src.search.datasets import DatasetsEngine
 from src.search.model import Filters, Found, Hit
-from src.search.scoring import Near, score
+from src.search.scoring import NEAR_BOOST, Near, score
 from src.search.service import Asked, SearchService, merge, snippet
 from src.search.text import Text
 
@@ -111,7 +111,7 @@ def test_the_readers_region_lifts_what_is_in_it():
     local = _hit("authority", "l", "Hospital de Lisboa", nuts="PT170", country="PRT")
     far = _hit("authority", "f", "Hospital de Madrid", nuts="ES300", country="ESP")
     assert score("hospital", local, near).score == pytest.approx(
-        3 * score("hospital", far, near).score, rel=0.01)
+        (1 + NEAR_BOOST["level3"]) * score("hospital", far, near).score, rel=0.01)
 
 
 def test_a_data_set_is_found_by_what_it_counts():
