@@ -8,6 +8,7 @@ three voters a side.
 # pylint: disable=redefined-outer-name
 from __future__ import annotations
 
+import argparse
 import contextlib
 import copy
 import datetime as dt
@@ -135,6 +136,21 @@ def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
         {"process_id": "2021-0202", "created_a_realization_of": ["eli/dl/doc/A-9-2022-0045"]}])
     vote, = records.parse_sitting(raw["sitting"], documents).votes
     assert vote["procedure_ids"] == ["2021-0202"]
+
+
+def test_a_number_two_procedures_share_names_both():
+    """2025/0803 as the API has it: its lists are in no common order."""
+    payload = records.parse_procedure({
+        "process_id": "2025-0803", "label": ["2025/0803(CNS)", "2025/0803(NLE)"],
+        "process_type": ["def/ep-procedure-types/NLE", "def/ep-procedure-types/CNS"],
+        "process_title": {"en": ["Appointment of the European Chief Prosecutor",
+                                 "Collection of statistical information by the ECB"]},
+        "current_stage": "http://publications.europa.eu/resource/authority/procedure-phase/RDG1",
+    }, None)
+    validate("UpsertLegislativeProcedure", 1, payload)
+    assert payload["label"] == "2025/0803(CNS) / 2025/0803(NLE)"
+    assert payload["procedure_type"] == "CNS / NLE" and payload["stage"] == "RDG1"
+    assert "Chief Prosecutor" in payload["titles"]["en"] and "ECB" in payload["titles"]["en"]
 
 
 def test_titles_are_text_not_markup(raw):
@@ -371,6 +387,37 @@ def test_a_sitting_without_text_yet_is_left_for_the_next_run(raw, tmp_path):
     loader = lp.Loader(_Source({**raw["sitting"], "speeches": []}), None, log, str(tmp_path))
     loader.sitting(DAY)
     assert not log.batches and loader.totals["waiting"] == 1
+
+
+class _Sittings(_Source):
+    """Two sittings; in the first, a vote count is not a number."""
+    BAD, GOOD = dt.date(2026, 3, 10), DAY
+
+    def sittings(self, _year):
+        return [self.BAD, self.GOOD]
+
+    def revised_reports(self):
+        return {}
+
+    def sitting(self, day):
+        raw = super().sitting(day)
+        if day == self.BAD:
+            raw["decisions"][0]["number_of_votes_favor"] = ["463", "464"]
+        return raw
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_sitting_that_fails_neither_stops_the_rest_nor_passes(raw, tmp_path, dry_run):
+    """10 March 2026 stopped the archive load for every sitting after it."""
+    source, log = _Sittings(raw["sitting"]), _Log()
+    loader = lp.Loader(source, None, None if dry_run else log, None if dry_run else str(tmp_path))
+    args = argparse.Namespace(start=dt.date(2026, 1, 1), end=dt.date(2026, 11, 30),
+                              refresh_procedures=False)
+    assert lp.run(args, loader, source, None) == 1
+    assert loader.totals["loaded"] == 1
+    if not dry_run:
+        assert len(log.batches) == 1   # nothing half-written for the failed one
+        assert [p.name for p in tmp_path.glob("sittings/*")] == [str(_Sittings.GOOD)]
 
 
 def test_a_commissioner_is_loaded_from_what_the_report_prints():
