@@ -111,7 +111,7 @@ class Parliament:
         """Records by id, 20 to a request. The API leaves out an id it does
         not know; that is logged, not an error."""
         for chunk in _chunks(ids, _IDS_PER_REQUEST):
-            found = {row.get("process_id") or row["identifier"]: row
+            found = {row["id"].rsplit("/", 1)[-1]: row
                      for row in self._rows(f"{path}/{','.join(chunk)}")}
             if unknown := [i for i in chunk if i not in found]:
                 logger.warning("%s: the API has no record of %s", path, ", ".join(unknown))
@@ -149,8 +149,13 @@ class Parliament:
         return self._by_ids("corporate-bodies", ids)
 
     def procedures(self, ids: Iterable[str]) -> Iterator[dict]:
-        """Procedures by process number, e.g. 2022-0066."""
-        return self._by_ids("procedures", ids)
+        """Procedures by process number, e.g. 2022-0066. The API has some as
+        little more than their id (2021-0211, the reform of the emissions
+        trading system): the number is read from that, and so is the label,
+        without the type it usually ends in."""
+        for row in self._by_ids("procedures", ids):
+            number = row["id"].rsplit("/", 1)[-1]
+            yield {"label": f"{number[:4]}/{number[5:]}", **row, "process_id": number}
 
     def published_reports(self) -> dict[dt.date, dt.datetime]:
         """When the website published the report of each recent sitting."""

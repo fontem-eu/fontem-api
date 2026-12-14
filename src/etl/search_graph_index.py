@@ -1,4 +1,4 @@
-"""Put legal acts and Wikidata items in search.
+"""Put politicians, legal acts and Wikidata items in search.
 
 The embedding sink indexes what arrives as events. Legal acts
 (src/etl/legislative/materialize_legal_acts.py) and Wikidata items (the
@@ -6,6 +6,10 @@ consolidator's HAS_WIKI links) are written straight into the graph, so they
 never reached search: 231,886 acts and 161,329 items on prod, none findable.
 This job indexes them, nightly, before the rank job (etl-search-rank):
 
+* **politician** (id: the European Parliament's person number): the name,
+  with the party, the political group and the country, which the card shows.
+  They arrive as events the embedding sink does not know. First, because it
+  is the smallest pass and needs nothing outside the cluster.
 * **legislation** (id: CELEX): the act's English title, or its French one
   where it has no English; the other as an extra name, so a French reader
   finds it in French. Linked out to EUR-Lex.
@@ -110,6 +114,31 @@ def act_row(rec: dict) -> Row | None:
               "title_en": rec.get("title_en"), "title_fr": rec.get("title_fr"),
               "eurlex_url": EURLEX.format(celex=celex)},
     )
+
+
+# ── Politicians ────────────────────────────────────────────────────────
+
+_POLITICIANS = """
+MATCH (p:Politician) WHERE p.person_id > $after AND p._stub IS NULL
+WITH p ORDER BY p.person_id LIMIT $page
+RETURN p.person_id AS person_id, p.name AS name, p.country AS country,
+       p.group AS `group`, p.group_name AS group_name, p.party AS party,
+       p.party_name AS party_name, p.role AS role, p.is_member AS is_member
+"""
+
+
+def politician_row(rec: dict) -> Row | None:
+    """A politician as a search row; None for one without a name."""
+    if not rec.get("name"):
+        return None
+    meta = {k: rec.get(k) for k in ("group", "group_name", "party", "party_name", "role",
+                                    "is_member") if rec.get(k) is not None}
+    known_as = " · ".join(filter(None, (
+        rec.get("party_name") or rec.get("party") or rec.get("role"), rec.get("group"))))
+    return Row(
+        entity_type="politician", entity_id=rec["person_id"],
+        embed_text=f"{rec['name']} — {known_as}" if known_as else rec["name"],
+        name=rec["name"], country=rec.get("country"), meta=meta)
 
 
 # ── Wikidata items ─────────────────────────────────────────────────────
@@ -276,16 +305,31 @@ def _graph_pages(driver, query: str, key: str, page: int) -> Iterator[list[dict]
             return
 
 
-def legislation_pass(driver, conn, embed, page: int = GRAPH_PAGE) -> Counts:
+# The graph, the store, the embedder, and what to read and how.
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _node_pass(driver, conn, embed, query: str, key: str, to_row, etype: str,
+               page: int) -> Counts:
+    """Index every node a query pages through, one row each."""
     counts, seen = Counts(), set()
-    for records in _graph_pages(driver, _ACTS, "celex", page):
-        rows = [row for row in map(act_row, records) if row]
+    for records in _graph_pages(driver, query, key, page):
+        rows = [row for row in map(to_row, records) if row]
         counts.skipped += len(records) - len(rows)
         seen.update(r.entity_id for r in rows)
         counts.seen += len(rows)
         write(conn, rows, embed, counts)
-    counts.deleted = delete_missing(conn, "legislation", seen)
+    counts.deleted = delete_missing(conn, etype, seen)
     return counts
+
+
+def legislation_pass(driver, conn, embed, page: int = GRAPH_PAGE) -> Counts:
+    """Every legal act."""
+    return _node_pass(driver, conn, embed, _ACTS, "celex", act_row, "legislation", page)
+
+
+def politician_pass(driver, conn, embed, page: int = GRAPH_PAGE) -> Counts:
+    """Every politician."""
+    return _node_pass(driver, conn, embed, _POLITICIANS, "person_id", politician_row,
+                      "politician", page)
 
 
 # The graph, the store, the embedder and the mirror, and two knobs for tests.
@@ -340,7 +384,7 @@ def _record_state(conn, state: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     global LAST_SUMMARY  # pylint: disable=global-statement
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", choices=("legislation", "wikidata"))
+    parser.add_argument("--only", choices=("politician", "legislation", "wikidata"))
     parser.add_argument("--page", type=int, default=GRAPH_PAGE)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
@@ -358,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     try:
         with psycopg.connect(_dsn()) as conn:
+            if args.only in (None, "politician"):
+                state["politician"] = politician_pass(driver, conn, embed, args.page).__dict__
             if args.only in (None, "legislation"):
                 state["legislation"] = legislation_pass(driver, conn, embed, args.page).__dict__
             if args.only in (None, "wikidata"):

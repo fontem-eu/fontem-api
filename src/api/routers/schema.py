@@ -144,6 +144,26 @@ CONVENTIONS = (
     "cohesion beneficiary. Both reach their fund as (Disclosure)"
     "-[:UNDER_PROGRAMME]->(Programme)-[:FINANCED_BY]->(Fund {label}); "
     "the RRF fund is labelled 'Recovery and Resilience Facility'.",
+    "The European Parliament's plenary since July 2021: (Speech)-[:SPOKEN_BY]->"
+    "(Politician), (Speech)-[:MADE_IN]->(Debate)-[:ABOUT]->"
+    "(LegislativeProcedure)-[:PRODUCED]->(LegalAct), and (ParliamentVote)"
+    "-[:ABOUT]->(LegislativeProcedure). A politician has `group` (European "
+    "political group), `party` (national party), `country` (alpha-3) and "
+    "is_member (false for commissioners and ministers); these are not "
+    ":Person nodes. Leave out s.kind = 'chair', the President running the "
+    "sitting, when asked what someone said, and take d.kind = "
+    "'PLENARY_DEBATE' for debates. Filter on sitting_date, 'YYYY-MM-DD', "
+    "which is indexed.",
+    "A speech's `text` is in its `language`; `text_en` is the Parliament's "
+    "English translation, usually a machine's (text_en_origin). Quote the "
+    "original and say when you translate.",
+    "How members voted is three lists of person_id on the vote: voters_for, "
+    "voters_against, voters_abstention. 'How did X vote on Y': WHERE "
+    "p.person_id IN v.voters_for. `final` = true is the vote on the whole "
+    "text; nine in ten are on amendments, so filter on it unless asked. Only "
+    "roll calls are recorded, so no vote found does not mean absent. "
+    "Never read these lists over all votes: filter on final and sitting_date "
+    "or on the procedure first.",
 )
 
 #: What a relationship type means, where its name alone would mislead. The
@@ -191,6 +211,14 @@ RELATIONSHIP_NOTES: dict[str, str] = {
     "DIRECTS": (
         "A person holds a board or management seat in a company, per a national register: "
         "(:Person)-[:DIRECTS]->(company), with role, valid_from, valid_to and current."),
+    "SPOKEN_BY": (
+        "Who said a speech in the European Parliament: (:Speech)-[:SPOKEN_BY]->(:Politician)."),
+    "MADE_IN": (
+        "The plenary agenda item a speech was made under: (:Speech)-[:MADE_IN]->(:Debate)."),
+    "PRODUCED": (
+        "The law a European Parliament procedure ended in: "
+        "(:LegislativeProcedure)-[:PRODUCED]->(:LegalAct). None yet is normal: law is "
+        "published months after the vote, and a resolution produces none."),
     "REPRESENTATIVE_OF": (
         "A company acts as registered agent or representative of another, per a "
         "national register or leak dataset: (agent)-[:REPRESENTATIVE_OF]->(client). "

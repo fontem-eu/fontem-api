@@ -59,6 +59,7 @@ _LABEL_ID = (
     # disclosure_id, not tr_id: tr_id is present on ZERO Lobbyist nodes,
     # so this lookup could never match one.
     ("Lobbyist", "disclosure_id"),
+    ("Politician", "person_id"),
 )
 
 

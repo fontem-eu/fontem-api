@@ -271,6 +271,17 @@ def _described(kind: Kind, row: dict) -> Hit:
     )
 
 
+#: What a politician's card says of them.
+POLITICIAN_FIELDS = ("group", "group_name", "party", "party_name", "role", "is_member")
+
+
+def _politician(kind: Kind, row: dict) -> Hit:
+    hit = _hit(kind, row)
+    hit.meta = {k: row["node"].get(k) for k in POLITICIAN_FIELDS
+                if row["node"].get(k) is not None}
+    return hit
+
+
 def _petition(kind: Kind, row: dict) -> Hit:
     hit = _hit(kind, row)
     hit.meta = {k: row["node"].get(k) for k in ("status", "total_supporters")
@@ -311,6 +322,13 @@ KINDS: tuple[Kind, ...] = (
          inflects=False,
          importance=_links("n", ("OWNS", "DIRECTS", "DIRECTOR_OF", "SANCTIONED")),
          country_in="country", shape=_hit),
+    # Who speaks and votes in the European Parliament. Being in office is what
+    # makes one matter among namesakes, speeches or none.
+    Kind("politician", "Politician", "person_id", "search_politician", ("name",),
+         inflects=False,
+         importance="2.0 + log(1 + COUNT { (n)<-[:SPOKEN_BY]-() })",
+         country_in="country",
+         extra=tuple((p, f"n.{p}") for p in POLITICIAN_FIELDS), shape=_politician),
     Kind("contract", "Contract", "contract_key", "search_contract", _in_languages("title"),
          importance=f"log(1 + coalesce({trusted_value('n')}, 0.0) / 1e6)",
          where=f"({canonical_predicate('n')} OR coalesce(n.covered, false))",

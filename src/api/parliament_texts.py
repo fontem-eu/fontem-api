@@ -1,0 +1,118 @@
+"""How the Parliament's records read on the site, in the reader's language."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+#: "14. Political and media hate speech … (debate)": the item's number on the
+#: agenda and the kind of item are not the title.
+_NUMBER = re.compile(r"^\d+(?:\.\d+)*\.\s+")
+_KIND = re.compile(
+    r"\((?:(?:topical |joint )?debate|continuation(?: of debate)?|short presentation"
+    r"|vote|statement by the president)\)$", re.I)
+_LAST_PARENTHESIS = re.compile(r"\([^()]*\)$")
+#: "***I", "*", "***": which procedure a vote is under, for the minutes' reader.
+_PROCEDURE_MARK = re.compile(r"\*{1,3}I{0,3}$")
+
+REPORT_PAGE = "https://www.europarl.europa.eu/doceo/document/{report}_{lang}.html"
+MEMBER_PAGE = "https://www.europarl.europa.eu/meps/{lang}/{person_id}"
+EURLEX_PAGE = "https://eur-lex.europa.eu/legal-content/{lang}/TXT/?uri=CELEX:{celex}"
+
+
+def _without(ending: re.Pattern, text: str) -> str:
+    """The text without an ending, whatever space is around it."""
+    return ending.sub("", text.rstrip()).rstrip()
+
+
+def title_of(node: dict[str, Any] | None, lang: str | None) -> str | None:
+    """A debate's, vote's or procedure's title in ``lang``, else in English,
+    without its number on the agenda and its kind. The kind is recognised in
+    English; another language ends in it where the English title does."""
+    if not node:
+        return None
+    english = node.get("title_en") or ""
+    shown = (node.get(f"title_{lang}") if lang else None) or english or next(
+        (v for k, v in sorted(node.items()) if k.startswith("title_") and v), None)
+    if not shown:
+        return None
+    text = _without(_PROCEDURE_MARK, _NUMBER.sub("", shown))
+    if _KIND.search(_without(_PROCEDURE_MARK, english)):
+        text = _without(_LAST_PARENTHESIS, text)
+    return " ".join(text.split())
+
+
+def report_url(report_id: str | None, lang: str | None) -> str | None:
+    """The official verbatim report's page for a section of it."""
+    return REPORT_PAGE.format(report=report_id, lang=(lang or "en").upper()) if report_id else None
+
+
+def laws_of(procedures: list[dict], lang: str | None) -> list[dict]:
+    """The acts a debate's or a vote's procedures produced, each once."""
+    acts = {act["celex"]: act for p in procedures for act in p.get("laws") or () if act}
+    return [{"celex": celex, "title": title_of(act, lang),
+             "url": EURLEX_PAGE.format(lang=(lang or "en").upper(), celex=celex)}
+            for celex, act in sorted(acts.items())]
+
+
+def procedures_of(procedures: list[dict], lang: str | None) -> list[dict]:
+    """Number and title of each procedure."""
+    return [{"process_id": p["process_id"], "label": p["label"],
+             "title": title_of(p.get("title"), lang)} for p in procedures]
+
+
+def speech_view(speech: dict[str, Any], lang: str | None) -> dict[str, Any]:
+    """A speech with the words in the language they were said and, beside
+    them, the English the Parliament publishes. Which to show first is the
+    page's choice; `translation_origin` says a machine made the English."""
+    return {
+        "speech_id": speech["speech_id"], "date": speech.get("sitting_date"),
+        "kind": speech.get("kind"), "start_time": speech.get("start_time"),
+        "language": speech.get("language"), "text": speech.get("text"),
+        "text_en": speech.get("text_en"), "translation_origin": speech.get("text_en_origin"),
+        "role": speech.get("speaker_role"), "group": speech.get("speaker_group"),
+        "report_url": report_url(speech.get("report_id"), lang),
+    }
+
+
+def debate_view(debate: dict[str, Any] | None, lang: str | None) -> dict[str, Any] | None:
+    """What identifies a debate on a card."""
+    if not debate:
+        return None
+    return {"debate_id": debate["debate_id"], "date": debate.get("sitting_date"),
+            "title": title_of(debate, lang)}
+
+
+def vote_view(vote: dict[str, Any], lang: str | None) -> dict[str, Any]:
+    """A roll call without its voters."""
+    return {
+        "vote_id": vote["vote_id"], "date": vote.get("sitting_date"),
+        "title": title_of(vote, lang), "subject": vote.get("subject"),
+        "final": bool(vote.get("final")), "outcome": vote.get("outcome"),
+        "votes_for": vote.get("votes_for"), "votes_against": vote.get("votes_against"),
+        "votes_abstention": vote.get("votes_abstention"),
+    }
+
+
+def _memberships(person: dict[str, Any], prefix: str) -> list[dict]:
+    """The parallel lists of a membership's history, newest first."""
+    columns = [person.get(f"{prefix}_{name}") or []
+               for name in ("codes", "names", "starts", "ends")]
+    return [{"code": code, "name": name or None, "start_date": start, "end_date": end or None}
+            for code, name, start, end in reversed(list(zip(*columns)))]
+
+
+def politician_view(person: dict[str, Any], lang: str | None) -> dict[str, Any]:
+    """A politician as their page shows them."""
+    member = bool(person.get("is_member"))
+    newest = (person.get("mandate_ends") or [None])[-1]
+    return {
+        "person_id": person["person_id"], "name": person.get("name"), "is_member": member,
+        # Sitting today: a mandate that has not ended.
+        "in_office": member and newest == "",
+        "role": person.get("role"), "country": person.get("country"),
+        "group": person.get("group"), "group_name": person.get("group_name"),
+        "party": person.get("party"), "party_name": person.get("party_name"),
+        "groups": _memberships(person, "group"), "parties": _memberships(person, "party"),
+        "source_url": MEMBER_PAGE.format(lang=lang or "en", person_id=person["person_id"])
+        if member else None,
+    }

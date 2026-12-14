@@ -84,7 +84,7 @@ def test_every_search_type_but_contracts_is_read_from_the_graph():
     # them has a spec, or it would silently never rank.
     assert {s.entity_type for s in sr.SPECS} == {
         "company", "authority", "fund", "eu_cohesion", "eu_lobbying", "sanction", "petition",
-        "legislation", "wikidata", "person"}
+        "legislation", "wikidata", "person", "politician"}
 
 
 def test_people_rank_by_the_companies_they_own_and_direct():

@@ -42,6 +42,29 @@ KINDS = {
     "PLENARY_DEBATE_WRITTEN_STATEMENT": "written_statement",
     "VOTE_EXPLANATION_ORAL": "vote_explanation",
 }
+#: How a report prints whoever is in the chair, in the languages it has done
+#: so: 'Der Präsident', 'Puhemies', 'Elnök asszony'. The whole printed name,
+#: so a member whose name begins like a title is not one.
+_CHAIR = re.compile(
+    r"(?:the |der |die |le |la |el |il )?(?:president|präsident(?:in)?|président(?:e)?"
+    r"|president[ea]|przewodnicząc[ay]|predsedajúc[ia]|predsed(?:a|níčka)|předsed(?:a|kyně|ající)"
+    r"|puhemies|priekšsēdētāj[sa]|sēdes vadītāj[sa]|πρ[όο]εδρος|pre[şș]edint[ea]"
+    r"|elnök(?: asszony| úr)?"
+    r"|formand(?:en)?|talmannen|voorzitter|predsjedni(?:k|ca)|predsedni(?:k|ca)|pirminink(?:as|ė)"
+    r"|posėdžio pirminink(?:as|ė)|председател(?:ят|ката)?|eesistuja|an t-uachtarán"
+    r"|il-president)\.?",
+    re.I)
+#: What a roll call on a whole text is called, in a vote's subject or, until
+#: 2023, at the end of its label.
+_WHOLE_TEXT = re.compile(
+    r"\((?:text )?as a whole\)|provisional agreement|joint text|single vote", re.I)
+_A_TEXT = re.compile(
+    r"motion for (?:a )?resolution|(?:commission|council) (?:proposal|draft|position)"
+    r"|draft (?:council|commission|parliament)|proposal for a|draft recommendation", re.I)
+#: What names a part of a text instead.
+_A_PART = re.compile(
+    r"\bam\b|amendments?\b|§|\brecitals?\b|\barticles?\b|\bannex|\bcitations?\b"
+    r"|\bafter\b|\bbefore\b|\bparagraph|\brejection\b|\brequest\b", re.I)
 _OUTCOMES = {"ADOPTED": "adopted", "REJECTED": "rejected", "LAPSED": "lapsed"}
 
 
@@ -266,8 +289,11 @@ def _speech(record: dict, kind: str, item: dict | None, out: Sitting) -> dict | 
         out.skipped["empty"] += 1
         return None
     english = parse_fragment(fragments["en"]) if "en" in fragments else original
-    out.speakers[speaker] = {"name": original.speaker, "role": english.role,
-                             "group": original.group}
+    if _CHAIR.fullmatch(original.speaker):
+        kind = "chair"
+    if kind != "chair" or speaker not in out.speakers:
+        out.speakers[speaker] = {"name": original.speaker, "role": english.role,
+                                 "group": original.group}
     translation = {}
     if language != "en" and "en" in fragments and english.text:
         translation = {"text_en": english.text,
@@ -304,7 +330,38 @@ def _votes(raw: dict, documents: dict[str, str], skipped: Counter) -> list[dict]
         item = next((items[p] for p in _tails(decision.get("inverse_consists_of"))
                      if p in items), {})
         out.append(_vote(decision, item, documents, points))
+    for vote in _final_votes(out):
+        vote["final"] = True
     return out
+
+
+def _on_whole_text(label: str) -> bool:
+    return bool(_WHOLE_TEXT.search(label)
+                or (_A_TEXT.search(label) and not _A_PART.search(label)))
+
+
+def _final_votes(votes: list[dict]) -> list[dict]:
+    """The votes on a whole text, nine in ten being on an amendment.
+
+    With vote items (2024 on), one per item: the last that says it is on the
+    whole text, else the last unless it is on a part (a referral back, say,
+    ends an item without a final vote). Before that a vote has only its
+    label, and the label decides."""
+    by_item: dict[str, list[dict]] = {}
+    final = []
+    for vote in votes:
+        if "item_id" in vote:
+            by_item.setdefault(vote["item_id"], []).append(vote)
+        elif _on_whole_text(vote.get("titles", {}).get("en", "")):
+            final.append(vote)
+    for members in by_item.values():
+        members.sort(key=lambda v: v.get("voted_at", ""))
+        whole = [v for v in members if _on_whole_text(v.get("subject", ""))]
+        if whole:
+            final.append(whole[-1])
+        elif not _A_PART.search(members[-1].get("subject", "")):
+            final.append(members[-1])
+    return final
 
 
 def _cited_documents(label: str | None) -> list[str]:
@@ -348,10 +405,14 @@ def _vote(decision: dict, item: dict, documents: dict[str, str],
 # ── People and procedures ─────────────────────────────────────────────
 
 
-def group_ids(member: dict) -> set[str]:
-    """Numbers of the political groups a member's record names."""
+#: The memberships that are a political affiliation, and the field each fills.
+_AFFILIATIONS = {"EU_POLITICAL_GROUP": "groups", "NATIONAL_POLITICAL_GROUP": "national_parties"}
+
+
+def affiliation_ids(member: dict) -> set[str]:
+    """Numbers of the political groups and parties a member's record names."""
     return {_tail(m["organization"]) for m in _list(member.get("hasMembership"))
-            if _tail(m.get("membershipClassification")) == "EU_POLITICAL_GROUP"}
+            if _tail(m.get("membershipClassification")) in _AFFILIATIONS}
 
 
 def _period(membership: dict) -> dict:
@@ -361,9 +422,11 @@ def _period(membership: dict) -> dict:
 
 
 def parse_member(member: dict, bodies: dict[str, dict]) -> dict:
-    """A member as UpsertPolitician: name, country, mandates and groups. The
-    record's birth date, address, e-mail and accounts are not taken."""
-    mandates, groups = [], []
+    """A member as UpsertPolitician: name, country, mandates, political
+    groups and national parties. The record's birth date, address, e-mail and
+    accounts are not taken."""
+    mandates: list[dict] = []
+    affiliations: dict[str, list[dict]] = {field: [] for field in _AFFILIATIONS.values()}
     for m in _list(member.get("hasMembership")):
         period = _period(m)
         if "start_date" not in period:
@@ -373,18 +436,21 @@ def parse_member(member: dict, bodies: dict[str, dict]) -> dict:
         if term and country:
             mandates.append({"term": int(term[1]), "country": country, **period})
         elif (body := bodies.get(_tail(m.get("organization")))) and \
-                _tail(m.get("membershipClassification")) == "EU_POLITICAL_GROUP":
-            name = _titles(body.get("prefLabel")).get("en")
-            groups.append({"code": body["label"], **({"name": name} if name else {}), **period})
+                (kind := _AFFILIATIONS.get(_tail(m.get("membershipClassification")))):
+            names = _titles(body.get("prefLabel"))
+            name = names.get("en") or next(iter(names.values()), None)
+            affiliations[kind].append(
+                {"code": body["label"], **({"name": name} if name else {}), **period})
     mandates.sort(key=lambda m: m["start_date"])
-    groups.sort(key=lambda g: g["start_date"])
+    for memberships in affiliations.values():
+        memberships.sort(key=lambda m: m["start_date"])
     given, family = member.get("givenName"), member.get("familyName")
     return builders.upsert_politician(
         person_id=member["identifier"],
         name=" ".join(filter(None, (given, family))) or member["label"],
         given_name=given, family_name=family, is_member=True,
         country=mandates[-1]["country"] if mandates else None,
-        mandates=mandates, groups=groups)
+        mandates=mandates, **affiliations)
 
 
 def other_speaker(person_id: str, printed: dict[str, str]) -> dict:
