@@ -152,6 +152,10 @@ SPECS: tuple[NodeSpec, ...] = (
     # People national registers name (Zucman Z2, the owner's decision of
     # 2026-11-25), ranked by the companies they own and direct.
     NodeSpec("person", "Person", "gmr_id"),
+    # Who speaks and votes in the European Parliament: being one counts, then
+    # how much they said.
+    NodeSpec("politician", "Politician", "person_id",
+             extra="10 + COUNT { (n)<-[:SPOKEN_BY]-() }"),
 )
 
 #: The search key of an entity a Wikidata item describes (HAS_WIKI).

@@ -274,6 +274,7 @@ def _attach_figures(results: list[dict], figures: dict[tuple[str, str], dict]) -
 def _shape_indexed_from_graph(results: list[dict], lang: str | None) -> None:
     """Cards for the kinds src/etl/search_graph_index.py indexes, in place.
 
+    A politician's card is drawn from its meta (party, group, role).
     A legal act shows its French title to a French reader (the mirror holds
     titles in English and French), keeping the other as ``title_original``.
     A Wikidata item's card says which entity it describes: the page it opens
@@ -286,6 +287,8 @@ def _shape_indexed_from_graph(results: list[dict], lang: str | None) -> None:
             r["context"] = f"CELEX {meta.get('celex')}" if meta.get("celex") else ""
             if lang == "fr" and meta.get("title_fr") and meta.get("title_en"):
                 r["title_original"], r["title"] = meta["title_en"], meta["title_fr"]
+        elif r["type"] == "politician":
+            r["subtitle"] = r["context"] = ""
         elif r["type"] == "wikidata":
             links = meta.get("links") or []
             names = [link.get("name") for link in links if link.get("name")]

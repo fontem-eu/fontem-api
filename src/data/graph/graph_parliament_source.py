@@ -1,0 +1,149 @@
+"""What the graph holds on the European Parliament's plenary: politicians,
+what they said, how they voted, and the debates they took part in.
+
+Loaded by src/etl/load_eu_parliament.py. What is said from the chair
+('The next item is …', kind 'chair') is in the report and not in a person's
+speeches nor in a debate's counts.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from .neo4j_client import Neo4jClient
+
+#: A debate, as opposed to voting time or the approval of the minutes, which
+#: the report also lists as agenda items.
+DEBATE_KIND = "PLENARY_DEBATE"
+
+#: One line per procedure of a debate or a vote, with the law it produced.
+_PROCEDURES = (
+    "[({node})-[:ABOUT]->(l:LegislativeProcedure) | "
+    "{{process_id: l.process_id, label: l.label, title: properties(l), "
+    "laws: [(l)-[:PRODUCED]->(a:LegalAct) | properties(a)]}}]")
+
+_PERSON = """
+MATCH (p:Politician {person_id: $id}) WHERE p._stub IS NULL
+RETURN properties(p) AS person,
+  COUNT { (p)<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair' } AS speeches,
+  COUNT { MATCH (p)<-[:SPOKEN_BY]-(s:Speech)-[:MADE_IN]->(d:Debate)
+          WHERE s.kind <> 'chair' AND d.kind = $debate RETURN DISTINCT d } AS debates
+"""
+_PERSON_SPEECHES = """
+MATCH (p:Politician {person_id: $id})<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair'
+WITH s ORDER BY s.sitting_date DESC, s.position DESC SKIP $offset LIMIT $limit
+OPTIONAL MATCH (s)-[:MADE_IN]->(d:Debate)
+RETURN properties(s) AS speech, properties(d) AS debate
+ORDER BY s.sitting_date DESC, s.position DESC
+"""
+_PERSON_DEBATES = """
+MATCH (p:Politician {person_id: $id})<-[:SPOKEN_BY]-(s:Speech)-[:MADE_IN]->(d:Debate)
+WHERE s.kind <> 'chair' AND d.kind = $debate
+WITH d, count(s) AS contributions
+ORDER BY d.sitting_date DESC, coalesce(d.start_time, d.sitting_date) DESC SKIP $offset LIMIT $limit
+RETURN properties(d) AS debate, contributions,
+  COUNT { (d)<-[:MADE_IN]-(o:Speech) WHERE o.kind <> 'chair' } AS speeches
+ORDER BY d.sitting_date DESC, coalesce(d.start_time, d.sitting_date) DESC
+"""
+# Newest first from the sitting_date index: a member is in nearly every roll
+# call, so a page is read after a few votes. `final` first in the filter:
+# nine votes in ten are on amendments and their voter lists need not be read.
+_PERSON_VOTES = """
+MATCH (v:ParliamentVote) WHERE v.sitting_date > '' AND (NOT $final OR v.final)
+WITH v ORDER BY v.sitting_date DESC, v.voted_at DESC
+WITH v, CASE WHEN $id IN v.voters_for THEN 'for' WHEN $id IN v.voters_against THEN 'against'
+             WHEN $id IN v.voters_abstention THEN 'abstention' END AS position
+WHERE position IS NOT NULL
+WITH v, position SKIP $offset LIMIT $limit
+RETURN v {.*, voters_for: null, voters_against: null, voters_abstention: null} AS vote, position,
+  CASE WHEN $id IN coalesce(v.corrected_to_for, []) THEN 'for'
+       WHEN $id IN coalesce(v.corrected_to_against, []) THEN 'against'
+       WHEN $id IN coalesce(v.corrected_to_abstention, []) THEN 'abstention' END AS meant,
+  """ + _PROCEDURES.format(node="v") + """ AS procedures
+"""
+_DEBATES = """
+MATCH (d:Debate) WHERE d.kind = $debate
+WITH d ORDER BY d.sitting_date DESC, coalesce(d.start_time, d.sitting_date) DESC SKIP $offset LIMIT $limit
+RETURN properties(d) AS debate,
+  COUNT { (d)<-[:MADE_IN]-(s:Speech) WHERE s.kind <> 'chair' } AS speeches,
+  COUNT { MATCH (d)<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p) WHERE s.kind <> 'chair'
+          RETURN DISTINCT p } AS speakers,
+  """ + _PROCEDURES.format(node="d") + """ AS procedures
+ORDER BY d.sitting_date DESC, coalesce(d.start_time, d.sitting_date) DESC
+"""
+_DEBATES_TOTAL = "MATCH (d:Debate) WHERE d.kind = $debate RETURN count(d) AS n"
+_DEBATE = """
+MATCH (d:Debate {debate_id: $id}) WHERE d._stub IS NULL
+RETURN properties(d) AS debate,
+  COUNT { (d)<-[:MADE_IN]-(s:Speech) WHERE s.kind <> 'chair' } AS speeches,
+  COUNT { MATCH (d)<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p) WHERE s.kind <> 'chair'
+          RETURN DISTINCT p } AS speakers,
+  """ + _PROCEDURES.format(node="d") + """ AS procedures
+"""
+_DEBATE_GROUPS = """
+MATCH (d:Debate {debate_id: $id})<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p:Politician)
+WHERE s.kind <> 'chair'
+RETURN coalesce(s.speaker_group, CASE WHEN p.is_member THEN p.group END) AS `group`,
+       count(DISTINCT p) AS speakers ORDER BY speakers DESC
+"""
+_DEBATE_SPEECHES = """
+MATCH (d:Debate {debate_id: $id})<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p:Politician)
+WHERE s.kind <> 'chair'
+WITH s, p ORDER BY s.position, s.speech_id SKIP $offset LIMIT $limit
+RETURN properties(s) AS speech,
+  p {.person_id, .name, .is_member, .role, .country, .group, .party, .party_name} AS speaker
+ORDER BY s.position, s.speech_id
+"""
+_DEBATE_VOTES = """
+MATCH (d:Debate {debate_id: $id})-[:ABOUT]->(l:LegislativeProcedure)<-[:ABOUT]-(v:ParliamentVote)
+WHERE v.final
+WITH DISTINCT v ORDER BY v.sitting_date DESC, v.voted_at DESC LIMIT 20
+RETURN v {.*, voters_for: null, voters_against: null, voters_abstention: null} AS vote
+"""
+
+
+class GraphParliamentSource:
+    """Reads the plenary from Neo4j. Rows are the nodes' properties: what a
+    reader is shown of them is src/api/parliament_texts.py's business."""
+
+    def __init__(self, neo4j_client: Neo4jClient) -> None:
+        self._neo4j = neo4j_client
+
+    def _rows(self, query: str, **params: Any) -> list[dict]:
+        with self._neo4j.session() as session:
+            return session.run(query, debate=DEBATE_KIND, **params).data()
+
+    def _one(self, query: str, **params: Any) -> dict | None:
+        return next(iter(self._rows(query, **params)), None)
+
+    def politician(self, person_id: str) -> dict | None:
+        """A politician with how much they said and in how many debates."""
+        return self._one(_PERSON, id=person_id)
+
+    def speeches_of(self, person_id: str, limit: int, offset: int) -> list[dict]:
+        """Their speeches, written statements and explanations, newest first."""
+        return self._rows(_PERSON_SPEECHES, id=person_id, limit=limit, offset=offset)
+
+    def debates_of(self, person_id: str, limit: int, offset: int) -> list[dict]:
+        """The debates they spoke in, newest first."""
+        return self._rows(_PERSON_DEBATES, id=person_id, limit=limit, offset=offset)
+
+    def votes_of(self, person_id: str, final: bool, limit: int, offset: int) -> list[dict]:
+        """Their roll-call votes, newest first; `final` for whole texts only."""
+        return self._rows(_PERSON_VOTES, id=person_id, final=final, limit=limit, offset=offset)
+
+    def debates(self, limit: int, offset: int) -> tuple[int, list[dict]]:
+        """How many debates there are, and a page of them, newest first."""
+        total = self._one(_DEBATES_TOTAL) or {"n": 0}
+        return total["n"], self._rows(_DEBATES, limit=limit, offset=offset)
+
+    def debate(self, debate_id: str) -> dict | None:
+        """One debate, the groups that spoke, and the votes on its procedures."""
+        row = self._one(_DEBATE, id=debate_id)
+        if row is None:
+            return None
+        return {**row, "groups": self._rows(_DEBATE_GROUPS, id=debate_id),
+                "votes": self._rows(_DEBATE_VOTES, id=debate_id)}
+
+    def speeches_in(self, debate_id: str, limit: int, offset: int) -> list[dict]:
+        """What was said in a debate, in order."""
+        return self._rows(_DEBATE_SPEECHES, id=debate_id, limit=limit, offset=offset)

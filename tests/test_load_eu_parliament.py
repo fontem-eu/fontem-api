@@ -21,7 +21,7 @@ import pytest
 from fontem_event_schemas import validate
 
 from src.etl import load_eu_parliament as lp
-from src.etl.parliament import records
+from src.etl.parliament import records, tallies
 from src.etl.parliament.source import Parliament, SourceError
 from src.etl.parliament.state import Loaded
 
@@ -36,6 +36,12 @@ KELLER = {
         {"organization": "org/7035",
          "membershipClassification": "def/ep-entities/EU_POLITICAL_GROUP",
          "memberDuring": {"startDate": "2024-07-16"}},
+        {"organization": "org/6935",
+         "membershipClassification": "def/ep-entities/NATIONAL_POLITICAL_GROUP",
+         "memberDuring": {"startDate": "2024-07-16"}},
+        {"organization": "org/5482",
+         "membershipClassification": "def/ep-entities/NATIONAL_POLITICAL_GROUP",
+         "memberDuring": {"startDate": "2019-07-02", "endDate": "2024-07-15"}},
         {"organization": "org/ep-10", "role": "def/ep-roles/MEMBER_PARLIAMENT",
          "represents": ["http://publications.europa.eu/resource/authority/country/FRA"],
          "memberDuring": {"startDate": "2024-07-16"}},
@@ -45,6 +51,9 @@ KELLER = {
     ],
 }
 RENEW = {"identifier": "7035", "label": "Renew", "prefLabel": {"en": "Renew Europe Group"}}
+BODIES = [RENEW, {"identifier": "6935", "label": "Ren", "prefLabel": {"fr": "Renaissance"}},
+          {"identifier": "5482", "label": "Agir",
+           "prefLabel": {"fr": "Agir - La Droite constructive"}}]
 
 
 @pytest.fixture
@@ -165,6 +174,51 @@ def test_a_speech_two_items_claim_and_no_section_settles_has_no_debate(raw):
     assert "debate_id" not in _speech(sitting, "2017106165908")
 
 
+def test_the_chair_running_the_sitting_is_not_a_speech_like_the_others(raw):
+    chaired = _speech(records.parse_sitting(raw["sitting"], {}), "2017106130019")
+    assert (chaired["speaker_name"], chaired["kind"]) == ("President", "chair")
+    work = raw["sitting"]["speeches"][1]["recorded_in_a_realization_of"][0]["api:xmlFragment"]
+    work["en"] = work["en"].replace(">President<", ">Presidenti Maria<")
+    assert _speech(records.parse_sitting(raw["sitting"], {}), "2017106130019")["kind"] == "speech"
+
+
+def _roll_call(number, at, subject=None, title=None):
+    out = {"activity_id": f"MTG-PL-2026-11-24-DEC-{number}", "activity_date": "2026-11-24",
+           "activity_start_date": f"2026-11-24T{at}+01:00", "decision_method": "x/VOTE_ROLLCALL",
+           "decision_outcome": "x/ADOPTED", "number_of_votes_favor": 0}
+    if subject:
+        out.update(referenceText={"en": subject}, inverse_consists_of=["eli/dl/event/ITEM-1"])
+    return {**out, **({"activity_label": {"en": title}} if title else {})}
+
+
+def _finals(raw, *decisions):
+    raw["sitting"]["decisions"] = list(decisions)
+    raw["sitting"]["votes"] = [{"activity_id": "ITEM-1"}]
+    votes = records.parse_sitting(raw["sitting"], {}).votes
+    return [v["vote_id"].rsplit("-", 1)[1] for v in votes if v.get("final")]
+
+
+def test_the_final_vote_of_an_item_is_the_one_on_the_whole_text(raw):
+    whole = _roll_call(2, "12:10:00", "Motion for a resolution (as a whole)")
+    assert _finals(raw, whole, _roll_call(1, "12:05:00", "Recital F")) == ["2"]
+
+
+def test_an_item_that_ends_on_a_part_has_no_final_vote(raw):
+    assert _finals(raw, _roll_call(1, "12:05:00", "§ 3"),
+                   _roll_call(2, "12:10:00", "Request for referral back (Rule 60(4))")) == []
+
+
+@pytest.mark.parametrize("title, final", [
+    ("A9-0045/2022 - Cyrus Engerer - Commission Proposal", True),
+    ("Energy - A9-0269/2021 - Z. Krasnodębski - Provisional Agreement - Am 256", True),
+    ("A9-0062/2022 - Nicolae Ştefănuță - Motion for resolution (text as a whole)", True),
+    ("A9-0062/2022 - Nicolae Ştefănuță - § 8 - Am 21", False),
+    ("A9-0259/2021 - Andrius Kubilius - Recital AP - Am 7", False),
+])
+def test_until_2023_the_label_says_whether_a_vote_was_final(raw, title, final):
+    assert bool(_finals(raw, _roll_call(1, "12:00:00", title=title))) is final
+
+
 def test_a_number_two_procedures_share_names_both():
     """2025/0803 as the API has it: its lists are in no common order."""
     payload = records.parse_procedure({
@@ -208,12 +262,14 @@ def test_a_document_two_procedures_share_decides_nothing():
 
 
 def test_a_member_is_their_office_and_no_private_detail():
-    politician = records.parse_member(KELLER, {"7035": RENEW})
+    politician = records.parse_member(KELLER, {b["identifier"]: b for b in BODIES})
     validate("UpsertPolitician", 1, politician)
     assert politician["name"] == "Fabienne Keller" and politician["country"] == "FRA"
     assert [m["term"] for m in politician["mandates"]] == [9, 10]
     assert politician["groups"] == [
         {"code": "Renew", "name": "Renew Europe Group", "start_date": "2024-07-16"}]
+    assert [p["name"] for p in politician["national_parties"]] == [
+        "Agir - La Droite constructive", "Renaissance"]
     assert "1959" not in json.dumps(politician) and "example.eu" not in json.dumps(politician)
 
 
@@ -286,10 +342,22 @@ def test_ids_are_asked_for_in_addresses_the_api_accepts():
     def answer(url, _params):
         asked.append(url)
         return httpx.Response(200, json={"data": [
-            {"id": i, "process_id": i} for i in url.rsplit("/", 1)[1].split(",")]})
+            {"id": f"eli/dl/proc/{i}", "process_id": i, "label": i}
+            for i in url.rsplit("/", 1)[1].split(",")]})
     ids = [f"2024-{n:04d}" for n in range(45)]
     assert [p["process_id"] for p in _parliament(answer).procedures(ids)] == ids
     assert len(asked) == 3 and max(map(len, asked)) < 900
+
+
+def test_a_procedure_the_api_has_as_an_id_alone_still_loads():
+    """2021-0211, the emissions trading reform, kept eight sittings out."""
+    source = _parliament(lambda *_: httpx.Response(
+        200, json={"data": [{"id": "eli/dl/proc/2021-0211", "type": "Process"}]}))
+    procedure, = source.procedures(["2021-0211"])
+    payload = records.parse_procedure(procedure, ["32023L0959"])
+    validate("UpsertLegislativeProcedure", 1, payload)
+    assert payload == {"process_id": "2021-0211", "label": "2021/0211",
+                       "act_celexes": ["32023L0959"]}
 
 
 def test_the_feeds_say_which_reports_are_out_and_which_were_revised():
@@ -347,8 +415,8 @@ class _Source:
     def members(self, ids):
         return [{**KELLER, "identifier": i} for i in sorted(ids)]
 
-    def bodies(self, _ids):
-        return [RENEW]
+    def bodies(self, ids):
+        return [b for b in BODIES if b["identifier"] in ids]
 
     def procedures(self, ids):
         return [{"process_id": i, "label": f"{i[:4]}/{i[5:]}(INI)",
@@ -439,7 +507,7 @@ def test_a_sitting_that_fails_neither_stops_the_rest_nor_passes(raw, tmp_path, d
     source, log = _Sittings(raw["sitting"]), _Log()
     loader = lp.Loader(source, None, None if dry_run else log, None if dry_run else str(tmp_path))
     args = argparse.Namespace(start=dt.date(2026, 1, 1), end=dt.date(2026, 11, 30),
-                              refresh_procedures=False)
+                              refresh_procedures=False, replay=False)
     assert lp.run(args, loader, source, None) == 1
     assert loader.totals["loaded"] == 1
     if not dry_run:
@@ -466,3 +534,43 @@ def test_both_jobs_are_scheduled_watched_and_credited():
     for job in ("etl-eu-parliament", "etl-eu-parliament-procedures"):
         assert f'"name" "{job}"' in chart and job in catalogue
         assert job in SOURCE_CADENCE_HOURS
+
+
+# ── Replays and tallies ───────────────────────────────────────────────
+
+
+def test_a_replay_emits_from_the_artifact_and_keeps_no_other(raw, tmp_path):
+    lp.Loader(_Source(raw["sitting"]), None, None, str(tmp_path)).sitting(DAY)
+    path, = tmp_path.glob("sittings/2026-11-24/*.json.gz")
+    before, log = sorted(tmp_path.rglob("*")), _Log()
+    source = _Source(None)   # the sitting must not be asked for again
+    lp.Loader(source, None, log, str(tmp_path)).replay(DAY, str(path))
+    assert len(log.batches) == 1 and sorted(tmp_path.rglob("*")) == before
+
+
+def test_tallies_count_each_side_and_zero_the_rest():
+    written = []
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def run(self, query, rows=None):
+            if rows is not None:
+                written.extend(rows)
+                return type("R", (), {"consume": lambda self: None})()
+            if "voters_for" in query:
+                return [{"for": ["1", "2"], "against": ["3"], "abstention": None},
+                        {"for": ["1"], "against": ["2"], "abstention": ["3"]}]
+            return [{"person_id": p} for p in ("1", "2", "3", "101463")]
+
+    driver = type("D", (), {"session": lambda self, **_: _Session()})()
+    assert tallies.write(driver) == 4
+    assert written == [
+        {"person_id": "1", "for": 2, "against": 0, "abstention": 0},
+        {"person_id": "2", "for": 1, "against": 1, "abstention": 0},
+        {"person_id": "3", "for": 0, "against": 1, "abstention": 1},
+        {"person_id": "101463", "for": 0, "against": 0, "abstention": 0}]

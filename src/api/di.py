@@ -23,6 +23,7 @@ from src.analysis.data_quality_source import DataQualitySource
 from src.analysis.geo_source import GeoSource
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.person_data_source import PersonDataSource
+from src.data.graph.graph_parliament_source import GraphParliamentSource
 from src.api.listed_companies import ListedCompanies
 from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
@@ -164,6 +165,11 @@ class DataSourceProvider(Provider):
     def person_data_source(self, neo4j: Neo4jClient) -> PersonDataSource:
         from src.data.graph.graph_person_source import GraphPersonSource
         return GraphPersonSource(neo4j_client=neo4j)
+
+    @provide(scope=Scope.APP)
+    def parliament_source(self, neo4j: Neo4jClient) -> GraphParliamentSource:
+        """The European Parliament's debates and votes."""
+        return GraphParliamentSource(neo4j_client=neo4j)
 
     @provide(scope=Scope.APP)
     def geo_source(self, neo4j: Neo4jClient) -> GeoSource:
