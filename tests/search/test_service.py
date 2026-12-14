@@ -132,3 +132,11 @@ def test_a_snippet_shows_where_the_word_is():
     text = "Lorem ipsum dolor sit amet " * 20 + "climate action now " + "consectetur elit " * 20
     quoted = snippet("climate", text)
     assert "climate action" in quoted and len(quoted) < 170
+
+
+def test_counts_are_the_stores_whatever_is_listed():
+    listed = [_hit("company", str(i), "Banco") for i in range(3)]
+    crime = _hit("dataset", "crim", "Banco de dados")
+    answer = _service(Found(hits=listed, counts={"company": 2, "contract": 40}),
+                      datasets=Found(hits=[crime])).search(Asked(query="banco"))
+    assert answer.counts == {"company": 2, "contract": 40, "dataset": 1}

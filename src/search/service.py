@@ -84,9 +84,9 @@ class SearchService:  # pylint: disable=too-few-public-methods
         found, timing = _gather(running, started)
         merged = merge([s for s in (score(asked.query, h, asked.near) for h in found.hits)
                         if s.quality >= MIN_QUALITY])
-        # A store counts past what it hands over; the list, what nothing counts.
-        shown = Counter(one.hit.type for one in merged)
-        counts = {kind: max(n, found.counts.get(kind, 0)) for kind, n in shown.items()}
+        # What the graph counted, whoever asks: its own count does not depend on
+        # the reader's region, the list does. The list, for what nothing counts.
+        counts = {**Counter(one.hit.type for one in merged), **found.counts}
         timing["total"] = round((time.perf_counter() - started) * 1000, 1)
         return Answer(results=[card(s, asked) for s in merged], counts=counts,
                       partial=sorted(set(found.partial)), timing_ms=timing)
