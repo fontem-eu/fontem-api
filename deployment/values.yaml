@@ -40,6 +40,14 @@ linguistics:
   enabled: false
   url: "http://fontem-linguistics.linguistics-service.svc.cluster.local:8080"
 
+# What answers /search/results. "lexicon" is the Postgres copy of the graph
+# (search.entity_embeddings); "stores" asks Neo4j, Virtuoso and the
+# statistics database themselves (src/search) and creates the graph's
+# full-text indexes at startup. The chart renders from main in every
+# environment, so each turns "stores" on in its own values.
+search:
+  engine: lexicon
+
 # Service type. Default NodePort keeps backward compat with non-prod
 # envs; real prod overrides to ClusterIP since fontem-web reverse-proxies
 # /api/ over cluster DNS.

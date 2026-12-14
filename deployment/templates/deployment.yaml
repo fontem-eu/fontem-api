@@ -180,6 +180,8 @@ spec:
             - name: VIRTUOSO_SPARQL_URL
               value: {{ .Values.virtuoso.sparqlEndpoint | quote }}
             {{- end }}
+            - name: SEARCH_ENGINE
+              value: {{ .Values.search.engine | quote }}
             {{- if .Values.linguistics.enabled }}
             # Keyword extraction (stop-word removal) for legislative
             # title search; the singleton service in linguistics-service ns.

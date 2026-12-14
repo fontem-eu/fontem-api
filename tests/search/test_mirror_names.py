@@ -1,0 +1,97 @@
+"""Names copied from Virtuoso onto the nodes they name."""
+# pylint: disable=missing-function-docstring,too-few-public-methods
+import httpx
+import pytest
+
+from src.etl import mirror_names
+from src.etl.mirror_names import KINDS, Names, act_titles, copy_names, item_labels
+
+
+class _Run:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def data(self):
+        return self._rows
+
+    def consume(self):
+        return None
+
+
+class _Driver:
+    """Holds keys still to read, and what was written."""
+
+    def __init__(self, keys):
+        self.keys, self.written = keys, {}
+
+    def session(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def run(self, text, **params):
+        if "UNWIND" in text:
+            self.written.update({r["key"]: r["names"] for r in params["rows"]})
+            return _Run([])
+        left = [k for k in self.keys if k > params["after"] and k not in self.written]
+        return _Run([{"key": k} for k in left[:params["batch"]]])
+
+
+def test_an_acts_titles_by_language(monkeypatch):
+    lang = "http://publications.europa.eu/resource/authority/language/"
+    monkeypatch.setattr(mirror_names, "sparql", lambda *_: [
+        {"celex": "32016R0679", "lang": lang + "POR", "title": "Proteção\n de dados"},
+        {"celex": "32016R0679", "lang": lang + "ELL", "title": "Προστασία δεδομένων"},
+        {"celex": "32016R0679", "lang": lang + "NOR", "title": "Personvern"}])
+    assert act_titles("x", ["32016R0679"]) == {"32016R0679": {
+        "title_pt": "Proteção de dados", "title_el": "Προστασία δεδομένων"}}
+
+
+def test_the_live_graphs_label_wins(monkeypatch):
+    def row(graph, label):
+        return {"item": {"value": mirror_names.wm.WD + "Q9322"}, "g": {"value": graph},
+                "label": {"value": label, "xml:lang": "de"}}
+    rows = [row(mirror_names.wm.LIVE_GRAPH, "Deutsche Bahn"),
+            row(mirror_names.wm.BULK_GRAPH, "Bahn (alt)")]
+    for order in (rows, rows[::-1]):
+        reply = httpx.Response(200, json={"results": {"bindings": order}},
+                               request=httpx.Request("POST", "http://x"))
+        monkeypatch.setattr(httpx, "post", lambda *a, reply=reply, **k: reply)
+        assert item_labels("http://x", ["Q9322"]) == {"Q9322": {"label_de": "Deutsche Bahn"}}
+
+
+def test_every_node_asked_about_is_marked_read():
+    driver = _Driver(["1", "2", "3"])
+    kind = Names("acts", "LegalAct", "celex", lambda _e, keys: {"1": {"title_pt": "Um"}})
+    assert copy_names(driver, "x", kind, 100, pause=0) == {"read": 3, "named": 1, "failed": 0}
+    assert driver.written == {"1": {"title_pt": "Um"}, "2": {}, "3": {}}
+
+
+def test_a_failed_batch_is_left_for_the_next_run(monkeypatch):
+    monkeypatch.setattr(mirror_names, "BATCH", 1)
+
+    def read(_endpoint, keys):
+        if keys == ["1"]:
+            raise httpx.ReadTimeout("slow")
+        return {}
+    driver = _Driver(["1", "2"])
+    counts = copy_names(driver, "x", Names("items", "WikidataItem", "qid", read), 100, pause=0)
+    assert counts == {"read": 1, "named": 0, "failed": 1}
+    assert "1" not in driver.written
+
+
+def test_a_mirror_that_is_down_ends_the_run(monkeypatch):
+    monkeypatch.setattr(mirror_names, "BATCH", 1)
+
+    def read(*_):
+        raise httpx.ConnectError("down")
+    with pytest.raises(httpx.ConnectError):
+        copy_names(_Driver(list("123456789")), "x", Names("a", "A", "k", read), 100, pause=0)
+
+
+def test_the_two_kinds():
+    assert [(k.label, k.key) for k in KINDS] == [("LegalAct", "celex"), ("WikidataItem", "qid")]

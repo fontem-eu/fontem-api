@@ -28,6 +28,10 @@ from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
 from src.data.linguistics.client import LinguisticsClient
 from src.data.sparql.virtuoso_client import VirtuosoClient
+from src.atlas_api.sources.fontem_stats import FontemStatsSource
+from src.search.datasets import DatasetsEngine
+from src.search.graph import GraphEngine
+from src.search.service import SearchService
 from src.data.sparql.wikidata_mirror import WikidataMirror
 from src.services.ip_to_country import IpToCountryService
 
@@ -92,6 +96,19 @@ class ListedCompaniesProvider(Provider):
     @provide(scope=Scope.APP)
     def listed_companies(self) -> ListedCompanies:
         return ListedCompanies()
+
+
+class SearchProvider(Provider):
+    """The search over every store (src/search). Built everywhere, asked only
+    where SEARCH_ENGINE says so (graph_schema.searches_stores)."""
+
+    @provide(scope=Scope.APP)
+    def search_service(self, neo4j: Neo4jClient) -> SearchService:
+        stats = FontemStatsSource(os.environ.get("STATS_DATABASE_URL"))
+        return SearchService(
+            graph=GraphEngine(neo4j),
+            datasets=DatasetsEngine(stats.list_datasets if stats.configured else None),
+        )
 
 
 class DataSourceProvider(Provider):
@@ -214,5 +231,6 @@ def make_container() -> AsyncContainer:
     """Build the full DI container for the GMR ETL API."""
     return make_async_container(
         Neo4jProvider(), VirtuosoProvider(), WikidataProvider(), LinguisticsProvider(),
+        SearchProvider(),
         ListedCompaniesProvider(), DataSourceProvider(),
     )

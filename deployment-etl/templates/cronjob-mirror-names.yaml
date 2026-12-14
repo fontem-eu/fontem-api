@@ -1,0 +1,29 @@
+{{- if .Values.mirrorNames.enabled }}
+{{- /*
+src/etl/mirror_names.py: writes the names only Virtuoso holds onto the graph's
+nodes, where search finds them: each legal act's title in the languages it was
+published in, and what Wikidata calls the entities its items describe.
+
+Incremental. The first runs in an environment read everything, 20,000 nodes of
+each kind a run (prod: 232k acts and 195k items, about an hour's reading in
+all, spread over two weeks of nights or run once by hand with --limit); every
+run after that, the day's new nodes and a slice of the old.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-mirror-names"
+      "schedule"         .Values.mirrorNames.schedule
+      "suspend"          (.Values.mirrorNames.suspended | default false)
+      "version"          .Values.mirrorNames.version
+      "module"           "src.etl.mirror_names"
+      "args"             (list)
+      "deadlineSeconds"  5400
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "256Mi"
+      "memLimit"         "512Mi"
+      "extraEnv"         (list
+                            (dict "name" "VIRTUOSO_SPARQL_URL" "value" .Values.virtuoso.sparqlEndpoint)
+                            (dict "name" "WIKIDATA_SPARQL_URL" "value" .Values.mirrorNames.wikidataSparqlUrl))
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

@@ -363,6 +363,18 @@ searchRank:
   # ranks with a newer image than its loaders run. Empty: `version`.
   version: ""
 
+# The names only Virtuoso holds, copied onto the graph's nodes for search
+# (templates/cronjob-mirror-names.yaml, src/etl/mirror_names.py). Off by
+# default. After etl-legal-materialize (05:45), which adds the day's acts, and
+# clear of prod Virtuoso's 04:00 restart.
+mirrorNames:
+  enabled: false
+  schedule: "30 7 * * *"
+  suspended: false
+  version: ""
+  # Empty: the mirror in prod Virtuoso, which every environment reads.
+  wikidataSparqlUrl: ""
+
 # Portugal's procurement register (templates/cronjob-base-pt.yaml). Off by
 # default: an environment opts in. from/to are signing years (to empty =
 # up to the current year).
