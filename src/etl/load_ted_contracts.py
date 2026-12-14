@@ -623,7 +623,9 @@ def _resolve_suppliers(candidates, matcher, emit, seen_companies,
     VAT or None) comes from the stage: the C3 rule prefixes a bare
     national id with the organisation's country BEFORE the matcher sees
     it, which is where identity comes from. Emits UpsertCompany once per
-    first-seen gmr_id (per-run dedup; the sink would MERGE either way)."""
+    company this loader mints. A company already there keeps its name and
+    numbers: the spelling of one notice renamed the LEI record, after which
+    its next misspelling matched exactly (Amarante, #499)."""
     resolved: list[_ResolvedSupplier] = []
     for candidate in candidates:
         contractor = candidate.contractor
@@ -631,7 +633,7 @@ def _resolve_suppliers(candidates, matcher, emit, seen_companies,
         match = matcher.match_company(
             contractor.name, contractor.country, raw_vat,
         )
-        if match.gmr_id not in seen_companies:
+        if match.created_new and match.gmr_id not in seen_companies:
             emit.upsert(
                 "UpsertCompany",
                 iri=f"{_IRI_BASE}Company/{match.gmr_id}",

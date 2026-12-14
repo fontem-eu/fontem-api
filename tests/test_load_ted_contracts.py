@@ -1151,8 +1151,8 @@ def test_parties_mixed_winner_loser_consortium():
     matcher = _matcher_by_name("auth-1", {
         "Alfa Zrt.": MatchResult(gmr_id="gmr-alfa", layer=2, confidence=0.99,
                                  resolver_tier="vat"),
-        "Beta Kft.": MatchResult(gmr_id="gmr-beta", layer=3, confidence=0.92,
-                                 resolver_tier="fuzzy"),
+        "Beta Kft.": MatchResult(gmr_id="gmr-beta", layer=2, confidence=0.95,
+                                 resolver_tier="name_country"),
         "Gamma Bt.": MatchResult(gmr_id="gmr-gamma", layer=5, confidence=0.0,
                                  created_new=True),
     })
@@ -1176,8 +1176,8 @@ def test_parties_mixed_winner_loser_consortium():
     assert by_gmr["gmr-alfa"]["is_consortium_member"] is True
     assert by_gmr["gmr-alfa"]["tendering_party_id"] == "TPA-1"
     assert by_gmr["gmr-beta"]["role"] == "winner"
-    assert by_gmr["gmr-beta"]["match_tier"] == "fuzzy"
-    assert by_gmr["gmr-beta"]["match_confidence"] == 0.92
+    assert by_gmr["gmr-beta"]["match_tier"] == "name_country"
+    assert by_gmr["gmr-beta"]["match_confidence"] == 0.95
     assert by_gmr["gmr-gamma"]["role"] == "named_tenderer"
     assert by_gmr["gmr-gamma"]["rank"] == 2
     # created_new: no tier/confidence against an existing entity.
@@ -1192,12 +1192,13 @@ def test_parties_mixed_winner_loser_consortium():
     # tenders_received stays the published bidder count — never len(parties).
     assert payload["tenders_received"] == 1
 
-    # Every named supplier got the create-if-not-found UpsertCompany path.
+    # Only the company this notice introduces is announced: one already
+    # there keeps its own name and numbers.
     company_ids = [
         c.kwargs["payload"]["gmr_id"] for c in emit.upsert.call_args_list
         if c.args[0] == "UpsertCompany"
     ]
-    assert sorted(company_ids) == ["gmr-alfa", "gmr-beta", "gmr-gamma"]
+    assert company_ids == ["gmr-gamma"]
 
 
 def test_value_excludes_loser_bids():
@@ -1276,8 +1277,8 @@ def test_no_winner_notice_emits_named_tenderers_only():
     )
     notice.total_value = None
     matcher = _matcher_by_name("auth-1", {
-        "Solo Bt.": MatchResult(gmr_id="gmr-s", layer=2, confidence=0.95,
-                                resolver_tier="name_country"),
+        "Solo Bt.": MatchResult(gmr_id="gmr-s", layer=5, confidence=0.0,
+                                created_new=True),
     })
     emit = MagicMock()
     load_ted_contracts._emit_notice(  # pylint: disable=protected-access
@@ -1304,8 +1305,8 @@ def test_parties_dedupe_supplier_winning_several_lots():
         awards=awards, organizations={"O1": _org("Repeat Kft.")},
     )
     matcher = _matcher_by_name("auth-1", {
-        "Repeat Kft.": MatchResult(gmr_id="gmr-r", layer=2, confidence=0.99,
-                                   resolver_tier="vat"),
+        "Repeat Kft.": MatchResult(gmr_id="gmr-r", layer=5, confidence=0.0,
+                                   created_new=True),
     })
     emit = MagicMock()
     load_ted_contracts._emit_notice(  # pylint: disable=protected-access
