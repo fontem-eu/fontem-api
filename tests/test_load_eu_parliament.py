@@ -137,6 +137,20 @@ def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
     assert vote["procedure_ids"] == ["2021-0202"]
 
 
+def test_a_vote_without_a_procedure_takes_its_agenda_points(raw):
+    """The methane regulation, 26 November 2026: the vote results name no
+    procedure, the agenda item they carried out does."""
+    point = "eli/dl/event/MTG-PL-2026-11-24-OJ-ITM-V-106"
+    vote = raw["sitting"]["votes"][0]
+    vote["inverse_consists_of"] = ["eli/dl/event/MTG-PL-2026-11-24"]
+    vote["executed"] = [point]
+    raw["sitting"]["activities"].append({
+        "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-6-3", "activity_date": "2026-11-24",
+        "executed": [point], "inverse_consists_of": ["eli/dl/proc/2026-0325"]})
+    parsed, = records.parse_sitting(raw["sitting"], {}).votes
+    assert parsed["procedure_ids"] == ["2026-0325"]
+
+
 def test_a_document_two_procedures_share_decides_nothing():
     shared = [{"process_id": p, "created_a_realization_of": ["eli/dl/doc/A-9-2022-0045"]}
               for p in ("2021-0202", "2021-0203")]
