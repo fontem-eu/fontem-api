@@ -6,6 +6,9 @@ What the API does that its documentation does not say (measured 2026-12-13):
   588 speeches read 100 at a time came back as 545-550 different ones. A
   whole sitting in one request is complete. So every list here is one
   request, and a list that disagrees with its own total raises.
+- Some records are listed and cannot be had: two speeches of 16 September
+  2026 answer 500 even by id. They are named and the rest is loaded; a list
+  that is short without naming what it lacks, or by much, still raises.
 - Text comes only with ``include-output=xml_fragment``.
 - Addresses over about 1 KB are refused (403), which bounds a list of ids.
 - robots.txt asks for 2 seconds between requests.
@@ -34,20 +37,25 @@ CELLAR_SPARQL = "https://publications.europa.eu/webapi/rdf/sparql"
 FIRST_SITTING = dt.date(2021, 7, 5)
 
 _LIMIT = 1000
+#: The share of a list the source may fail to serve before it is refused.
+_MAX_BROKEN = 0.02
 _IDS_PER_REQUEST = 20
 _PROCEDURES_PER_QUERY = 50
 _REPORT_ID = re.compile(r"CRE-\d+-(\d{4}-\d{2}-\d{2})(?!\d)")
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _PROCEDURE_URI = "http://publications.europa.eu/resource/procedure/"
 
+# CELLAR states the link on the act up to September 2025 and on the dossier
+# since, so both directions are read: by the first alone, no law of 2026
+# belongs to any procedure.
 _ACTS_QUERY = """
 PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 SELECT DISTINCT ?procedure (STR(?c) AS ?celex) WHERE {{
   VALUES ?procedure {{ {values} }}
   ?dossier owl:sameAs ?procedure .
-  ?act cdm:resource_legal_produced_by_dossier ?dossier ;
-       cdm:resource_legal_id_celex ?c .
+  ?act (cdm:resource_legal_produced_by_dossier|^cdm:dossier_produces_resource_legal) ?dossier .
+  ?act cdm:resource_legal_id_celex ?c .
   FILTER(STRSTARTS(STR(?c), "3"))
 }}
 """
@@ -74,8 +82,10 @@ class Parliament:
         self._limiter.wait()
         return self._get(url, params=params, timeout=300, follow_redirects=True)
 
-    def _rows(self, path: str, **params: Any) -> list[dict]:
-        """One list in one request, each record once, or SourceError."""
+    def _rows(self, path: str, broken: list[str] | None = None, **params: Any) -> list[dict]:
+        """One list in one request, each record once, or SourceError. Given
+        `broken`, records the source lists but does not serve are added to it
+        by name instead."""
         resp = self._response(f"{API}/{path}", {
             **{k.replace("_", "-"): v for k, v in params.items()},
             "limit": _LIMIT, "format": "application/ld+json"})
@@ -86,7 +96,13 @@ class Parliament:
         rows = {row["id"]: row for row in body.get("data") or []}
         total = (body.get("meta") or {}).get("total")
         if total is not None and total != len(rows):
-            raise SourceError(f"{path} {params}: {len(rows)} records, {total} announced")
+            hits = {hit["id"] for hit in (body.get("searchResults") or {}).get("hits") or []}
+            unserved = sorted(hits - set(rows))
+            if (broken is None or len(rows) + len(unserved) != total
+                    or len(unserved) > total * _MAX_BROKEN):
+                raise SourceError(f"{path} {params}: {len(rows)} records, {total} announced")
+            logger.warning("%s: listed but not served: %s", path, ", ".join(unserved))
+            broken += [uri.rsplit("/", 1)[-1] for uri in unserved]
         if total is None and len(rows) >= _LIMIT:
             raise SourceError(f"{path} {params}: {len(rows)} records, the list may be cut")
         return list(rows.values())
@@ -106,12 +122,15 @@ class Parliament:
         return sorted(dt.date.fromisoformat(m["activity_date"])
                       for m in self._rows("meetings", year=year))
 
-    def sitting(self, day: dt.date) -> dict[str, list[dict]]:
-        """Everything the API holds on one sitting."""
+    def sitting(self, day: dt.date) -> dict[str, list]:
+        """Everything the API holds on one sitting, and under "broken" the
+        ids of speeches it lists but cannot serve."""
         meeting = f"meetings/MTG-PL-{day}"
+        broken: list[str] = []
         return {
-            "speeches": self._rows("speeches", sitting_date=str(day), sitting_date_end=str(day),
-                                   include_output="xml_fragment"),
+            "speeches": self._rows("speeches", broken, sitting_date=str(day),
+                                   sitting_date_end=str(day), include_output="xml_fragment"),
+            "broken": broken,
             "activities": self._rows(f"{meeting}/activities"),
             "decisions": self._rows(f"{meeting}/decisions"),
             "votes": self._rows(f"{meeting}/vote-results"),

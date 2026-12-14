@@ -137,6 +137,13 @@ def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
     assert vote["procedure_ids"] == ["2021-0202"]
 
 
+def test_titles_are_text_not_markup(raw):
+    """'Request by the S&amp;D Group', Monday's agenda of 19 October 2026."""
+    raw["sitting"]["votes"][0]["activity_label"]["en"] = "Request by the S&amp;D Group"
+    vote, = records.parse_sitting(raw["sitting"], {}).votes
+    assert vote["titles"]["en"] == "Request by the S&D Group"
+
+
 def test_a_vote_without_a_procedure_takes_its_agenda_points(raw):
     """The methane regulation, 26 November 2026: the vote results name no
     procedure, the agenda item they carried out does."""
@@ -188,13 +195,42 @@ def test_a_list_shorter_than_its_total_is_refused():
         source.sitting(DAY)
 
 
+def _listing(served: int, listed: int):
+    """/speeches listing more records than it serves, as on 16 September 2026."""
+    def answer(url, _params):
+        if "/speeches" not in url:
+            return httpx.Response(204)
+        return httpx.Response(200, json={
+            "data": [{"id": f"eli/dl/event/S-{n}"} for n in range(served)],
+            "searchResults": {"hits": [{"id": f"eli/dl/event/S-{n}"} for n in range(listed)]},
+            "meta": {"total": listed}})
+    return _parliament(answer)
+
+
+def test_speeches_the_source_cannot_serve_are_named_and_the_rest_loaded():
+    raw = _listing(served=432, listed=434).sitting(DAY)
+    assert len(raw["speeches"]) == 432 and raw["broken"] == ["S-432", "S-433"]
+
+
+def test_a_sitting_missing_much_is_still_refused():
+    with pytest.raises(SourceError, match="400 records, 434 announced"):
+        _listing(served=400, listed=434).sitting(DAY)
+
+
+def test_a_sitting_with_unserved_speeches_is_tried_again_after_a_week():
+    at = dt.datetime(2026, 12, 1, tzinfo=UTC)
+    loaded = {DAY: Loaded(DAY, at, "x", broken=2)}
+    assert not lp.due([DAY], loaded, {}, now=at + dt.timedelta(days=6))
+    assert lp.due([DAY], loaded, {}, now=at + dt.timedelta(days=8)) == [DAY]
+
+
 def test_a_sitting_is_asked_for_whole_with_its_text():
     asked = []
     def answer(url, params):
         asked.append((url.rsplit("/v2/", 1)[1], params))
         return httpx.Response(204)
     assert _parliament(answer).sitting(DAY) == {
-        "speeches": [], "activities": [], "decisions": [], "votes": []}
+        "speeches": [], "broken": [], "activities": [], "decisions": [], "votes": []}
     path, params = asked[0]
     assert path == "speeches" and "offset" not in params
     assert params["include-output"] == "xml_fragment" and params["limit"] == 1000
@@ -231,6 +267,9 @@ def test_the_feeds_say_which_reports_are_out_and_which_were_revised():
 def test_the_law_a_procedure_produced_comes_from_cellar_by_number():
     def answer(_url, params):
         assert "<http://publications.europa.eu/resource/procedure/2022_66>" in params["query"]
+        # The act names its dossier until September 2025, the dossier its act since.
+        assert "cdm:resource_legal_produced_by_dossier" in params["query"]
+        assert "cdm:dossier_produces_resource_legal" in params["query"]
         return httpx.Response(200, json={"results": {"bindings": [{
             "procedure": {"value": "http://publications.europa.eu/resource/procedure/2022_66"},
             "celex": {"value": "32024L1385"}}]}})
@@ -246,7 +285,7 @@ def test_due_is_what_is_missing_or_revised_since():
             dt.date(2026, 12, 14)]
     loaded = {d: Loaded(d, at, "x") for d in (DAY, dt.date(2026, 11, 25))}
     revised = {DAY: at + dt.timedelta(days=10), dt.date(2026, 11, 25): at - dt.timedelta(days=1)}
-    assert lp.due(days, loaded, revised, today=dt.date(2026, 12, 13)) == [
+    assert lp.due(days, loaded, revised, now=dt.datetime(2026, 11, 30, tzinfo=UTC)) == [
         dt.date(2026, 11, 23), DAY]
 
 

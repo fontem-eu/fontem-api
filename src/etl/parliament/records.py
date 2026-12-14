@@ -5,6 +5,7 @@ process number, so every link here is an identifier the source states.
 """
 from __future__ import annotations
 
+import html
 import logging
 import re
 import xml.etree.ElementTree as ET
@@ -78,7 +79,7 @@ def _titles(label: dict | None) -> dict[str, str]:
     """One title per language; where the API has two, the first."""
     out = {}
     for lang, title in (label or {}).items():
-        first = next((t.strip() for t in _list(title) if t and t.strip()), None)
+        first = next((html.unescape(t).strip() for t in _list(title) if t and t.strip()), None)
         if first and _OFFICIAL.match(lang):
             out[lang] = first
     return out
@@ -194,6 +195,8 @@ def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
             out.speeches.append(speech)
             if item:
                 used[item["activity_id"]] = item
+    if raw.get("broken"):
+        out.skipped["not served by the API"] = len(raw["broken"])
     out.debates = [_debate(item) for _, item in sorted(used.items())]
     out.votes = _votes(raw, documents, out.skipped)
     return out

@@ -47,7 +47,7 @@ from src.etl.data_description import DataDescription
 from src.etl.load_conflicts import ID
 from src.etl.parliament import records
 from src.etl.parliament.source import FIRST_SITTING, Parliament, SourceError
-from src.etl.parliament.state import SittingStore
+from src.etl.parliament.state import Loaded, SittingStore
 
 DESCRIPTION = DataDescription(
     producer="load_eu_parliament",
@@ -99,6 +99,8 @@ DOMAIN = "parliament"
 
 #: Terms whose members sat since FIRST_SITTING.
 _TERMS = (9, 10)
+#: How long until a sitting with speeches the API could not serve is tried again.
+_RETRY_BROKEN = dt.timedelta(days=7)
 #: How far back --refresh-procedures looks: law follows the vote by months.
 _REFRESH_DAYS = 900
 
@@ -111,17 +113,18 @@ _EVENTS = {
 }
 
 
-def due(listed: Iterable[dt.date], loaded: dict, revised: dict[dt.date, dt.datetime],
-        today: dt.date) -> list[dt.date]:
-    """Sittings to fetch, oldest first: held and not loaded, or revised at
-    the source since they were loaded."""
-    out = set()
-    for day in listed:
-        if not FIRST_SITTING <= day <= today:
-            continue
-        if day not in loaded or (day in revised and revised[day] > loaded[day].loaded_at):
-            out.add(day)
-    return sorted(out)
+def due(listed: Iterable[dt.date], loaded: dict[dt.date, Loaded],
+        revised: dict[dt.date, dt.datetime], now: dt.datetime) -> list[dt.date]:
+    """Sittings to fetch, oldest first: held and not loaded, revised at the
+    source since, or loaded a week ago without speeches it could not serve."""
+    def wanted(day: dt.date) -> bool:
+        if day not in loaded:
+            return True
+        last = loaded[day]
+        return (day in revised and revised[day] > last.loaded_at) or (
+            last.broken > 0 and now - last.loaded_at > _RETRY_BROKEN)
+    return sorted({day for day in listed
+                   if FIRST_SITTING <= day <= now.date() and wanted(day)})
 
 
 class Directory:
@@ -227,6 +230,7 @@ class Loader:
             self._store.save(
                 day, loaded_at=dt.datetime.now(dt.timezone.utc), sha256=sha256,
                 artifact=artifact, speeches=len(sitting.speeches), votes=len(sitting.votes),
+                broken=len(raw.get("broken", ())),
                 procedure_ids=sorted(sitting.process_ids))
         logger.info("%s: %d debates, %d speeches, %d votes (%d without a procedure)%s; "
                     "left out: %s", day, len(sitting.debates), len(sitting.speeches),
@@ -262,7 +266,8 @@ def _arguments(argv) -> argparse.Namespace:
 def run(args: argparse.Namespace, loader: Loader, source: Parliament,
         store: SittingStore | None) -> int:
     """Load what is due; one sitting's bad answer does not stop the rest."""
-    today = dt.datetime.now(dt.timezone.utc).date()
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.date()
     if args.refresh_procedures:
         if store is None:
             raise SystemExit("--refresh-procedures reads the loaded sittings; no --dry-run")
@@ -274,7 +279,7 @@ def run(args: argparse.Namespace, loader: Loader, source: Parliament,
     listed = [day for year in range(args.start.year, end.year + 1)
               for day in source.sittings(year) if args.start <= day <= end]
     loaded = store.loaded() if store else {}
-    days = due(listed, loaded, source.revised_reports(), today)
+    days = due(listed, loaded, source.revised_reports(), now)
     logger.info("%d sittings listed, %d loaded, %d due", len(listed), len(loaded), len(days))
     failed = []
     for day in days:

@@ -17,8 +17,10 @@ CREATE TABLE IF NOT EXISTS events.parliament_sitting (
     artifact            text,
     speeches            integer,
     votes               integer,
+    broken              integer     NOT NULL DEFAULT 0,
     procedure_ids       text[]      NOT NULL DEFAULT '{}'
-)
+);
+ALTER TABLE events.parliament_sitting ADD COLUMN IF NOT EXISTS broken integer NOT NULL DEFAULT 0
 """
 
 
@@ -28,6 +30,7 @@ class Loaded:
     sitting_date: dt.date
     loaded_at: dt.datetime | None
     content_sha256: str | None
+    broken: int = 0
 
 
 class SittingStore:
@@ -45,7 +48,7 @@ class SittingStore:
         """Every sitting whose text has been loaded."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT sitting_date, loaded_at, content_sha256 "
+                "SELECT sitting_date, loaded_at, content_sha256, broken "
                 "FROM events.parliament_sitting WHERE loaded_at IS NOT NULL").fetchall()
         return {row[0]: Loaded(*row) for row in rows}
 
@@ -61,22 +64,23 @@ class SittingStore:
 
     def save(  # pylint: disable=too-many-arguments
         self, day: dt.date, *, loaded_at: dt.datetime, sha256: str, artifact: str | None,
-        speeches: int, votes: int, procedure_ids: list[str],
+        speeches: int, votes: int, broken: int, procedure_ids: list[str],
     ) -> None:
         """Record a sitting as loaded."""
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO events.parliament_sitting (sitting_date, first_text_at, loaded_at, "
-                "content_sha256, artifact, speeches, votes, procedure_ids) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "content_sha256, artifact, speeches, votes, broken, procedure_ids) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (sitting_date) DO UPDATE SET "
                 "first_text_at = "
                 "coalesce(parliament_sitting.first_text_at, excluded.first_text_at), "
                 "loaded_at = excluded.loaded_at, content_sha256 = excluded.content_sha256, "
                 "artifact = coalesce(excluded.artifact, parliament_sitting.artifact), "
-                "speeches = excluded.speeches, votes = excluded.votes, "
+                "speeches = excluded.speeches, votes = excluded.votes, broken = excluded.broken, "
                 "procedure_ids = excluded.procedure_ids",
-                (day, loaded_at, loaded_at, sha256, artifact, speeches, votes, procedure_ids))
+                (day, loaded_at, loaded_at, sha256, artifact, speeches, votes, broken,
+                 procedure_ids))
 
     def procedure_ids(self, since: dt.date) -> set[str]:
         """Procedures debated or voted on since a date."""
