@@ -178,6 +178,7 @@ def _attach_figures(results: list[dict]) -> None:
     wanted = {(r["type"], r["id"]): r for r in results if r["type"] in _FIGURE_TYPES}
     if not dsn or not wanted:
         return
+    types, ids = zip(*wanted)
     try:
         with psycopg.connect(dsn, connect_timeout=2) as conn:
             conn.read_only = True
@@ -185,7 +186,7 @@ def _attach_figures(results: list[dict]) -> None:
             rows = conn.execute(
                 "SELECT entity_type, entity_id, contracts, value_eur FROM search.entity_figures"
                 " WHERE entity_type = ANY(%(types)s) AND entity_id = ANY(%(ids)s)",
-                {"types": sorted({t for t, _ in wanted}), "ids": [i for _, i in wanted]},
+                {"types": sorted(set(types)), "ids": list(ids)},
             ).fetchall()
     except psycopg.Error:
         logger.warning("search: contract figures unavailable", exc_info=True)
