@@ -1,0 +1,33 @@
+{{- if .Values.tedNotices.enabled }}
+{{- /*
+src/etl/load_ted_notices.py: every TED notice, whole, into the stats store's
+`ted` schema. Daily, after etl-ted-contracts (05:00), whose kept XML it reads
+for the current month; a past month is read once from the packages in the
+in-cluster object store. The first run over 2011 to now is a Job by hand
+(--packages-only --workers 4): about 10 million notices.
+*/}}
+{{- $raw := list }}
+{{- with .Values.tedRaw }}
+{{- if .enabled }}
+{{- $raw = append $raw (dict "name" "TED_RAW_ENDPOINT" "value" .endpoint) }}
+{{- $raw = append $raw (dict "name" "TED_RAW_BUCKET" "value" (.bucket | default "ted-raw")) }}
+{{- $raw = append $raw (dict "name" "TED_RAW_ACCESS_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .accessKeyKey))) }}
+{{- $raw = append $raw (dict "name" "TED_RAW_SECRET_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .secretKeyKey))) }}
+{{- end }}
+{{- end }}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-ted-notices"
+      "schedule"         .Values.tedNotices.schedule
+      "suspend"          (.Values.tedNotices.suspended | default false)
+      "module"           "src.etl.load_ted_notices"
+      "args"             .Values.tedNotices.args
+      "deadlineSeconds"  .Values.tedNotices.deadlineSeconds
+      "cpuRequest"       "250m"
+      "cpuLimit"         "2"
+      "memRequest"       "512Mi"
+      "memLimit"         "2Gi"
+      "extraEnv"         (concat $statsEnv $raw)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
