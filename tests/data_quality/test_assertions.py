@@ -687,11 +687,7 @@ def test_cellar_ft_index_check():
 def test_linguistics_assertions_present_and_warn():
     cat = by_id()
     for aid in ("linguistics.authority_embedding_coverage",
-                "linguistics.authority_translation_coverage",
-                "linguistics.search_embedding_company_floor",
-                "linguistics.search_embedding_authority_floor",
-                "linguistics.search_embedding_single_encoder",
-                "linguistics.embedding_sink_lag"):
+                "linguistics.authority_translation_coverage"):
         assert aid in cat, aid
         assert cat[aid].family == LINGUISTICS, aid
         assert cat[aid].severity == WARN, aid
@@ -713,27 +709,6 @@ def test_authority_translation_query_lists_all_24_langs():
 def test_authority_embedding_query_requires_768d():
     q = by_id()["linguistics.authority_embedding_coverage"].query
     assert "name_embedding_dim = 768" in q
-
-
-def test_linguistics_floor_and_encoder_evaluators():
-    company = by_id()["linguistics.search_embedding_company_floor"]
-    assert company.evaluate({"found": 3_824_256})[0] is True
-    assert company.evaluate({"found": 2_999_999})[0] is False
-    authority = by_id()["linguistics.search_embedding_authority_floor"]
-    assert authority.evaluate({"found": 78_398})[0] is True
-    assert authority.evaluate({"found": 59_999})[0] is False
-    encoder = by_id()["linguistics.search_embedding_single_encoder"]
-    assert encoder.evaluate({"n_encoders": 1})[0] is True
-    assert encoder.evaluate({"n_encoders": 0})[0] is True   # empty table
-    ok, obs = encoder.evaluate({"n_encoders": 2})
-    assert not ok and "distinct encoder_ids=2 (limit 1)" == obs
-
-
-def test_embedding_sink_lag_evaluator():
-    lag = by_id()["linguistics.embedding_sink_lag"]
-    # A register's first load puts it 4M behind; that passes, a stall does not.
-    assert lag.evaluate({"lag": 4_000_000})[0] is True
-    assert lag.evaluate({"lag": 6_000_000})[0] is False
 
 
 def test_resolution_assertions_present_and_blocking():

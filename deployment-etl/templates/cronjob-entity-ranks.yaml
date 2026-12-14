@@ -1,0 +1,23 @@
+{{- if .Values.entityRanks.enabled }}
+{{- /*
+src/etl/entity_ranks.py: ranks every entity by its relationships and leaves,
+in the events Postgres' `search` schema, what the API reads: the contract
+figures on search cards, the country pages' public contracts and the pages
+each sitemap lists. Reads the graph; prod, about an hour.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-entity-ranks"
+      "schedule"         .Values.entityRanks.schedule
+      "suspend"          (.Values.entityRanks.suspended | default false)
+      "version"          .Values.entityRanks.version
+      "module"           "src.etl.entity_ranks"
+      "args"             (list)
+      "deadlineSeconds"  14400
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "512Mi"
+      "memLimit"         "2Gi"
+      "extraEnv"         (list)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

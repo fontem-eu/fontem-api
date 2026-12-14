@@ -43,7 +43,7 @@ COVERAGE = "coverage"    # field-population coverage (graph)
 ORACLE = "oracle"        # computed indicators validated vs published external figures
 CONSISTENCY = "consistency"  # Neo4j <-> Virtuoso cross-store agreement (sampled)
 GRAIN = "grain"          # Contract/Notice model integrity (label carries the grain)
-LINGUISTICS = "linguistics"  # translation + embedding enrichment (graph + search store)
+LINGUISTICS = "linguistics"  # translation + embedding enrichment (graph)
 RESOLUTION = "resolution"    # consolidator /resolve service correctness (live probes)
 STATS = "stats"              # country datasets in the stats store (fontem_stats)
 
@@ -3024,53 +3024,6 @@ ASSERTIONS: list[Assertion] = [
         "language is never translated to itself, so 23 is the natural-full "
         "count; >=20 tolerates a few per-language failures without hiding a "
         "broken pipeline. WARN drives coverage rather than gating deploys.",
-    ),
-    Assertion(
-        "linguistics.search_embedding_company_floor", LINGUISTICS,
-        "search.entity_embeddings holds >=3M company rows", WARN, "sql",
-        "SELECT count(*) AS found FROM search.entity_embeddings "
-        "WHERE entity_type = 'company'",
-        at_least("found", 3_000_000, "company embedding rows"),
-        "Regression tripwire, not a target: the search store held "
-        "3,824,256 company rows on 2026-07-18. A drop below 3M means a "
-        "table wipe, a misrouted writer, or an encoder migration that "
-        "deleted before it re-embedded — none of which should pass "
-        "silently.",
-    ),
-    Assertion(
-        "linguistics.search_embedding_authority_floor", LINGUISTICS,
-        "search.entity_embeddings holds >=60K authority rows", WARN, "sql",
-        "SELECT count(*) AS found FROM search.entity_embeddings "
-        "WHERE entity_type = 'authority'",
-        at_least("found", 60_000, "authority embedding rows"),
-        "Same tripwire as the company floor: 78,398 authority rows on "
-        "2026-07-18. Authorities are the smallest of the big entity "
-        "types in the search store, so a wipe or misroute shows up here "
-        "proportionally first.",
-    ),
-    Assertion(
-        "linguistics.search_embedding_single_encoder", LINGUISTICS,
-        "search.entity_embeddings uses exactly one encoder", WARN, "sql",
-        "SELECT count(DISTINCT encoder_id) AS n_encoders "
-        "FROM search.entity_embeddings",
-        le_threshold("n_encoders", 1, "distinct encoder_ids"),
-        "The table's PK is (entity_type, entity_id) — encoder_id is NOT "
-        "part of the key, so two encoders writing concurrently clobber "
-        "each other last-writer-wins and cosine distances silently mix "
-        "vector spaces. All 5.15M rows are minilm@1.0.0-e8f8c21 today; "
-        "a second encoder_id appearing means an A/B experiment or "
-        "migration started without a keying plan.",
-    ),
-    Assertion(
-        "linguistics.embedding_sink_lag", LINGUISTICS,
-        "Embedding sink lag below 5M events", WARN, "sql",
-        "SELECT (SELECT max(seq) FROM events.entity_events) - "
-        "coalesce((SELECT last_seq FROM events.consumer_offsets "
-        "WHERE consumer_name = 'embedding_sink'), 0) AS lag",
-        le_threshold("lag", 5_000_000, "embedding sink lag"),
-        "What it has not read is not searchable yet. A whole register's first load (France's "
-        "DECP, 2026-12-12) put it 4M behind for half a day; more means it stands still. The "
-        "check watched a consumer that was gone, embedding_sink_b, and so always failed.",
     ),
     # ── Consolidator resolution (live service probes) ─────────────────
     # BLOCK: these test /resolve correctness, not data coverage — they

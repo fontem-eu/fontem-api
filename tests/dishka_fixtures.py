@@ -20,7 +20,6 @@ from src.api.app import app
 from src.api.listed_companies import ListedCompanies
 from src.data.graph.neo4j_client import Neo4jClient
 from src.data.graph.graph_recommendations_source import GraphRecommendationsSource
-from src.data.linguistics.client import LinguisticsClient
 from src.search.service import SearchService
 from src.data.sparql.virtuoso_client import VirtuosoClient
 from src.data.sparql.wikidata_mirror import WikidataMirror
@@ -133,15 +132,8 @@ class FlexibleMockProvider(Provider):
         return self._mocks.get("wikidata", None)
 
     @provide(scope=Scope.APP)
-    def linguistics_client(self) -> LinguisticsClient | None:
-        # Default: no client → naive keyword fallback, matching envs
-        # without the linguistics service. Pass `linguistics=Fake` to
-        # exercise the stop-word path.
-        return self._mocks.get("linguistics", None)
-
-    @provide(scope=Scope.APP)
     def search_service(self) -> SearchService:
-        # Asked only where SEARCH_ENGINE is "stores". Pass `search=Fake`.
+        # Pass `search=Fake` to exercise /search/results.
         return self._mocks.get("search")  # type: ignore[return-value]
 
     @provide(scope=Scope.APP)

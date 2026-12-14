@@ -1,5 +1,7 @@
-"""GET /search/results where the stores answer themselves."""
+"""GET /search/results and /search/health."""
 # pylint: disable=missing-function-docstring,redefined-outer-name,too-few-public-methods
+from datetime import datetime, timedelta, timezone
+
 import psycopg
 import pytest
 
@@ -41,7 +43,6 @@ class _Cards:
 
 @pytest.fixture
 def stores(monkeypatch):
-    monkeypatch.setenv(graph_schema.SEARCH_ENGINE_ENV, "stores")
     for name in ("SEARCH_DATABASE_URL", "EVENTS_DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)
     search = _Search()
@@ -95,7 +96,7 @@ def test_figures_are_optional(stores, monkeypatch):
     assert client.get("/search/results", params={"q": "x"}).status_code == 200
 
 
-def test_the_indexes_are_created_only_where_the_engine_is_on(monkeypatch):
+def test_the_indexes_are_created_at_startup():
     class _Session:
         ran = []
 
@@ -112,25 +113,54 @@ def test_the_indexes_are_created_only_where_the_engine_is_on(monkeypatch):
         def session(self):
             return _Session()
 
-    monkeypatch.setenv(graph_schema.SEARCH_ENGINE_ENV, "lexicon")
-    assert not set(index_statements()) & set(graph_schema.ensure_indexes(_Neo4j()))
-    monkeypatch.setenv(graph_schema.SEARCH_ENGINE_ENV, "stores")
     assert set(index_statements()) <= set(graph_schema.ensure_indexes(_Neo4j()))
 
 
-@pytest.mark.parametrize("result,lang,url", [
-    ({"type": "politician", "id": "101585", "meta": {"is_member": True}}, "pt",
-     "https://www.europarl.europa.eu/meps/pt/101585"),
-    ({"type": "politician", "id": "7", "meta": {"role": "Commissioner"}}, "pt", None),
-    ({"type": "debate", "id": "d", "meta": {"report_id": "CRE-9-2023-03-16-ITM-012"}}, "pt",
-     "https://www.europarl.europa.eu/doceo/document/CRE-9-2023-03-16-ITM-012_PT.html"),
-    ({"type": "procedure", "id": "p", "meta": {"label": "2025/0419(COD)"}}, "pt",
-     "https://oeil.europarl.europa.eu/oeil/en/procedure-file?reference=2025/0419(COD)"),
-    ({"type": "company", "id": "c", "meta": {}}, "pt", None),
-])
-def test_a_parliament_result_opens_on_the_parliaments_site(stores, result, lang, url):
+class _Ranks:
+    """The rank store, with the states it recorded."""
+    read_only = False
+
+    def __init__(self, states):
+        self._states = states
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, query, _params=None):
+        rows = self._states if "job_state" in query else []
+        return type("Cur", (), {"fetchall": lambda _self: rows})()
+
+
+def test_health_dates_the_ranks(stores, monkeypatch):
+    client, _ = stores
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    at = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    monkeypatch.setattr(psycopg, "connect", lambda *_a, **_k: _Ranks(
+        [("ranks", {"computed_at": at}), ("sitemaps", {"entries": {}})]))
+    answer = client.get("/search/health")
+    body = answer.json()
+    assert answer.headers["cache-control"] == "no-store"
+    assert body["ranks_computed_at"] == at and body["ranks_age_hours"] == pytest.approx(5, abs=0.1)
+    assert set(body["steps"]) == {"ranks", "sitemaps"}
+
+
+def test_health_without_a_run_or_a_store_reads_as_stale(stores, monkeypatch):
+    client, _ = stores
+    assert client.get("/search/health").json()["ranks_age_hours"] is None
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://x@localhost/x")
+    monkeypatch.setattr(psycopg, "connect", lambda *_a, **_k: _Ranks([]))
+    assert client.get("/search/health").json()["ranks_age_hours"] is None
+
+
+@pytest.mark.parametrize("lang,page", [("pt", "en"), ("fr", "fr"), (None, "en")])
+def test_a_procedure_opens_at_the_parliaments_observatory(stores, lang, page):
     client, search = stores
-    search.results = [{"title": "T", "subtitle": "", "context": "", "country": None, "date": None,
-                       "score": 1.0, **result}]
-    body = client.get("/search/results", params={"q": "x", "lang": lang}).json()
-    assert body["results"][0]["meta"].get("url") == url
+    search.results = [{"type": "procedure", "id": "2025-0419", "title": "T", "subtitle": "",
+                       "context": "", "country": None, "date": None, "score": 1.0,
+                       "meta": {"label": "2025/0419(COD)"}}]
+    body = client.get("/search/results", params={"q": "x", **({"lang": lang} if lang else {})})
+    assert body.json()["results"][0]["meta"]["url"] == (
+        f"https://oeil.europarl.europa.eu/oeil/{page}/procedure-file?reference=2025/0419(COD)")

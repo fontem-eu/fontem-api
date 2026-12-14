@@ -8,9 +8,9 @@ the trusted value (_value_quality). The search router reads the rows a page
 shows from ``search.entity_figures``, by key; nothing is asked of the graph
 per search.
 
-Run nightly by the rank job (src/etl/search_rank.py), after the ranks: the
+Run nightly by the rank job (src/etl/entity_ranks.py), after the ranks: the
 clusters it sums over are the ones the ranks just wrote to
-``search.entity_lex.cluster_id``.
+``search.entity_rank.cluster_id``.
 
 1. Each record's own contracts, page by page from the graph.
 2. Every cluster two or more of whose records hold contracts, counted
@@ -20,23 +20,22 @@ clusters it sums over are the ones the ranks just wrote to
    their contracts). Where one record holds contracts, its own figures are
    the cluster's.
 3. Every record's cluster figures, into search.entity_figures where they
-   changed; ``lex_state['figures']`` records when.
+   changed; ``job_state['figures']`` records when.
 
 Usage (alone; the rank job runs it every night):
-    python -m src.etl.search_rank --figures-only
+    python -m src.etl.entity_ranks --only figures
 """
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass
 
 import psycopg
-from neo4j import GraphDatabase, READ_ACCESS
+from neo4j import READ_ACCESS
 
 from src.data.graph._value_quality import canonical_count, trusted_value_sum
-from src.etl.search_store import copy_rows, now_iso, set_state
+from src.etl.rank_store import copy_rows, now_iso, set_state
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +114,7 @@ _FIGURE_STAGE_DDL = [
 _SHARED_CLUSTERS_SQL = """
 SELECT l.cluster_id, array_agg(f.entity_id ORDER BY f.entity_id)
   FROM search.figure_stage f
-  JOIN search.entity_lex l USING (entity_type, entity_id)
+  JOIN search.entity_rank l USING (entity_type, entity_id)
  WHERE f.entity_type = %s AND l.cluster_id IS NOT NULL
  GROUP BY l.cluster_id
 HAVING count(*) > 1
@@ -133,7 +132,7 @@ _FIGURES_APPLY_SQL = [
        SELECT f.entity_type, f.entity_id, f.contracts, f.value_eur,
               coalesce(l.cluster_id, f.entity_type || ':' || f.entity_id) AS k
          FROM search.figure_stage f
-         LEFT JOIN search.entity_lex l USING (entity_type, entity_id)""",
+         LEFT JOIN search.entity_rank l USING (entity_type, entity_id)""",
     # A recounted cluster's figures; otherwise its one record's own.
     """CREATE TEMP TABLE figure_class ON COMMIT DROP AS
        SELECT entity_type, k, contracts,
@@ -151,7 +150,7 @@ _FIGURES_APPLY_SQL = [
          FROM figure_own o JOIN figure_class c USING (entity_type, k)
        UNION
        SELECT l.entity_type, l.entity_id, c.contracts, c.value_eur
-         FROM search.entity_lex l
+         FROM search.entity_rank l
          JOIN figure_class c ON c.entity_type = l.entity_type AND c.k = l.cluster_id
         WHERE l.cluster_id IS NOT NULL""",
     "CREATE INDEX ON figure_new (entity_type, entity_id)",
@@ -247,29 +246,13 @@ def count_figures(conn: psycopg.Connection, driver, page: int = FIGURES_PAGE) ->
     return state
 
 
-def figures(dsn: str, page: int = FIGURES_PAGE) -> dict | None:
-    """Count every company's and public body's contracts into
-    search.entity_figures; returns what lex_state['figures'] records, or
-    None where the table is not there yet (the search-migrate hook makes it)."""
-    with psycopg.connect(dsn) as conn:
-        if not conn.execute(
-                "SELECT to_regclass('search.entity_figures') IS NOT NULL").fetchone()[0]:
-            logger.warning("figures: search.entity_figures is missing — "
-                           "the search-migrate hook has not created it yet; skipped")
-            return None
-        driver = GraphDatabase.driver(
-            os.environ["NEO4J_URI"],
-            auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
-        )
-        try:
-            return count_figures(conn, driver, page)
-        finally:
-            driver.close()
+def figures(conn: psycopg.Connection, driver, page: int = FIGURES_PAGE) -> dict:
+    """The step as the rank job runs it: every company's and public body's
+    contracts into search.entity_figures."""
+    return count_figures(conn, driver, page)
 
 
-def figures_summary(state: dict | None) -> str:
+def figures_summary(state: dict) -> str:
     """One line for the run's summary."""
-    if state is None:
-        return "figures: skipped (no search.entity_figures yet)"
     return (f"figures: {state['entities']} entities, "
             f"{state['rows_changed']} rows changed in {state['duration_s']} s")
