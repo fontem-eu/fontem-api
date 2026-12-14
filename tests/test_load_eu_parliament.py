@@ -138,6 +138,33 @@ def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
     assert vote["procedure_ids"] == ["2021-0202"]
 
 
+def test_a_blended_agenda_puts_each_speech_under_its_own_debate(raw):
+    """28 April 2026: two numberings a step apart, so the next item lists the
+    speech too and both items have two start times."""
+    activities = raw["sitting"]["activities"]
+    sport = next(a for a in activities if a["activity_id"].endswith("ITM-16"))
+    times = ["2026-11-24T18:00:00+01:00", "2026-11-24T19:00:00+01:00"]
+    sport["activity_start_date"] = times
+    following = {**sport, "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-17",
+                 "recorded_in_a_realization_of": ["eli/dl/doc/CRE-10-2026-11-24-ITM-017"]}
+    for order in ([sport, following], [following, sport]):
+        raw["sitting"]["activities"] = [a for a in activities if a is not sport] + order
+        sitting = records.parse_sitting(raw["sitting"], {})
+        assert _speech(sitting, "2017106165908")["debate_id"].endswith("ITM-16")
+        debate = next(d for d in sitting.debates if d["debate_id"].endswith("ITM-16"))
+        validate("UpsertDebate", 1, debate)
+        assert "start_time" not in debate and debate["end_time"]
+
+
+def test_a_speech_two_items_claim_and_no_section_settles_has_no_debate(raw):
+    activities = raw["sitting"]["activities"]
+    sport = next(a for a in activities if a["activity_id"].endswith("ITM-16"))
+    sport["recorded_in_a_realization_of"] = []
+    activities.append({**sport, "activity_id": "MTG-PL-2026-11-24-PVCRE-ITM-17"})
+    sitting = records.parse_sitting(raw["sitting"], {})
+    assert "debate_id" not in _speech(sitting, "2017106165908")
+
+
 def test_a_number_two_procedures_share_names_both():
     """2025/0803 as the API has it: its lists are in no common order."""
     payload = records.parse_procedure({
