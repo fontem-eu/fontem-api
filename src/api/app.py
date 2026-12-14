@@ -38,6 +38,7 @@ from src.api.routers.valuation import router as valuation_router
 from src.api.routers.contracts import router as contracts_router
 from src.api.routers.data_quality import router as data_quality_router
 from src.api.routers.legislative_dq import router as legislative_dq_router
+from src.api.routers.parliament import router as parliament_router
 from src.api.routers.petitions import router as petitions_router
 from src.api.routers.dq_assertions import router as dq_assertions_router
 from src.api.routers.value_review import router as value_review_router
@@ -165,6 +166,7 @@ app.include_router(catalogue_router)
 app.include_router(source_catalogue_router)
 app.include_router(legislative_dq_router)
 app.include_router(petitions_router)
+app.include_router(parliament_router)
 app.include_router(dq_assertions_router)
 app.include_router(value_review_router)
 app.include_router(consolidator_review_router)

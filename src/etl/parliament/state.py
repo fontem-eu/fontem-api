@@ -52,6 +52,13 @@ class SittingStore:
                 "FROM events.parliament_sitting WHERE loaded_at IS NOT NULL").fetchall()
         return {row[0]: Loaded(*row) for row in rows}
 
+    def artifacts(self) -> dict[dt.date, str]:
+        """Where each loaded sitting is kept."""
+        with self._connect() as conn:
+            return dict(conn.execute(
+                "SELECT sitting_date, artifact FROM events.parliament_sitting "
+                "WHERE loaded_at IS NOT NULL AND artifact IS NOT NULL").fetchall())
+
     def report_published(self, published: dict[dt.date, dt.datetime]) -> None:
         """Keep the first time the website was seen to have each report:
         against first_text_at it says how far behind the API runs."""

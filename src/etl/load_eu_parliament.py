@@ -23,6 +23,7 @@ Usage:
     python -m src.etl.load_eu_parliament                       # what is missing
     python -m src.etl.load_eu_parliament --from 2026-09-01     # only since then
     python -m src.etl.load_eu_parliament --refresh-procedures  # law produced since
+    python -m src.etl.load_eu_parliament --replay              # re-read the artifacts
     python -m src.etl.load_eu_parliament --dry-run --from ...  # parse, emit nothing
 """
 from __future__ import annotations
@@ -46,7 +47,7 @@ from fontem_events import EventLog
 
 from src.etl.data_description import DataDescription
 from src.etl.load_conflicts import ID
-from src.etl.parliament import records
+from src.etl.parliament import records, tallies
 from src.etl.parliament.source import FIRST_SITTING, Parliament, SourceError
 from src.etl.parliament.state import Loaded, SittingStore
 
@@ -148,8 +149,8 @@ class Directory:
             self._members = set().union(*(self._source.member_ids(t) for t in _TERMS))
         new = sitting.person_ids - self._people
         members = list(self._source.members(new & self._members))
-        groups = set().union(*(records.group_ids(m) for m in members)) - set(self._bodies)
-        self._bodies.update((b["identifier"], b) for b in self._source.bodies(groups))
+        bodies = set().union(*(records.affiliation_ids(m) for m in members)) - set(self._bodies)
+        self._bodies.update((b["identifier"], b) for b in self._source.bodies(bodies))
         out = [records.parse_member(m, self._bodies) for m in members]
         out += [records.other_speaker(person, sitting.speakers[person])
                 for person in sorted(new - self._members)
@@ -214,10 +215,19 @@ class Loader:
         self._directory = Directory(source)
         self.totals: Counter = Counter()
 
+    def replay(self, day: dt.date, path: str) -> None:
+        """Emit a sitting again from its artifact, as this version of the
+        loader reads it: nothing is downloaded but people and procedures."""
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            self._load(day, json.load(fh), keep=False)
+
     def sitting(self, day: dt.date, known_hash: str | None = None) -> None:
         """Load one sitting, unless the API has no speeches for it yet or it
         says what was already loaded."""
-        raw = self._source.sitting(day)
+        self._load(day, self._source.sitting(day), known_hash)
+
+    def _load(self, day: dt.date, raw: dict, known_hash: str | None = None, *,
+              keep: bool = True) -> None:
         agenda = self._directory.procedures(records.agenda_process_ids(raw))
         sitting = records.parse_sitting(raw, records.documents_by_procedure(agenda))
         if not sitting.speeches:
@@ -234,7 +244,7 @@ class Loader:
                 "Debate": sitting.debates, "Speech": sitting.speeches,
                 "ParliamentVote": sitting.votes}
             check(payloads)
-            if self._data_dir:
+            if self._data_dir and keep:
                 artifact = write_artifact(raw, day, sha256, self._data_dir)
             if self._log:
                 emit(self._log, payloads)
@@ -273,41 +283,58 @@ def _arguments(argv) -> argparse.Namespace:
                         help="last sitting to consider (default: today)")
     parser.add_argument("--refresh-procedures", action="store_true",
                         help="re-emit recent procedures instead of loading sittings")
+    parser.add_argument("--replay", action="store_true",
+                        help="emit loaded sittings again from their artifacts, after a change "
+                             "in how they are read; --from and --to apply")
     parser.add_argument("--dry-run", action="store_true",
                         help="fetch and parse, report, write and emit nothing")
     return parser.parse_args(argv)
 
 
+def _each(days: Iterable[dt.date], load) -> int:
+    """Load each sitting. One that fails does not stop the rest, and fails
+    the run at the end."""
+    failed = []
+    for day in days:
+        try:
+            load(day)
+        except _BAD_SITTING:
+            logger.exception("%s: not loaded", day)
+            failed.append(day)
+    if failed:
+        logger.error("not loaded, next run tries again: %s", ", ".join(map(str, failed)))
+    return 1 if failed else 0
+
+
 def run(args: argparse.Namespace, loader: Loader, source: Parliament,
         store: SittingStore | None) -> int:
-    """Load what is due. A sitting that fails does not stop the rest, and
-    fails the run at the end."""
+    """Load what is due, or what the arguments ask for instead."""
     now = dt.datetime.now(dt.timezone.utc)
     today = now.date()
-    if args.refresh_procedures:
+    end = min(args.end or today, today)
+    if args.refresh_procedures or args.replay:
         if store is None:
-            raise SystemExit("--refresh-procedures reads the loaded sittings; no --dry-run")
-        loader.refresh_procedures(store.procedure_ids(today - dt.timedelta(days=_REFRESH_DAYS)))
-        return 0
+            raise SystemExit("reads the loaded sittings: not with --dry-run")
+        if args.refresh_procedures:
+            loader.refresh_procedures(
+                store.procedure_ids(today - dt.timedelta(days=_REFRESH_DAYS)))
+            return 0
+        kept = {d: path for d, path in store.artifacts().items() if args.start <= d <= end}
+        logger.info("%d sittings to replay", len(kept))
+        status = _each(sorted(kept), lambda day: loader.replay(day, kept[day]))
+        logger.info("done: %s", dict(loader.totals))
+        return status
     if store:
         store.report_published(source.published_reports())
-    end = min(args.end or today, today)
     listed = [day for year in range(args.start.year, end.year + 1)
               for day in source.sittings(year) if args.start <= day <= end]
     loaded = store.loaded() if store else {}
     days = due(listed, loaded, source.revised_reports(), now)
     logger.info("%d sittings listed, %d loaded, %d due", len(listed), len(loaded), len(days))
-    failed = []
-    for day in days:
-        try:
-            loader.sitting(day, loaded[day].content_sha256 if day in loaded else None)
-        except _BAD_SITTING:
-            logger.exception("%s: not loaded", day)
-            failed.append(day)
+    status = _each(days, lambda day: loader.sitting(
+        day, loaded[day].content_sha256 if day in loaded else None))
     logger.info("done: %s", dict(loader.totals))
-    if failed:
-        logger.error("not loaded, next run tries again: %s", ", ".join(map(str, failed)))
-    return 1 if failed else 0
+    return status
 
 
 def main(argv=None) -> int:
@@ -322,6 +349,7 @@ def main(argv=None) -> int:
     store = SittingStore(os.environ["EVENTS_DATABASE_URL"])
     log = EventLog.from_env()
     data_dir = os.environ.get("PARLIAMENT_DATA_DIR", "/edgar-data/parliament")
+    tallies.refresh()
     try:
         return run(args, Loader(source, store, log, data_dir), source, store)
     finally:

@@ -76,6 +76,20 @@ def test_mirror_labels_reads_languages_and_the_english_description():
     assert '"en"' in query and '"pt"' in query and f"<{wm.WD}Q1>" in query
 
 
+def test_a_politician_is_found_by_name_and_carries_their_affiliation():
+    row = sgi.politician_row({"person_id": "22858", "name": "Fabienne Keller", "country": "FRA",
+                          "group": "Renew", "party_name": "Renaissance", "is_member": True,
+                          "role": None})
+    assert (row.entity_type, row.entity_id, row.name) == ("politician", "22858", "Fabienne Keller")
+    assert row.embed_text == "Fabienne Keller — Renaissance · Renew"
+    assert row.meta == {"group": "Renew", "party_name": "Renaissance", "is_member": True}
+    assert sgi.politician_row({"person_id": "229629", "name": None}) is None
+    card = [{"type": "politician", "title": row.name, "subtitle": "Renaissance · Renew",
+             "context": "", "meta": row.meta}]
+    _shape_indexed_from_graph(card, "pt")
+    assert card[0]["subtitle"] == "" and card[0]["meta"]["group"] == "Renew"
+
+
 def test_result_cards_for_acts_and_items():
     results = [
         {"type": "legislation", "title": "General Data Protection Regulation", "date": "2016-04-27",

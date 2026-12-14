@@ -15,6 +15,7 @@ from src.analysis.data_quality_source import DataQualitySource
 from src.analysis.geo_source import GeoSource
 from src.analysis.gmr_data_source import FinancialDataSource
 from src.analysis.person_data_source import PersonDataSource
+from src.data.graph.graph_parliament_source import GraphParliamentSource
 from src.api.app import app
 from src.api.listed_companies import ListedCompanies
 from src.data.graph.neo4j_client import Neo4jClient
@@ -99,6 +100,10 @@ class FlexibleMockProvider(Provider):
     @provide(scope=Scope.APP)
     def data_quality_source(self) -> DataQualitySource:
         return self._mocks.get("data_quality_source")  # type: ignore[return-value]
+
+    @provide(scope=Scope.APP)
+    def parliament_source(self) -> GraphParliamentSource:
+        return self._mocks.get("parliament_source")  # type: ignore[return-value]
 
     @provide(scope=Scope.APP)
     def person_data_source(self) -> PersonDataSource:

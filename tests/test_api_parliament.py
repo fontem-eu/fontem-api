@@ -1,0 +1,162 @@
+"""Politicians and debates: what the endpoints make of the graph's nodes.
+Titles, speeches and votes are records of November 2026, cut short."""
+# pylint: disable=redefined-outer-name
+import pytest
+
+from src.api.parliament_texts import politician_view, title_of
+from tests.dishka_fixtures import cleanup_dishka, make_test_client
+
+DEBATE = {
+    "debate_id": "MTG-PL-2026-11-25-PVCRE-ITM-14", "sitting_date": "2026-11-25",
+    "kind": "PLENARY_DEBATE", "report_id": "CRE-10-2026-11-25-ITM-014",
+    "title_en": ("14. Political and media hate speech fuelling racism and violence in Europe "
+                 "(debate)"),
+    "title_pt": "14. Discurso de ódio político e mediático na Europa (debate)",
+    "start_time": "2026-11-25T16:40:02+01:00"}
+KELLER = {
+    "person_id": "22858", "name": "Fabienne Keller", "is_member": True, "country": "FRA",
+    "group": "Renew", "group_name": "Renew Europe Group", "party": "Ren",
+    "party_name": "Renaissance", "mandate_ends": ["2024-07-15", ""],
+    "party_codes": ["Agir", "Ren"], "party_names": ["Agir - La Droite constructive", "Renaissance"],
+    "party_starts": ["2019-07-02", "2024-07-16"], "party_ends": ["2024-07-15", ""],
+    "group_codes": ["Renew"], "group_names": [""], "group_starts": ["2024-07-16"],
+    "group_ends": [""], "final_votes_for": 812, "final_votes_against": 301}
+SPEECH = {
+    "speech_id": "MTG-PL-2026-11-26-OTH-2017106742773", "sitting_date": "2026-11-26",
+    "kind": "speech", "language": "fr", "text": "Monsieur le Président, …",
+    "text_en": "Mr President, …", "text_en_origin": "machine", "speaker_group": "Renew",
+    "report_id": "CRE-10-2026-11-26-ITM-005"}
+VAW = {"process_id": "2022-0066", "label": "2022/0066(COD)",
+       "title": {"title_en": "Combating violence against women and domestic violence"},
+       "laws": [{"celex": "32024L1385", "title_en": "Directive (EU) 2024/1385"}]}
+VOTE = {"vote_id": "MTG-PL-2024-04-24-DEC-169241", "sitting_date": "2024-04-24", "final": True,
+        "title_en": "Combating violence against women and domestic violence ***I",
+        "subject": "Provisional agreement", "outcome": "adopted", "votes_for": 522,
+        "votes_against": 27, "votes_abstention": 72, "voters_for": None}
+
+
+class _Source:
+    """The graph's answers; every list has one row more than a page of one."""
+
+    def __init__(self):
+        self.asked = []
+
+    def politician(self, person_id):
+        if person_id != "22858":
+            return None
+        return {"person": KELLER, "speeches": 103, "debates": 84}
+
+    def speeches_of(self, person_id, limit, offset):
+        self.asked.append((person_id, limit, offset))
+        return [{"speech": SPEECH, "debate": DEBATE}, {"speech": SPEECH, "debate": None}][:limit]
+
+    def debates_of(self, *_args):
+        return [{"debate": DEBATE, "contributions": 2, "speeches": 73}]
+
+    def votes_of(self, person_id, final, limit, offset):
+        self.asked.append((person_id, final, limit, offset))
+        return [{"vote": VOTE, "position": "for", "meant": None, "procedures": [VAW]}]
+
+    def debates(self, _limit, _offset):
+        return 2053, [{"debate": DEBATE, "speeches": 73, "speakers": 59, "procedures": [VAW, VAW]}]
+
+    def debate(self, debate_id):
+        if debate_id != DEBATE["debate_id"]:
+            return None
+        return {"debate": DEBATE, "speeches": 73, "speakers": 59, "procedures": [VAW],
+                "groups": [{"group": "PfE", "speakers": 14}], "votes": [{"vote": VOTE}]}
+
+    def speeches_in(self, *_args):
+        return [{"speech": SPEECH, "speaker": {"person_id": "22858", "name": "Fabienne Keller"}}]
+
+
+@pytest.fixture
+def client():
+    source = _Source()
+    http = make_test_client(parliament_source=source)
+    http.source = source
+    yield http
+    cleanup_dishka()
+
+
+def test_a_politician_has_their_affiliation_and_its_history(client):
+    body = client.get("/politicians/22858").json()
+    person = body["politician"]
+    assert (person["group"], person["party_name"], person["country"]) == (
+        "Renew", "Renaissance", "FRA")
+    assert person["in_office"] is True
+    assert [p["code"] for p in person["parties"]] == ["Ren", "Agir"]
+    assert person["parties"][0]["end_date"] is None
+    assert person["groups"][0]["name"] is None
+    assert body["counts"] == {"speeches": 103, "debates": 84,
+                              "final_votes": {"for": 812, "against": 301, "abstention": 0}}
+
+
+def test_a_commissioner_has_a_role_and_no_member_page():
+    person = politician_view({"person_id": "101463", "name": "Johannes Hahn", "is_member": False,
+                              "role": "Member of the Commission"}, "pt")
+    assert person["role"] == "Member of the Commission"
+    assert person["in_office"] is False and person["source_url"] is None
+    assert person["groups"] == [] and person["parties"] == []
+
+
+def test_unknown_and_malformed_ids(client):
+    assert client.get("/politicians/999").status_code == 404
+    assert client.get("/politicians/x' OR 1").status_code == 422
+    assert client.get("/debates/MTG-PL-2026-01-01-PVCRE-ITM-1").status_code == 404
+    assert client.get("/debates/nonsense").status_code == 422
+
+
+def test_a_speech_keeps_the_original_beside_its_translation(client):
+    body = client.get("/politicians/22858/speeches", params={"limit": 1, "lang": "pt"}).json()
+    speech, = body["results"]
+    assert body["has_more"] is True and client.source.asked == [("22858", 2, 0)]
+    assert (speech["language"], speech["text"]) == ("fr", "Monsieur le Président, …")
+    assert speech["translation_origin"] == "machine"
+    assert speech["debate"]["title"] == "Discurso de ódio político e mediático na Europa"
+    assert speech["report_url"].endswith("/CRE-10-2026-11-26-ITM-005_PT.html")
+
+
+def test_votes_are_on_whole_texts_unless_asked_otherwise(client):
+    vote, = client.get("/politicians/22858/votes").json()["results"]
+    assert (vote["position"], vote["outcome"], vote["votes_for"]) == ("for", "adopted", 522)
+    assert vote["title"] == "Combating violence against women and domestic violence"
+    assert vote["laws"][0]["celex"] == "32024L1385" and "voters_for" not in vote
+    client.get("/politicians/22858/votes", params={"final": "false"})
+    assert [asked[1] for asked in client.source.asked] == [True, False]
+
+
+def test_the_debates_list_and_one_debate(client):
+    body = client.get("/debates", params={"lang": "en"}).json()
+    row, = body["results"]
+    assert body["total"] == 2053 and (row["speeches"], row["speakers"]) == (73, 59)
+    assert len(row["laws"]) == 1   # one act, though two procedures name it
+    one = client.get(f"/debates/{DEBATE['debate_id']}").json()
+    assert one["groups"] == [{"group": "PfE", "speakers": 14}]
+    assert one["votes"][0]["subject"] == "Provisional agreement"
+    said = client.get(f"/debates/{DEBATE['debate_id']}/speeches").json()
+    assert said["results"][0]["speaker"]["name"] == "Fabienne Keller"
+
+
+@pytest.mark.parametrize("title, shown", [
+    ("12. Enlargement: the western Balkans (continuation of debate)",
+     "Enlargement: the western Balkans"),
+    ("6.8. Protection of the Union's financial interests (vote)",
+     "Protection of the Union's financial interests"),
+    ("3. Outcome of the Antalya UN climate summit (COP 31)",
+     "Outcome of the Antalya UN climate summit (COP 31)"),
+    ("5. Asylum procedure regulation (joint debate – Migration and Asylum package)",
+     "Asylum procedure regulation (joint debate – Migration and Asylum package)"),
+    ("2030 climate targets (debate)", "2030 climate targets"),
+])
+def test_a_title_loses_its_number_and_kind_and_nothing_else(title, shown):
+    assert title_of({"title_en": title}, None) == shown
+
+
+def test_a_title_in_another_language_is_cut_where_the_english_is():
+    node = {"title_en": "3. Climate summit (COP 31)", "title_de": "3. Klimagipfel (COP 31)"}
+    assert title_of(node, "de") == "Klimagipfel (COP 31)"
+    node = {"title_en": "7. Cost of living (debate)", "title_de": "7. Lebenshaltung (Aussprache)"}
+    assert title_of(node, "de") == "Lebenshaltung"
+    assert title_of(node, "fr") == "Cost of living"
+    assert title_of({}, "fr") is None and title_of(None, "fr") is None
