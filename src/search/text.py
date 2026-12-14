@@ -268,12 +268,19 @@ def quality(query: str, text: str, inflects: bool = True) -> float:
     got = sum(value for value, _ in matches)
     if not got:
         return 0.0
-    places = [where for value, where in matches if value]
-    together = (len(places) == len(asked)
-                and all(b - a == 1 for a, b in zip(places, places[1:])))
-    density = len(set(places)) / len(found)
+    density = len({where for value, where in matches if value}) / len(found)
+    together = all(value for value, _ in matches) and _stand_together(asked, found, inflects)
     coverage = (got / len(asked)) ** 2
     return round(coverage * (0.55 + 0.25 * density + (0.2 if together else 0.0)), 4)
+
+
+def _stand_together(asked: tuple[tuple[str, str], ...], found: list[str], inflects: bool) -> bool:
+    """Whether the words asked for follow each other somewhere in ``found``:
+    anywhere, because a law's common name closes its title, "… (General Data
+    Protection Regulation)", after each of its words has been used before."""
+    return any(all(_word_match(word, begin, other, inflects)
+                   for (word, begin), other in zip(asked, found[start:]))
+               for start in range(len(found) - len(asked) + 1))
 
 
 def _best_match(word: str, begin: str, found: list[str], inflects: bool) -> tuple[float, int]:
