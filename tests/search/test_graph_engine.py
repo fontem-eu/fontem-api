@@ -165,3 +165,54 @@ def test_a_wikidata_name_finds_the_entity_it_describes():
     assert [(h.type, h.id, h.title) for h in found.hits] == [
         ("company", "fern", "DB Fernverkehr AG")]
     assert "wikidata" not in found.counts
+
+
+def _debate(key, title, **more):
+    return {"id": key, "importance": 3.0, "country": None, "nuts": None, "date": "2023-03-16",
+            "node": {"title_en": title, "report_id": "CRE-9-2023-03-16-ITM-012", "speeches": 40},
+            **more}
+
+
+def test_a_debate_is_shown_without_its_number_on_the_agenda():
+    row = _debate("d1", "12. Long term commitment to animal welfare (debate)")
+    row["node"]["title_pt"] = "12. Compromisso de longo prazo com o bem-estar dos animais (debate)"
+    found = GraphEngine(_Neo4j(lambda text, _: [row] if "search_debate" in text else [])).search(
+        lucene_terms("animal welfare"), ["debate"], Filters())
+    hit = found.hits[0]
+    assert hit.title == "Long term commitment to animal welfare"
+    assert hit.titles["pt"] == "Compromisso de longo prazo com o bem-estar dos animais"
+
+
+def test_a_speech_leads_to_its_debate_and_says_who_spoke():
+    speech = {"text": "Dyr er følende væsener", "text_en": "Animals are sentient beings",
+              "speaker_name": "Niels Fuglsang"}
+
+    def answer(text, _params):
+        if "search_speech" in text:
+            return [_debate("d1", "12. Animal welfare (debate)", found=[speech])]
+        return []
+    found = GraphEngine(_Neo4j(answer)).search(lucene_terms("følende væsener"), ["debate"],
+                                               Filters())
+    assert [(h.type, h.id) for h in found.hits] == [("debate", "d1")]
+    assert found.hits[0].said_by["Dyr er følende væsener"] == "Niels Fuglsang"
+    assert found.counts == {"debate": 1}
+
+
+def test_votes_lead_to_the_procedure_they_were_on():
+    vote = {"title_en": "Carbon Border Adjustment Mechanism: extension of its scope"}
+    row = {"id": "2025-0419", "importance": 4.0, "country": None, "nuts": None, "date": None,
+           "node": {"title_en": "Amending Regulation (EU) 2023/956", "label": "2025/0419(COD)",
+                    "votes": 31}, "found": [vote]}
+    found = GraphEngine(_Neo4j(lambda text, _: [row] if "search_vote" in text else [])).search(
+        lucene_terms("carbon border adjustment mechanism"), None, Filters())
+    hit = found.hits[0]
+    assert (hit.type, hit.id, hit.context) == ("procedure", "2025-0419", "2025/0419(COD)")
+    assert hit.meta == {"label": "2025/0419(COD)", "votes": 31}
+    assert found.counts == {"procedure": 1}
+
+
+def test_speeches_and_votes_are_not_results_of_their_own():
+    for kind in ("speech", "vote"):
+        assert BY_TYPE[kind].leads and BY_TYPE[kind].to in BY_TYPE
+    asked = candidates_query(BY_TYPE["speech"], Filters())
+    assert "RETURN n.debate_id AS id" in asked and "AS found" in asked

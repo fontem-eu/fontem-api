@@ -52,6 +52,17 @@ CREATE (:SanctionedEntity {entity_id: 's1', name: 'Africa Corps',
 CREATE (db:Company {gmr_id: 'fern', name: 'DB Fernverkehr AG', country: 'DEU'})
 CREATE (db)-[:HAS_WIKI]->(:WikidataItem {qid: 'Q9322', label_de: 'Deutsche Bahn',
                                          label_bg: 'Дойче Бан'})
+CREATE (d:Debate {debate_id: 'd1', title_en: '12. Long term commitment to animal welfare (debate)',
+                  sitting_date: '2023-03-16', report_id: 'CRE-9-2023-03-16-ITM-012'})
+CREATE (:Debate {debate_id: 'd2', title_en: '10. Order of business on animals',
+                 sitting_date: '2023-03-16'})
+CREATE (:Speech {speech_id: 's1', text: 'Dyr er følende væsener', text_en: 'Animals are sentient',
+                 speaker_name: 'Niels Fuglsang', sitting_date: '2023-03-16'})-[:MADE_IN]->(d)
+CREATE (p:LegislativeProcedure {process_id: '2025-0419', label: '2025/0419(COD)',
+                                title_en: 'Amending Regulation (EU) 2023/956'})
+CREATE (:ParliamentVote {vote_id: 'v1', title_en: 'Carbon Border Adjustment Mechanism',
+                         title_pt: 'Mecanismo de Ajustamento Carbónico Fronteiriço',
+                         sitting_date: '2026-09-10'})-[:ABOUT]->(p)
 CREATE (:LegalAct {celex: '32016R0679', title_en: 'General Data Protection Regulation',
                    doc_type: 'Regulation', in_force: 'true', date_document: '2016-04-27'})
 """
@@ -142,6 +153,18 @@ def test_near_the_reader(graph):
         lucene_terms("limpeza"), ["contract"], Filters(), keep=1,
         near=Near(level3=frozenset({"PT187"}), country="PRT"))
     assert "k3" in {h.id for h in found.hits}
+
+
+def test_parliament(graph):
+    assert _ids(_find(graph, "animal welfare", ["debate"])) == {("debate", "d1")}
+    said = _find(graph, "følende", ["debate"])
+    assert _ids(said) == {("debate", "d1")} and said.counts == {"debate": 1}
+    for query in ("ajustamento carbonico", "2025/0419(COD)"):
+        assert _ids(_find(graph, query, ["procedure"])) == {("procedure", "2025-0419")}
+    # By the vote's date: a procedure has none of its own.
+    late = Filters(date_from="2026-01-01")
+    assert _ids(_find(graph, "carbon border", ["procedure"], late)) == {("procedure", "2025-0419")}
+    assert not _ids(_find(graph, "følende", ["debate"], late))
 
 
 def test_every_kind_answers(graph):

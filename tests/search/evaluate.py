@@ -22,7 +22,7 @@ from src.search.text import fold  # noqa: E402  pylint: disable=wrong-import-pos
 
 #: What the results page asks for (fontem-web SearchView, GRAPH_TYPES).
 TYPES = ("company,authority,person,eu_lobbying,petition,contract,eu_cohesion,sanction,"
-         "legislation,wikidata,dataset")
+         "legislation,wikidata,dataset,politician,debate,procedure")
 
 
 def _is(result: dict, want: dict) -> bool:

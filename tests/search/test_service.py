@@ -148,3 +148,17 @@ def test_a_match_the_reader_cannot_see_is_shown():
     stores = _service(Found(hits=[act]))
     assert "rape seed" in stores.search(Asked(query="rape", lang="pt")).results[0]["matched"]
     assert "matched" not in stores.search(Asked(query="rape", lang="en")).results[0]
+
+
+def test_what_a_speaker_said_is_quoted_with_their_name():
+    words = "Animals are sentient beings"
+    debate = _hit("debate", "d1", "Long term commitment", texts=[Text(words, 0.5)],
+                  said_by={words: "Niels Fuglsang"})
+    card = _service(Found(hits=[debate])).search(Asked(query="sentient")).results[0]
+    assert card["matched"] == f"Niels Fuglsang: {words}"
+
+
+def test_the_first_pages_are_cut_out_of_one_list():
+    depths = [service._depth(Asked(query="x", offset=o)) for o in (0, 20, 40, 60, 2_000)]  # pylint: disable=protected-access
+    assert depths[0] == depths[1] == depths[2] < depths[3]
+    assert depths[4] == service.MAX_KEEP

@@ -49,6 +49,8 @@ class Hit:  # pylint: disable=too-many-instance-attributes
     titles: dict[str, str] = field(default_factory=dict)
     other_names: list[str] = field(default_factory=list)
     members: frozenset[str] = frozenset()
+    #: Who said a text, by the text: a debate is found by its speeches.
+    said_by: dict[str, str] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
