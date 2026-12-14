@@ -24,6 +24,9 @@ _OFFICIAL = re.compile(r"^[a-z]{2}$")
 #: document, whose id is A-9-2022-0045 or RC-9-2021-0425.
 _DOCUMENT = re.compile(r"\b(RC-B|A|B|C)(\d{1,2})-(\d{4})/(\d{4})\b")
 
+#: Between the two of whatever a shared procedure number has two of.
+_BOTH = " / "
+
 #: The API's three-letter language codes, as the two letters its texts use.
 LANGUAGES = {
     "BUL": "bg", "CES": "cs", "DAN": "da", "DEU": "de", "ELL": "el", "ENG": "en",
@@ -75,13 +78,13 @@ def _process_ids(*values: Any) -> list[str]:
     return sorted(found)
 
 
-def _titles(label: dict | None) -> dict[str, str]:
-    """One title per language; where the API has two, the first."""
+def _titles(label: dict | None, every: bool = False) -> dict[str, str]:
+    """One title per language; where the API has two, the first, or both."""
     out = {}
     for lang, title in (label or {}).items():
-        first = next((html.unescape(t).strip() for t in _list(title) if t and t.strip()), None)
-        if first and _OFFICIAL.match(lang):
-            out[lang] = first
+        found = [html.unescape(t).strip() for t in _list(title) if t and t.strip()]
+        if found and _OFFICIAL.match(lang):
+            out[lang] = _BOTH.join(found) if every else found[0]
     return out
 
 
@@ -359,9 +362,15 @@ def other_speaker(person_id: str, printed: dict[str, str]) -> dict:
 
 
 def parse_procedure(procedure: dict, celexes: list[str] | None) -> dict:
-    """A procedure as UpsertLegislativeProcedure, with the law it produced."""
+    """A procedure as UpsertLegislativeProcedure, with the law it produced.
+
+    A number is not always one procedure: 2025/0803 is the ECB's statistics
+    (CNS) and the appointment of the European Chief Prosecutor (NLE). The API
+    merges the two into one record whose lists are in no common order, so
+    they cannot be told apart, and the payload names both."""
+    labels = _list(procedure["label"])
     return builders.upsert_legislative_procedure(
-        process_id=procedure["process_id"], label=procedure["label"],
-        procedure_type=_tail(procedure.get("process_type")),
-        titles=_titles(procedure.get("process_title")),
-        stage=_tail(procedure.get("current_stage")), act_celexes=celexes)
+        process_id=procedure["process_id"], label=_BOTH.join(sorted(labels)),
+        procedure_type=_BOTH.join(sorted(_tails(procedure.get("process_type")))),
+        titles=_titles(procedure.get("process_title"), every=len(labels) > 1),
+        stage=_BOTH.join(sorted(_tails(procedure.get("current_stage")))), act_celexes=celexes)

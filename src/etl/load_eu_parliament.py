@@ -41,6 +41,7 @@ from collections import Counter
 from typing import Iterable
 
 import httpx
+from fontem_event_schemas import EventValidationError, validate
 from fontem_events import EventLog
 
 from src.etl.data_description import DataDescription
@@ -99,6 +100,10 @@ DOMAIN = "parliament"
 
 #: Terms whose members sat since FIRST_SITTING.
 _TERMS = (9, 10)
+#: What a sitting's own data can go wrong with. It is reported and the other
+#: sittings load; the event log or the disk failing stops the run.
+_BAD_SITTING = (SourceError, httpx.HTTPError, EventValidationError, SyntaxError,
+                KeyError, TypeError, ValueError)
 #: How long until a sitting with speeches the API could not serve is tried again.
 _RETRY_BROKEN = dt.timedelta(days=7)
 #: How far back --refresh-procedures looks: law follows the vote by months.
@@ -182,6 +187,14 @@ def write_artifact(raw: dict, day: dt.date, sha256: str, data_dir: str) -> str:
     return str(path)
 
 
+def check(payloads: dict[str, list[dict]]) -> None:
+    """Every payload against its schema, before anything is written: a batch
+    that fails halfway leaves a hole in the log for its readers to wait on."""
+    for label, rows in payloads.items():
+        for payload in rows:
+            validate(_EVENTS[label][0], 1, payload)
+
+
 def emit(log: EventLog, payloads: dict[str, list[dict]]) -> None:
     """One batch, people and procedures before what refers to them."""
     with log.batch(uuid.uuid4(), producer=PRODUCER, chunk=200) as out:
@@ -220,6 +233,7 @@ class Loader:
                 "LegislativeProcedure": self._with_acts(procedures),
                 "Debate": sitting.debates, "Speech": sitting.speeches,
                 "ParliamentVote": sitting.votes}
+            check(payloads)
             if self._data_dir:
                 artifact = write_artifact(raw, day, sha256, self._data_dir)
             if self._log:
@@ -244,10 +258,11 @@ class Loader:
 
     def refresh_procedures(self, ids: set[str]) -> None:
         """Emit procedures again, with the stage and the law they have now."""
-        payloads = self._with_acts(self._directory.procedures(ids))
+        payloads = {"LegislativeProcedure": self._with_acts(self._directory.procedures(ids))}
+        check(payloads)
         if self._log:
-            emit(self._log, {"LegislativeProcedure": payloads})
-        self.totals["LegislativeProcedure"] += len(payloads)
+            emit(self._log, payloads)
+        self.totals["LegislativeProcedure"] += len(payloads["LegislativeProcedure"])
 
 
 def _arguments(argv) -> argparse.Namespace:
@@ -265,7 +280,8 @@ def _arguments(argv) -> argparse.Namespace:
 
 def run(args: argparse.Namespace, loader: Loader, source: Parliament,
         store: SittingStore | None) -> int:
-    """Load what is due; one sitting's bad answer does not stop the rest."""
+    """Load what is due. A sitting that fails does not stop the rest, and
+    fails the run at the end."""
     now = dt.datetime.now(dt.timezone.utc)
     today = now.date()
     if args.refresh_procedures:
@@ -285,8 +301,8 @@ def run(args: argparse.Namespace, loader: Loader, source: Parliament,
     for day in days:
         try:
             loader.sitting(day, loaded[day].content_sha256 if day in loaded else None)
-        except (SourceError, httpx.HTTPError) as exc:
-            logger.error("%s: %s", day, exc)
+        except _BAD_SITTING:
+            logger.exception("%s: not loaded", day)
             failed.append(day)
     logger.info("done: %s", dict(loader.totals))
     if failed:
