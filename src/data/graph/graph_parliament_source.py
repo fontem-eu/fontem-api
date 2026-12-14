@@ -26,7 +26,14 @@ MATCH (p:Politician {person_id: $id}) WHERE p._stub IS NULL
 RETURN properties(p) AS person,
   COUNT { (p)<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair' } AS speeches,
   COUNT { MATCH (p)<-[:SPOKEN_BY]-(s:Speech)-[:MADE_IN]->(d:Debate)
-          WHERE s.kind <> 'chair' AND d.kind = $debate RETURN DISTINCT d } AS debates
+          WHERE s.kind <> 'chair' AND d.kind = $debate RETURN DISTINCT d } AS debates,
+  // What a former member came back as: a commissioner, the head of a bank.
+  COLLECT { MATCH (p)<-[:SPOKEN_BY]-(s:Speech)
+            WHERE last(p.mandate_ends) <> '' AND s.speaker_role IS NOT NULL
+              AND s.speaker_group IS NULL AND s.sitting_date > last(p.mandate_ends)
+              AND s.sitting_date > coalesce(last(p.group_ends), '')
+            RETURN s.speaker_role ORDER BY s.sitting_date DESC, s.position DESC LIMIT 1
+          }[0] AS role_since
 """
 _PERSON_SPEECHES = """
 MATCH (p:Politician {person_id: $id})<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair'
@@ -79,19 +86,25 @@ RETURN properties(d) AS debate,
           RETURN DISTINCT p } AS speakers,
   """ + _PROCEDURES.format(node="d") + """ AS procedures
 """
-_DEBATE_GROUPS = """
+#: A person with the memberships that say what they were on a given day.
+_SPEAKER = """p {.person_id, .name, .is_member, .role, .country,
+     .group_codes, .group_names, .group_starts, .group_ends,
+     .party_codes, .party_names, .party_starts, .party_ends}"""
+_DEBATE_SPEAKERS = """
 MATCH (d:Debate {debate_id: $id})<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p:Politician)
 WHERE s.kind <> 'chair'
-RETURN coalesce(s.speaker_group, CASE WHEN p.is_member THEN p.group END) AS `group`,
-       count(DISTINCT p) AS speakers ORDER BY speakers DESC
+WITH p, head(collect(s.speaker_group)) AS spoke_for
+RETURN """ + _SPEAKER + """ AS speaker, spoke_for
 """
 _DEBATE_SPEECHES = """
 MATCH (d:Debate {debate_id: $id})<-[:MADE_IN]-(s:Speech)-[:SPOKEN_BY]->(p:Politician)
 WHERE s.kind <> 'chair'
 WITH s, p ORDER BY s.position, s.speech_id SKIP $offset LIMIT $limit
-RETURN properties(s) AS speech,
-  p {.person_id, .name, .is_member, .role, .country, .group, .party, .party_name} AS speaker
+RETURN properties(s) AS speech, """ + _SPEAKER + """ AS speaker
 ORDER BY s.position, s.speech_id
+"""
+_DEBATES_BY_ID = """
+MATCH (d:Debate) WHERE d.debate_id IN $ids AND d._stub IS NULL RETURN properties(d) AS debate
 """
 _DEBATE_VOTES = """
 MATCH (d:Debate {debate_id: $id})-[:ABOUT]->(l:LegislativeProcedure)<-[:ABOUT]-(v:ParliamentVote)
@@ -137,12 +150,17 @@ class GraphParliamentSource:
         return total["n"], self._rows(_DEBATES, limit=limit, offset=offset)
 
     def debate(self, debate_id: str) -> dict | None:
-        """One debate, the groups that spoke, and the votes on its procedures."""
+        """One debate, who spoke in it, and the votes on its procedures."""
         row = self._one(_DEBATE, id=debate_id)
         if row is None:
             return None
-        return {**row, "groups": self._rows(_DEBATE_GROUPS, id=debate_id),
+        return {**row, "spoke": self._rows(_DEBATE_SPEAKERS, id=debate_id),
                 "votes": self._rows(_DEBATE_VOTES, id=debate_id)}
+
+    def debate_titles(self, debate_ids: list[str]) -> dict[str, dict]:
+        """Those debates by id, with their titles in every language held."""
+        return {row["debate"]["debate_id"]: row["debate"]
+                for row in self._rows(_DEBATES_BY_ID, ids=debate_ids)}
 
     def speeches_in(self, debate_id: str, limit: int, offset: int) -> list[dict]:
         """What was said in a debate, in order."""

@@ -38,7 +38,8 @@ def politician(person_id: PersonId, lang: Lang = None, *,
         raise HTTPException(status_code=404, detail="no such politician")
     person = found["person"]
     return {
-        "politician": texts.politician_view(person, safe_lang(lang)),
+        "politician": texts.politician_view(
+            {**person, "role": person.get("role") or found.get("role_since")}, safe_lang(lang)),
         "counts": {
             "speeches": found["speeches"], "debates": found["debates"],
             "final_votes": {side: person.get(f"final_votes_{side}") or 0
@@ -123,7 +124,7 @@ def debate(debate_id: DebateId, lang: Lang = None, *,
                    "start_time": node.get("start_time"), "end_time": node.get("end_time"),
                    "speeches": found["speeches"], "speakers": found["speakers"],
                    "report_url": texts.report_url(node.get("report_id"), lang)},
-        "groups": found["groups"],
+        "groups": texts.groups_of(found["spoke"], node.get("sitting_date") or ""),
         "procedures": texts.procedures_of(found["procedures"], lang),
         "laws": texts.laws_of(found["procedures"], lang),
         "votes": [texts.vote_view(row["vote"], lang) for row in found["votes"]],
@@ -135,9 +136,11 @@ def debate(debate_id: DebateId, lang: Lang = None, *,
 def debate_speeches(debate_id: DebateId, limit: Limit = 20, offset: Offset = 0,
                     lang: Lang = None, *,
                     source: FromDishka[GraphParliamentSource]) -> dict[str, Any]:
-    """What was said, in order, without the chair's announcements."""
+    """What was said, in order, without the chair's announcements. Each
+    speaker has the group and party they belonged to on that day."""
     lang = safe_lang(lang)
     rows = source.speeches_in(debate_id, limit + 1, offset)
     return {"has_more": len(rows) > limit, "results": [
-        {**texts.speech_view(row["speech"], lang), "speaker": row["speaker"]}
+        {**texts.speech_view(row["speech"], lang),
+         "speaker": texts.speaker_view(row["speaker"], row["speech"])}
         for row in rows[:limit]]}
