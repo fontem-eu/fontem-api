@@ -194,6 +194,8 @@ def parse_sitting(raw: dict, documents: dict[str, str]) -> Sitting:
             out.speeches.append(speech)
             if item:
                 used[item["activity_id"]] = item
+    if raw.get("broken"):
+        out.skipped["not served by the API"] = len(raw["broken"])
     out.debates = [_debate(item) for _, item in sorted(used.items())]
     out.votes = _votes(raw, documents, out.skipped)
     return out
