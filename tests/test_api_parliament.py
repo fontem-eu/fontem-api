@@ -4,6 +4,7 @@ Titles, speeches and votes are records of November 2026, cut short."""
 import pytest
 
 from src.api.parliament_texts import groups_of, politician_view, speaker_view, title_of
+from src.data.graph.graph_parliament_source import GraphParliamentSource
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
 DEBATE = {
@@ -118,6 +119,49 @@ def test_a_commissioner_has_a_role_and_no_member_page():
     assert person["role"] == "Member of the Commission"
     assert person["in_office"] is False and person["source_url"] is None
     assert person["groups"] == [] and person["parties"] == []
+
+
+@pytest.mark.parametrize("role, office", [
+    # Roles as the reports of 2021 to 2026 print them.
+    ("Member of the Commission", True),
+    ("Executive Vice-President of the Commission", True),
+    ("Vice—President of the Commission", True),
+    ("President-in-Office of the Council", True),
+    ("President, European Investment Bank", True),
+    ("Former Minister of Foreign Affairs of Lithuania", True),
+    ("King of the Belgians", True),
+    ("European Ombudsman", True),
+    ("Holocaust survivor", False),
+    ("Young Slovak born in 2004", False),
+    ("Spanish national football team player", False),
+    ("Member of the Royal National Federation of Belgian War Volunteers", False),
+    ("lawyer representing the family of Jina Mahsa Amini", False),
+    ("daughter and representative of 2025 Sakharov laureate Andrzej Poczobut", False),
+    (None, False),
+])
+def test_a_guest_of_the_parliament_holds_no_office(role, office):
+    person = {"person_id": "1", "name": "X", "is_member": False, "role": role}
+    assert politician_view(person, None)["public_office"] is office
+
+
+def test_the_sitemap_lists_members_and_office_holders_and_no_guest():
+    people = [{"person_id": "22858", "is_member": True, "role": None},
+              {"person_id": "101463", "is_member": False, "role": "Member of the Commission"},
+              {"person_id": "265039", "is_member": False, "role": "Holocaust survivor"}]
+
+    class Graph(GraphParliamentSource):
+        """The source itself, over the rows the query would return."""
+        def _rows(self, query, **params):
+            return [{"person": p} for p in people]
+
+    http = make_test_client(parliament_source=Graph(None))
+    try:
+        answer = http.get("/sitemap-politicians.xml")
+    finally:
+        cleanup_dishka()
+    assert answer.headers["content-type"].startswith("application/xml")
+    assert [url.split("</loc>")[0] for url in answer.text.split("<loc>")[1:]] == [
+        "https://dargle.eu/politician/22858", "https://dargle.eu/politician/101463"]
 
 
 def test_unknown_and_malformed_ids(client):

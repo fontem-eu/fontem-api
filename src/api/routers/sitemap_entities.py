@@ -40,6 +40,7 @@ from neo4j import READ_ACCESS
 from src.data import sitemap_lists
 from src.data.graph._value_quality import canonical_predicate, listed_value
 from src.data.contract_ids import url_id
+from src.data.graph.graph_parliament_source import GraphParliamentSource
 from src.data.graph.neo4j_client import Neo4jClient
 
 router = APIRouter(tags=["sitemap"])
@@ -187,3 +188,11 @@ def sitemap_grants(country: str) -> Response:
 def sitemap_lobbyists() -> Response:
     ids = _picked(sitemap_lists.LOBBYING) or []
     return _xml(_urlset([_path("/lobbyist", i) for i in ids], "monthly"))
+
+
+@router.get("/sitemap-politicians.xml", include_in_schema=False)
+@inject
+def sitemap_politicians(source: FromDishka[GraphParliamentSource]) -> Response:
+    """Members of the European Parliament and the office holders who spoke
+    there. Guests are left out, as their pages are out of search engines."""
+    return _xml(_urlset([_path("/politician", i) for i in source.office_holders()], "weekly"))

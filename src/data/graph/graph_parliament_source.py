@@ -7,6 +7,7 @@ speeches nor in a debate's counts.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .neo4j_client import Neo4jClient
@@ -14,6 +15,22 @@ from .neo4j_client import Neo4jClient
 #: A debate, as opposed to voting time or the approval of the minutes, which
 #: the report also lists as agenda items.
 DEBATE_KIND = "PLENARY_DEBATE"
+
+#: An office, at the start of the role the report prints beside a name. Only
+#: these: the plenary also hears guests ("Holocaust survivor", "Young Slovak
+#: born in 2004", "player of the Spanish national football team"), and a role
+#: nobody thought of is more likely one of theirs.
+_OFFICE = re.compile(
+    r"(?:former\s+)?(?:(?:executive\s+)?vice\W+president|president|prime minister|minister|king"
+    r"|queen|chancellor|taoiseach|speaker|(?:european\s+)?ombudsman|member of the commission)\b",
+    re.I)
+
+
+def holds_office(person: dict[str, Any]) -> bool:
+    """Whether someone who spoke in plenary is a politician: a member of the
+    Parliament, now or before, or in an office the report names."""
+    return bool(person.get("is_member") or _OFFICE.match(person.get("role") or ""))
+
 
 #: One line per procedure of a debate or a vote, with the law it produced.
 _PROCEDURES = (
@@ -34,6 +51,10 @@ RETURN properties(p) AS person,
               AND s.sitting_date > coalesce(last(p.group_ends), '')
             RETURN s.speaker_role ORDER BY s.sitting_date DESC, s.position DESC LIMIT 1
           }[0] AS role_since
+"""
+_EVERYONE = """
+MATCH (p:Politician) WHERE p._stub IS NULL AND p.name IS NOT NULL
+RETURN p {.person_id, .is_member, .role} AS person ORDER BY p.person_id
 """
 _PERSON_SPEECHES = """
 MATCH (p:Politician {person_id: $id})<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair'
@@ -131,6 +152,11 @@ class GraphParliamentSource:
     def politician(self, person_id: str) -> dict | None:
         """A politician with how much they said and in how many debates."""
         return self._one(_PERSON, id=person_id)
+
+    def office_holders(self) -> list[str]:
+        """The ids of everyone who has been a member or held an office."""
+        return [row["person"]["person_id"] for row in self._rows(_EVERYONE)
+                if holds_office(row["person"])]
 
     def speeches_of(self, person_id: str, limit: int, offset: int) -> list[dict]:
         """Their speeches, written statements and explanations, newest first."""
