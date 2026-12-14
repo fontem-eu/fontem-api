@@ -81,14 +81,13 @@ def _build_sql_runner(dsn: str | None):
 
 def _build_consistency_runner(client: Neo4jClient):
     # The mirror checks need Virtuoso (SPARQL) and, for the :LegalAct spine,
-    # Neo4j. Lazy imports keep this off the hot path; returns None when
-    # Virtuoso is unconfigured, so the runner reports the consistency
-    # assertions as WARN rather than failing.
+    # Neo4j. Lazy imports keep this off the hot path; without Virtuoso they
+    # raise, which the runner reports as WARN. The identity checks read
+    # Neo4j alone, several queries each.
     from src.data.sparql.virtuoso_client import VirtuosoClient  # pylint: disable=import-outside-toplevel
     from src.data_quality.assertions import consistency  # pylint: disable=import-outside-toplevel
+    from src.data_quality import company_identity  # pylint: disable=import-outside-toplevel
     virtuoso = VirtuosoClient.from_env()
-    if virtuoso is None:
-        return None
 
     def _http_get(url: str, params: Mapping[str, str]):
         import httpx  # pylint: disable=import-outside-toplevel
@@ -97,7 +96,16 @@ def _build_consistency_runner(client: Neo4jClient):
         r.raise_for_status()
         return r.json()
 
+    def _timed(query: str) -> Query:
+        return Query(query, timeout=CYPHER_TIMEOUT_S)
+
     def _run(entity_type: str) -> Mapping[str, Any]:
+        if entity_type == "SameAsClasses":
+            return company_identity.same_as_classes(client, _timed)
+        if entity_type == "CompanyNodes":
+            return company_identity.company_nodes(client, _timed)
+        if virtuoso is None:
+            raise RuntimeError("Virtuoso is not configured")
         if entity_type == "CellarMirror":
             return consistency.cellar_mirror_check(
                 os.environ["VIRTUOSO_SPARQL_URL"], _http_get)
