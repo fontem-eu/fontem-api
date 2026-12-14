@@ -8,15 +8,20 @@ from typing import Any
 #: agenda and the kind of item are not the title.
 _NUMBER = re.compile(r"^\d+(?:\.\d+)*\.\s+")
 _KIND = re.compile(
-    r"\s*\((?:(?:topical |joint )?debate|continuation(?: of debate)?|short presentation"
-    r"|vote|statement by the president)\)\s*$", re.I)
-_LAST_PARENTHESIS = re.compile(r"\s*\([^()]*\)\s*$")
+    r"\((?:(?:topical |joint )?debate|continuation(?: of debate)?|short presentation"
+    r"|vote|statement by the president)\)$", re.I)
+_LAST_PARENTHESIS = re.compile(r"\([^()]*\)$")
 #: "***I", "*", "***": which procedure a vote is under, for the minutes' reader.
-_PROCEDURE_MARK = re.compile(r"\s*\*{1,3}I{0,3}\s*$")
+_PROCEDURE_MARK = re.compile(r"\*{1,3}I{0,3}$")
 
 REPORT_PAGE = "https://www.europarl.europa.eu/doceo/document/{report}_{lang}.html"
 MEMBER_PAGE = "https://www.europarl.europa.eu/meps/{lang}/{person_id}"
 EURLEX_PAGE = "https://eur-lex.europa.eu/legal-content/{lang}/TXT/?uri=CELEX:{celex}"
+
+
+def _without(ending: re.Pattern, text: str) -> str:
+    """The text without an ending, whatever space is around it."""
+    return ending.sub("", text.rstrip()).rstrip()
 
 
 def title_of(node: dict[str, Any] | None, lang: str | None) -> str | None:
@@ -30,9 +35,9 @@ def title_of(node: dict[str, Any] | None, lang: str | None) -> str | None:
         (v for k, v in sorted(node.items()) if k.startswith("title_") and v), None)
     if not shown:
         return None
-    text = _PROCEDURE_MARK.sub("", _NUMBER.sub("", shown))
-    if _KIND.search(_PROCEDURE_MARK.sub("", english)):
-        text = _LAST_PARENTHESIS.sub("", text)
+    text = _without(_PROCEDURE_MARK, _NUMBER.sub("", shown))
+    if _KIND.search(_without(_PROCEDURE_MARK, english)):
+        text = _without(_LAST_PARENTHESIS, text)
     return " ".join(text.split())
 
 
