@@ -123,7 +123,8 @@ def speaker_view(person: dict[str, Any], speech: dict[str, Any]) -> dict[str, An
     code = speech.get("speaker_group") or group.get("code")
     role = None if speech.get("speaker_group") else speech.get("speaker_role")
     return {
-        "person_id": person["person_id"], "name": person.get("name"),
+        # Where the Parliament names nobody, what its report prints instead.
+        "person_id": person["person_id"], "name": person.get("name") or role,
         "is_member": bool(person.get("is_member")), "country": person.get("country"),
         "group": code, "group_name": group.get("name") if code == group.get("code") else None,
         "party": party.get("code"), "party_name": party.get("name"),
