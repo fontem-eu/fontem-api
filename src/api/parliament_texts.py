@@ -38,7 +38,8 @@ def title_of(node: dict[str, Any] | None, lang: str | None) -> str | None:
         return None
     text = _without(_PROCEDURE_MARK, _NUMBER.sub("", shown))
     if _KIND.search(_without(_PROCEDURE_MARK, english)):
-        text = _without(_LAST_PARENTHESIS, text)
+        # "… the repair of goods ***I (debate)": the mark is inside the kind.
+        text = _without(_PROCEDURE_MARK, _without(_LAST_PARENTHESIS, text))
     return " ".join(text.split())
 
 
@@ -131,10 +132,12 @@ def speaker_view(person: dict[str, Any], speech: dict[str, Any]) -> dict[str, An
 
 
 def groups_of(spoke: list[dict], day: str) -> list[dict]:
-    """How many spoke from each group, most first; None for those in none."""
+    """How many spoke from each group, most first; None, last, for those in
+    none: the Commission, the Council and guests."""
     count = Counter(row["spoke_for"] or _membership_on(row["speaker"], "group", day).get("code")
                     for row in spoke)
-    return [{"group": group, "speakers": n} for group, n in count.most_common()]
+    return [{"group": group, "speakers": n}
+            for group, n in sorted(count.most_common(), key=lambda row: row[0] is None)]
 
 
 def politician_view(person: dict[str, Any], lang: str | None) -> dict[str, Any]:

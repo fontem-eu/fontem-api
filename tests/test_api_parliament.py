@@ -182,6 +182,8 @@ def test_a_minister_has_the_role_they_are_known_by():
 
 def test_someone_in_no_group_that_day_is_counted_apart():
     spoke = [{"speaker": VIRKKUNEN, "spoke_for": None}]
+    many = [*spoke * 2, {"speaker": KELLER, "spoke_for": "Renew"}]
+    assert [g["group"] for g in groups_of(many, "2026-11-26")] == ["Renew", None]
     assert groups_of(spoke, "2024-11-30") == [{"group": "PPE", "speakers": 1}]
     assert groups_of(spoke, "2026-11-26") == [{"group": None, "speakers": 1}]
 
@@ -196,6 +198,8 @@ def test_someone_in_no_group_that_day_is_counted_apart():
     ("5. Asylum procedure regulation (joint debate – Migration and Asylum package)",
      "Asylum procedure regulation (joint debate – Migration and Asylum package)"),
     ("2030 climate targets (debate)", "2030 climate targets"),
+    ("18. Common rules promoting the repair of goods ***I (debate)",
+     "Common rules promoting the repair of goods"),
 ])
 def test_a_title_loses_its_number_and_kind_and_nothing_else(title, shown):
     assert title_of({"title_en": title}, None) == shown
