@@ -5,6 +5,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from src.data.graph.graph_parliament_source import holds_office
+
 #: "14. Political and media hate speech … (debate)": the item's number on the
 #: agenda and the kind of item are not the title.
 _NUMBER = re.compile(r"^\d+(?:\.\d+)*\.\s+")
@@ -156,6 +158,9 @@ def politician_view(person: dict[str, Any], lang: str | None) -> dict[str, Any]:
         "person_id": person["person_id"], "name": person.get("name"), "is_member": member,
         # Sitting today: a mandate that has not ended.
         "in_office": member and newest == "",
+        # False for a guest of the Parliament: the page of one who spoke there
+        # once, and is no politician, stays out of search engines.
+        "public_office": holds_office(person),
         "role": person.get("role"), "country": person.get("country"),
         "group": person.get("group"), "group_name": person.get("group_name"),
         "party": person.get("party"), "party_name": person.get("party_name"),
