@@ -1,10 +1,8 @@
 """Tests for the TED company matcher."""
 from unittest.mock import MagicMock, patch
 
-from src.etl._hooks import ResolveMatch, ResolveResult
-from src.etl.ted_matcher import (
-    FUZZY_ACCEPT_CONF, MatcherStats, TedMatcher,
-)
+from src.etl._hooks import ResolveMatch, ResolveResult, _parse_match
+from src.etl.ted_matcher import MatcherStats, TedMatcher
 
 
 def _mock_session(vat_cache=None):
@@ -108,17 +106,17 @@ def test_authority_id_differs_by_country():
 
 
 # ─────────────────────────────────────────────────────────────────────
-# /resolve integration — Layer 2 (deterministic) and Layer 3 (fuzzy
-# accept) and the fall-through to Layer 5 on ambiguous low-conf.
+# /resolve integration — Layer 2, and the fall-through to Layer 5 where
+# no official number says which company it is.
 # ─────────────────────────────────────────────────────────────────────
 
 
-def _resolve_match(gmr_id_value, tier, conf):
+def _resolve_match(gmr_id_value, tier, conf, identified=True):
     return ResolveResult(
         hint="matched",
         match=ResolveMatch(
             gmr_id=gmr_id_value, name="x", country="DEU", lei=None,
-            tier=tier, confidence=conf,
+            tier=tier, confidence=conf, identified=identified,
         ),
         candidates=[],
         normalised_country="DEU",
@@ -155,78 +153,45 @@ def test_layer2_resolver_lei_match():
     assert result.resolver_tier == "lei"
 
 
-def test_layer2_resolver_name_country_match():
-    session = _mock_session()
-    matcher = TedMatcher(session)
-    with patch(
-        "src.etl.ted_matcher.resolve_entity",
-        return_value=_resolve_match("gmr-nc", "name_country", 0.95),
-    ):
-        result = matcher.match_company("Long Specific Name Inc", "DE")
-    assert result.layer == 2
-    assert result.resolver_tier == "name_country"
+def _matched(answer, name="Amarante Académie SARL", vat=None):
+    matcher = TedMatcher(_mock_session())
+    with patch("src.etl.ted_matcher.resolve_entity", return_value=answer):
+        return matcher.match_company(name, "FR", vat=vat), matcher
 
 
-def test_layer3_resolver_fuzzy_single_high_confidence_accepted():
-    """Single fuzzy candidate above the floor — accept it (matches the
-    old Dice>0.85 behaviour but with the resolver's country guard)."""
-    session = _mock_session()
-    matcher = TedMatcher(session)
-    with patch(
-        "src.etl.ted_matcher.resolve_entity",
-        return_value=_resolve_ambiguous(top_conf=0.92),
-    ):
-        result = matcher.match_company("Borderline Match GmbH", "DE")
-    assert result.layer == 3
-    assert result.gmr_id == "top"
-    assert result.confidence >= FUZZY_ACCEPT_CONF
+def test_a_company_of_the_same_name_is_not_it():
+    """1 in 20 was another company where the record had an LEI and both
+    numbers could be compared (prod, 2026-12-14)."""
+    answer = _resolve_match("an-lei-record", "name_country", 0.95)
+    for vat in (None, "FR32831133772"):
+        result, _ = _matched(answer, vat=vat)
+        assert result.layer == 5 and result.created_new
+        assert result.gmr_id != "an-lei-record"
 
 
-def test_fuzzy_floor_is_090():
-    """The floor is 0.90 (eval decision for #270). 0.95 was rejected: it
-    sits above the resolver's 0.94 fuzzy cap and would delete the tier."""
-    assert FUZZY_ACCEPT_CONF == 0.90
+def test_a_name_alone_joins_a_record_that_is_a_name_alone():
+    """Or every spelling of a supplier would be another record."""
+    answer = _resolve_match("a-name", "name_country", 0.95, identified=False)
+    result, _ = _matched(answer)
+    assert (result.gmr_id, result.layer, result.resolver_tier) == ("a-name", 2, "name_country")
+    # But not for an organization that has a number: that says more.
+    result, matcher = _matched(answer, vat="FR32831133772")
+    assert result.layer == 5 and result.created_new
+    assert matcher.match_company("AMARANTE", "FR", vat="FR32831133772").gmr_id == result.gmr_id
 
 
-def test_layer5_when_fuzzy_between_old_and_new_floor():
-    """#270 tightening: a lone fuzzy candidate at 0.87 — accepted under
-    the old 0.85 floor — now falls through to a new node rather than
-    guess a homonym link (AGILIS/SCORE class)."""
-    session = _mock_session()
-    matcher = TedMatcher(session)
-    with patch(
-        "src.etl.ted_matcher.resolve_entity",
-        return_value=_resolve_ambiguous(top_conf=0.87),
-    ):
-        result = matcher.match_company("Homonym Match SA", "FR")
-    assert result.layer == 5
-    assert result.created_new is True
+def test_a_similar_name_is_never_it():
+    """"Virgile Baudrot" is not "Virgile", however well it scores."""
+    for conf in (0.5, 0.92, 0.94):
+        result, _ = _matched(_resolve_ambiguous(top_conf=conf), name="Virgile Baudrot")
+        assert result.layer == 5 and result.created_new
 
 
-def test_layer5_when_fuzzy_top_below_floor():
-    """A weak fuzzy hit must NOT auto-match — fall through to Layer 5."""
-    session = _mock_session()
-    matcher = TedMatcher(session)
-    with patch(
-        "src.etl.ted_matcher.resolve_entity",
-        return_value=_resolve_ambiguous(top_conf=0.50),
-    ):
-        result = matcher.match_company("Weak Fuzzy Match", "DE")
-    assert result.layer == 5
-    assert result.created_new is True
-
-
-def test_layer5_when_two_fuzzy_above_floor():
-    """Two candidates both above the floor means we can't pick one
-    deterministically — fall through to Layer 5 rather than guess."""
-    session = _mock_session()
-    matcher = TedMatcher(session)
-    with patch(
-        "src.etl.ted_matcher.resolve_entity",
-        return_value=_resolve_ambiguous(top_conf=0.92, second_conf=0.90),
-    ):
-        result = matcher.match_company("Ambiguous Match", "DE")
-    assert result.layer == 5
+def test_an_older_resolver_that_does_not_say_is_read_as_identified():
+    match = _parse_match({"gmr_id": "x", "name": "X", "tier": "name_country", "confidence": 0.95})
+    assert match.identified is True
+    assert _parse_match({"gmr_id": "x", "name": "X", "tier": "name_country", "confidence": 0.95,
+                         "identified": False}).identified is False
 
 
 def test_layer5_when_resolver_unavailable():

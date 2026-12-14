@@ -29,8 +29,10 @@ def test_the_numbers_that_surely_name_a_company(country, vat, register, numbers)
 
 def test_two_numbers_contradict_unless_one_is_a_slip_of_the_keys():
     assert ci.contradiction({("FR", AMARANTE), ("FR", OTHER)}) == ("FR", OTHER, AMARANTE)
-    # Dräger Portugal, two digits swapped; both pass the check.
-    assert ci.contradiction({("PT", "508771323"), ("PT", "508713323")}) is None
+    # Dräger, Olympus and ITEN in Portugal; all of them pass the check.
+    for slip in (("508771323", "508713323"), ("980047471", "980474710"),
+                 ("510728189", "510772889")):
+        assert ci.contradiction({("PT", number) for number in slip}) is None
     assert ci.contradiction({("FR", AMARANTE), ("BE", "0403170701")}) is None
     assert ci.contradiction([]) is None
 

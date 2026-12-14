@@ -3,16 +3,23 @@ TED Company / Authority Matcher
 ================================
 Maps an eForms Organization to an existing or new gmr_id, calling
 gmr-consolidator's /resolve endpoint for the deterministic tiers.
-Layer 5 (create new node) stays local because /resolve is read-only
-by design — it never invents new gmr_ids.
+Creating a new node stays local because /resolve is read-only by
+design — it never invents new gmr_ids.
+
+A contract is attached to a company already there only when an official
+number says so. What a loader writes on a record cannot be taken back,
+and the same name in the same country was another company in 1 of 20
+cases where the record had an LEI (prod, 2026-12-14; 449 records held
+two companies). Whether two records are one company is the
+consolidator's to say: its :SAME_AS can be corrected.
 
 Layers:
   1. VAT direct match (in-process cache, hot path)
-  2. /resolve LEI/VAT/CIK or name+country tiers
-  3. /resolve fuzzy candidates (single high-confidence top candidate
-     accepted; otherwise treated as no-match to avoid the false
-     positives the old Dice-only matcher allowed)
-  4. Layer 5: deterministic new gmr_id from VAT or normalised name
+  2. /resolve: the VAT, LEI or CIK of a record; or, for an organization
+     without a number, a record that has none either and bears its name
+  5. Deterministic new gmr_id from the VAT, or the name
+
+(3 was a similar name, 4 a Dice score: gone, still in old match_layer.)
 
 Both lookups are strict: an unreachable resolver raises. Reading it as
 "no match" minted a second AGRICOLA CANAVESANA beside the registered one
@@ -30,15 +37,8 @@ from ._hooks import resolve_entity
 logger = logging.getLogger(__name__)
 
 
-# Confidence floor for accepting a /resolve fuzzy candidate as the
-# match. The resolver caps fuzzy confidence at ~0.94 (min(0.94,
-# fulltext_score/10)), so this floor accepts only candidates whose
-# fulltext score clears ~9.0/10 — a single dominant name match with no
-# close runner-up. Raised from 0.85 to 0.90 to shed the weakest fuzzy
-# attributions (the #270 homonym class); 0.95 was rejected in eval
-# because it sits above the 0.94 cap and would delete the tier outright.
-# Below this we fall through to a new node rather than guess a link.
-FUZZY_ACCEPT_CONF = 0.90
+#: The /resolve tiers that found the record by an official number.
+NUMBER_TIERS = frozenset({"lei", "vat", "cik", "registered_as"})
 
 
 @dataclass
@@ -126,44 +126,23 @@ class TedMatcher:
                 gmr_id=self._vat_cache[vat], layer=1, confidence=1.0,
             )
 
-        # Layer 2 + 3: ask /resolve. The resolver handles VAT lookup
-        # (Tier 2), name+country (Tier 3), and fuzzy candidates (Tier 4)
-        # with the same guards used everywhere else (MIN_NAME_LEN=6,
-        # country normalisation, score floor 4.0).
+        # Layer 2: ask /resolve, which tries the numbers first and the name
+        # and country after them.
         result = resolve_entity(
             entity_type="Company", name=name, country=country, vat=vat,
             strict=True,
         )
         if result is None:
             self.stats.resolver_failures += 1
-        elif result.hint == "matched" and result.match is not None:
-            tier = result.match.tier
-            layer = 2 if tier in ("lei", "vat", "cik", "name_country") else 3
-            self.stats.record(layer)
+        elif result.match is not None and self._is_the_one(result.match, vat):
+            self.stats.record(2)
             if vat:
                 self._vat_cache[vat] = result.match.gmr_id
             return MatchResult(
-                gmr_id=result.match.gmr_id,
-                layer=layer,
+                gmr_id=result.match.gmr_id, layer=2,
                 confidence=result.match.confidence,
-                resolver_tier=tier,
+                resolver_tier=result.match.tier,
             )
-        elif result.hint == "ambiguous" and result.candidates:
-            # Single high-confidence top candidate matches the old
-            # Dice>0.85 behaviour without the unguarded Layer 4 issues.
-            top = result.candidates[0]
-            second = result.candidates[1] if len(result.candidates) > 1 else None
-            if (
-                top.confidence >= FUZZY_ACCEPT_CONF
-                and (second is None or second.confidence < FUZZY_ACCEPT_CONF)
-            ):
-                self.stats.record(3)
-                if vat:
-                    self._vat_cache[vat] = top.gmr_id
-                return MatchResult(
-                    gmr_id=top.gmr_id, layer=3, confidence=top.confidence,
-                    resolver_tier="fuzzy",
-                )
 
         # Layer 5: create new node with deterministic UUID
         if vat:
@@ -175,6 +154,14 @@ class TedMatcher:
         return MatchResult(
             gmr_id=gid, layer=5, confidence=0.0, created_new=True,
         )
+
+    @staticmethod
+    def _is_the_one(match, vat: str | None) -> bool:
+        """The record an official number names; or a name alone, for an
+        organization that gives no number: neither says more than the other."""
+        if match.tier in NUMBER_TIERS:
+            return True
+        return match.tier == "name_country" and not vat and not match.identified
 
     def match_authority(  # pylint: disable=unused-argument
         self, name: str, country: str, _vat: str | None = None,
