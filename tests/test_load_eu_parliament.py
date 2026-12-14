@@ -137,6 +137,13 @@ def test_an_older_vote_finds_its_procedure_by_the_document_it_cites(raw):
     assert vote["procedure_ids"] == ["2021-0202"]
 
 
+def test_titles_are_text_not_markup(raw):
+    """'Request by the S&amp;D Group', Monday's agenda of 19 October 2026."""
+    raw["sitting"]["votes"][0]["activity_label"]["en"] = "Request by the S&amp;D Group"
+    vote, = records.parse_sitting(raw["sitting"], {}).votes
+    assert vote["titles"]["en"] == "Request by the S&D Group"
+
+
 def test_a_vote_without_a_procedure_takes_its_agenda_points(raw):
     """The methane regulation, 26 November 2026: the vote results name no
     procedure, the agenda item they carried out does."""
@@ -260,6 +267,9 @@ def test_the_feeds_say_which_reports_are_out_and_which_were_revised():
 def test_the_law_a_procedure_produced_comes_from_cellar_by_number():
     def answer(_url, params):
         assert "<http://publications.europa.eu/resource/procedure/2022_66>" in params["query"]
+        # The act names its dossier until September 2025, the dossier its act since.
+        assert "cdm:resource_legal_produced_by_dossier" in params["query"]
+        assert "cdm:dossier_produces_resource_legal" in params["query"]
         return httpx.Response(200, json={"results": {"bindings": [{
             "procedure": {"value": "http://publications.europa.eu/resource/procedure/2022_66"},
             "celex": {"value": "32024L1385"}}]}})

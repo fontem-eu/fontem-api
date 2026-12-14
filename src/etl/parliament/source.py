@@ -45,14 +45,17 @@ _REPORT_ID = re.compile(r"CRE-\d+-(\d{4}-\d{2}-\d{2})(?!\d)")
 _ATOM = "{http://www.w3.org/2005/Atom}"
 _PROCEDURE_URI = "http://publications.europa.eu/resource/procedure/"
 
+# CELLAR states the link on the act up to September 2025 and on the dossier
+# since, so both directions are read: by the first alone, no law of 2026
+# belongs to any procedure.
 _ACTS_QUERY = """
 PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
 PREFIX owl: <http://www.w3.org/2002/07/owl#>
 SELECT DISTINCT ?procedure (STR(?c) AS ?celex) WHERE {{
   VALUES ?procedure {{ {values} }}
   ?dossier owl:sameAs ?procedure .
-  ?act cdm:resource_legal_produced_by_dossier ?dossier ;
-       cdm:resource_legal_id_celex ?c .
+  ?act (cdm:resource_legal_produced_by_dossier|^cdm:dossier_produces_resource_legal) ?dossier .
+  ?act cdm:resource_legal_id_celex ?c .
   FILTER(STRSTARTS(STR(?c), "3"))
 }}
 """
