@@ -765,24 +765,27 @@ ASSERTIONS: list[Assertion] = [
     # ---- One company is one company (src/data_quality/company_identity.py) ---
     Assertion(
         "consistency.same_as_class_is_one_company", CONSISTENCY,
-        "SAME_AS classes hold one company: official numbers agree (at most 1 in 200 not)",
-        WARN, "consistency", "SameAsClasses",
-        at_most_share(0.005, "SAME_AS classes holding two companies"),
+        "SAME_AS classes hold one company: official numbers agree (at most 1 in 1,000 not)",
+        BLOCK, "consistency", "SameAsClasses",
+        at_most_share(0.001, "SAME_AS classes holding two companies"),
         "Every page reads a class as one company. On 2026-12-14 836 of the 24,652 classes that "
         "could be checked held two. The links are made pair by pair, and the two ends "
         "rarely have a number each: A is like B, B like C, and nobody compares A with C. "
-        "The consolidator must not join two classes whose numbers contradict each other.",
+        "The consolidator must not join two classes whose numbers contradict each other: since "
+        "that day it doesn't, and its split_classes took those apart (0 left). If this fails, "
+        "run split_classes --dry-run and look at which rule made the links.",
     ),
     Assertion(
         "consistency.company_node_is_one_company", CONSISTENCY,
-        "A company's VAT number and its LEI are the same company's (at most 1 in 200 not)",
-        WARN, "consistency", "CompanyNodes",
-        at_most_share(0.005, "records holding two companies"),
+        "A company's VAT number and its LEI are the same company's (at most 1 in 1,000 not)",
+        BLOCK, "consistency", "CompanyNodes",
+        at_most_share(0.001, "records holding two companies"),
         "Amarante, the security firm that trains EU staff, and a dissolved Amarante near Lille "
         "shared a record (found 2026-12-13 because someone was in office at a company struck "
         "off). TED suppliers were attached by name to a company already there, and their VAT "
-        "number written on it: 449 of 7,165 on 2026-12-14, 1 in 16. A loader attaches by "
-        "official number only; a link by name is a SAME_AS, which can be taken back.",
+        "number written on it: 449 of 7,165 on 2026-12-14, 1 in 16, repaired that day (0 left). "
+        "A loader attaches by official number only; a link by name is a SAME_AS, which can be "
+        "taken back. If this fails, a loader writes a VAT number on a record it found by name.",
     ),
     Assertion(
         "golden.boards_everyone_knows", GOLDEN,
