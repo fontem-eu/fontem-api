@@ -116,3 +116,21 @@ def test_the_indexes_are_created_only_where_the_engine_is_on(monkeypatch):
     assert not set(index_statements()) & set(graph_schema.ensure_indexes(_Neo4j()))
     monkeypatch.setenv(graph_schema.SEARCH_ENGINE_ENV, "stores")
     assert set(index_statements()) <= set(graph_schema.ensure_indexes(_Neo4j()))
+
+
+@pytest.mark.parametrize("result,lang,url", [
+    ({"type": "politician", "id": "101585", "meta": {"is_member": True}}, "pt",
+     "https://www.europarl.europa.eu/meps/pt/101585"),
+    ({"type": "politician", "id": "7", "meta": {"role": "Commissioner"}}, "pt", None),
+    ({"type": "debate", "id": "d", "meta": {"report_id": "CRE-9-2023-03-16-ITM-012"}}, "pt",
+     "https://www.europarl.europa.eu/doceo/document/CRE-9-2023-03-16-ITM-012_PT.html"),
+    ({"type": "procedure", "id": "p", "meta": {"label": "2025/0419(COD)"}}, "pt",
+     "https://oeil.europarl.europa.eu/oeil/en/procedure-file?reference=2025/0419(COD)"),
+    ({"type": "company", "id": "c", "meta": {}}, "pt", None),
+])
+def test_a_parliament_result_opens_on_the_parliaments_site(stores, result, lang, url):
+    client, search = stores
+    search.results = [{"title": "T", "subtitle": "", "context": "", "country": None, "date": None,
+                       "score": 1.0, **result}]
+    body = client.get("/search/results", params={"q": "x", "lang": lang}).json()
+    assert body["results"][0]["meta"].get("url") == url

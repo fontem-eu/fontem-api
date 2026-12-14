@@ -45,7 +45,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 import pycountry
 
-from src.api import graph_schema, search_lex
+from src.api import graph_schema, parliament_texts, search_lex
 from src.analysis.contract_data_source import ContractDataSource
 from src.api.lang import safe_lang
 from src.data.linguistics.client import LinguisticsClient
@@ -565,6 +565,9 @@ def _stores_page(asked: Asked, stores: SearchService, contracts: ContractDataSou
     # Copies: the answer is kept for the next page, and the cards below are
     # completed in place.
     results = [dict(r) for r in answer.results[asked.offset:end]]
+    for result in results:
+        if url := parliament_texts.search_url(result, asked.lang):
+            result["meta"] = {**result["meta"], "url": url}
     _attach_stored_figures(results)
     _register_cards(results, asked.lang, contracts)
     return {

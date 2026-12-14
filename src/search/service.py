@@ -65,10 +65,7 @@ class SearchService:  # pylint: disable=too-few-public-methods
 
     def search(self, asked: Asked) -> Answer:
         """Everything that matches, best first."""
-        # Deep enough for the page asked for; a narrow choice of kinds gets
-        # more of each, as they have the page to themselves.
-        few = asked.types is not None and len(asked.types) <= 3
-        keep = min(MAX_KEEP, max(KEEP * (3 if few else 1), asked.offset + asked.limit + 60))
+        keep = _depth(asked)
         key = (" ".join(asked.query.casefold().split()), asked.types, asked.filters,
                asked.near_code, asked.lang, keep)
         return _CACHE.get_or_compute(
@@ -90,6 +87,17 @@ class SearchService:  # pylint: disable=too-few-public-methods
         timing["total"] = round((time.perf_counter() - started) * 1000, 1)
         return Answer(results=[card(s, asked) for s in merged], counts=counts,
                       partial=sorted(set(found.partial)), timing_ms=timing)
+
+
+def _depth(asked: Asked) -> int:
+    """How many results of each kind to look at. The same for the first pages,
+    so that they are cut out of one list and nothing repeats or goes missing
+    between them, and four times as many whenever that list would run out. A
+    narrow choice of kinds gets more of each from the start."""
+    depth = KEEP * (5 if asked.types is not None and len(asked.types) <= 3 else 1)
+    while depth < min(MAX_KEEP, asked.offset + asked.limit):
+        depth *= 4
+    return min(MAX_KEEP, depth)
 
 
 def _gather(running: dict[str, Future], started: float) -> tuple[Found, dict[str, float]]:
@@ -140,6 +148,7 @@ def _as_one(group: list[Scored]) -> Scored:
     for other in group:
         for lang, title in other.hit.titles.items():
             shown.hit.titles.setdefault(lang, title)
+        shown.hit.said_by.update(other.hit.said_by)
     return Scored(hit=shown.hit, score=top.score, quality=top.quality, matched=top.matched)
 
 
@@ -160,7 +169,8 @@ def card(one: Scored, asked: Asked) -> dict:
     # translated title does not see that the original has the word.
     if one.matched and fold(one.matched) != fold(title) \
             and not has_every_word(asked.query, title):
-        out["matched"] = snippet(asked.query, one.matched)
+        speaker = hit.said_by.get(one.matched)
+        out["matched"] = (f"{speaker}: " if speaker else "") + snippet(asked.query, one.matched)
     return out
 
 

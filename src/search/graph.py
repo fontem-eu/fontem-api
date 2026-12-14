@@ -28,6 +28,7 @@ from typing import Any, Callable
 from neo4j import READ_ACCESS, Query
 from neo4j.exceptions import DriverError, Neo4jError
 
+from src.api.parliament_texts import title_of
 from src.data.graph._value_quality import canonical_predicate, trusted_value
 from src.search.model import Filters, Found, Hit
 from src.search.scoring import NEAR_BOOST, Near, contract_importance
@@ -41,7 +42,7 @@ LANGUAGES = ("bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "ga", "
 
 #: Candidates the index hands back per kind, and what goes on to be scored.
 CANDIDATES = 5_000
-KEEP = 120
+KEEP = 60
 #: Where a filter cannot be asked of the index and is applied after it:
 #: enough that what passes is among them.
 CANDIDATES_FILTERED = 20_000
@@ -69,6 +70,11 @@ DESCRIBES = frozenset({"company", "authority", "eu_lobbying"})
 
 def _links(node: str, types: tuple[str, ...] = _LINKS) -> str:
     return " + ".join(f"log(1 + COUNT {{ ({node})-[:{t}]-() }})" for t in types)
+
+
+def _languages_of(prop: str) -> tuple[str, ...]:
+    """``prop`` in each language, English first, where there is no original."""
+    return (f"{prop}_en", *(f"{prop}_{lang}" for lang in LANGUAGES if lang != "en"))
 
 
 def _in_languages(prop: str) -> tuple[str, ...]:
@@ -102,6 +108,11 @@ class Kind:  # pylint: disable=too-many-instance-attributes
     extra: tuple[tuple[str, str], ...] = ()
     #: SAME_AS joins its records.
     clustered: bool = False
+    #: For a kind that only finds another: the way from it, ``n``, to ``t``,
+    #: that kind's type, and what its texts are worth as a name of it.
+    leads: str = ""
+    to: str = ""
+    worth: float = 1.0
     shape: Callable[["Kind", dict], Hit] = field(default=None, repr=False)  # type: ignore
 
     @property
@@ -288,6 +299,45 @@ def _politician(kind: Kind, row: dict) -> Hit:
     return hit
 
 
+def _debate(kind: Kind, row: dict) -> Hit:
+    """A debate, by its title without the number it had on the agenda."""
+    hit = _titled(_hit(kind, row), row["node"])
+    hit.meta = {"speeches": row["node"].get("speeches"), "report_id": row["node"].get("report_id")}
+    return hit
+
+
+def _procedure(kind: Kind, row: dict) -> Hit:
+    """A legislative procedure: a proposal and every vote on it."""
+    hit = _titled(_hit(kind, row), row["node"])
+    label = row["node"].get("label") or ""
+    hit.texts.append(Text(label))
+    hit.context = label
+    hit.meta = {"label": label, "votes": row["node"].get("votes")}
+    return hit
+
+
+def _titled(hit: Hit, node: dict) -> Hit:
+    """``hit`` under its titles as the site shows them (parliament_texts)."""
+    hit.titles = {lang: title_of(node, lang) for lang in hit.titles}
+    hit.title = title_of(node, "en") or hit.title
+    hit.texts = [Text(hit.title), *(Text(t, TRANSLATED) for t in hit.titles.values() if t)]
+    return hit
+
+
+def _found_by(kind: Kind, row: dict) -> Hit:
+    """The debate a speech was made in, the procedure a vote was on: their own
+    card, found by the speech's or the vote's words."""
+    target = BY_TYPE[kind.to]
+    hit = target.shape(target, row)
+    for found in row["found"]:
+        speaker = found.get("speaker_name")
+        for text in dict.fromkeys(v for p in kind.names for v in _flat(found.get(p))):
+            hit.texts.append(Text(text, kind.worth))
+            if speaker:
+                hit.said_by[text] = speaker
+    return hit
+
+
 def _petition(kind: Kind, row: dict) -> Hit:
     hit = _hit(kind, row)
     hit.meta = {k: row["node"].get(k) for k in ("status", "total_supporters")
@@ -368,9 +418,31 @@ KINDS: tuple[Kind, ...] = (
                      ("subject_type", "sanction_regime", "eu_reference", "legal_basis")),
          shape=_sanctioned),
     Kind("legislation", "LegalAct", "celex", "search_legal_act",
-         ("title_en", "title_fr", *(f"title_{x}" for x in LANGUAGES if x not in ("en", "fr"))),
+         _languages_of("title"),
          importance=ACT_WEIGHT, date_in="date_document", sector="n.doc_type",
          extra=tuple((p, f"n.{p}") for p in ("doc_type", "in_force", "eli")), shape=_legal_act),
+    # The European Parliament. A debate is what was said in it as well, and a
+    # procedure the votes on it: those lead to it instead of being results of
+    # their own, a hundred for one debate.
+    Kind("debate", "Debate", "debate_id", "search_debate", _languages_of("title"),
+         importance="1.0 + log(1 + COUNT { (n)<-[:MADE_IN]-() })",
+         # Order of business, approval of the minutes: items nobody spoke to.
+         where="EXISTS { (n)<-[:MADE_IN]-() }", date_in="sitting_date",
+         extra=(("report_id", "n.report_id"),
+                ("speeches", "COUNT { (n)<-[:MADE_IN]-() }")), shape=_debate),
+    Kind("speech", "Speech", "speech_id", "search_speech", ("text", "text_en"),
+         date_in="sitting_date", extra=(("speaker_name", "n.speaker_name"),),
+         leads="(n)-[:MADE_IN]->(t:Debate)", to="debate", worth=BODY, shape=_found_by),
+    Kind("procedure", "LegislativeProcedure", "process_id", "search_procedure",
+         ("label", *_languages_of("title")),
+         importance="log(1 + COUNT { (n)<-[:ABOUT]-(:ParliamentVote) })"
+         " + COUNT { (n)-[:PRODUCED]->() } * 2.0",
+         extra=(("votes", "COUNT { (n)<-[:ABOUT]-(:ParliamentVote) }"),), shape=_procedure),
+    # A vote goes by the name people know, where the procedure's own title is
+    # "Amending Regulation (EU) 2023/956 as regards …".
+    Kind("vote", "ParliamentVote", "vote_id", "search_vote", _languages_of("title"),
+         date_in="sitting_date", leads="(n)-[:ABOUT]->(t:LegislativeProcedure)",
+         to="procedure", worth=TRANSLATED, shape=_found_by),
     # What Wikidata calls the entity an item describes: a way to find the
     # entity, not a result of its own.
     Kind(WIKIDATA, "WikidataItem", "qid", "search_wikidata_names",
@@ -489,6 +561,8 @@ def candidates_query(kind: Kind, filters: Filters, *, near: bool = False) -> str
     """The best KEEP matches of ``kind``, with what their card and score need.
     ``near``: those of the reader's country, the closest to their region first."""
     lift = f" * ({_NEAR % ((kind.nuts,) * 3)})" if near else ""
+    if kind.leads:
+        return _leading_query(kind, filters)
     where = _conditions(kind, filters)
     columns = ", ".join(f".{p}" for p in kind.texts)
     extra = "".join(f", {name}: {expr}" for name, expr in kind.extra)
@@ -521,6 +595,36 @@ def candidates_query(kind: Kind, filters: Filters, *, near: bool = False) -> str
     )
 
 
+#: Speeches or votes kept per debate or procedure: the best is what its score
+#: is made of, the next is there in case the reader's words are in two.
+_FOUND = 2
+
+
+def _leading_query(kind: Kind, filters: Filters) -> str:
+    """The best KEEP of the kind ``kind`` leads to, each with the texts that
+    found it. The same columns as that kind's own query, and ``found``."""
+    target = BY_TYPE[kind.to]
+    where = _conditions(kind, filters)
+    columns = ", ".join(f".{p}" for p in kind.names)
+    extra = "".join(f", {name}: {expr}" for name, expr in kind.extra)
+    shown = ", ".join(f".{p}" for p in target.texts)
+    card = "".join(f", {name}: {expr}" for name, expr in target.extra)
+    return (
+        f"CALL db.index.fulltext.queryNodes('{kind.index}', $ft, {{limit: $candidates}}) "
+        "YIELD node AS n, score\n"
+        + (f"WITH n, score WHERE {' AND '.join(where)}\n" if where else "")
+        + f"MATCH {kind.leads}\n"
+        "WITH t, n, score ORDER BY score DESC\n"
+        # Texts are read for the ones kept only: a speech is a page of it.
+        f"WITH t AS n, collect(n)[..{_FOUND}] AS best, max(score) AS score\n"
+        f"WITH n, best, score, {target.importance} AS importance\n"
+        "ORDER BY score * (1 + importance / 2) DESC LIMIT $keep\n"
+        f"RETURN n.{target.key} AS id, importance, {target.country} AS country, "
+        f"{target.nuts} AS nuts, {target.date} AS date, n{{{shown}{card}}} AS node, "
+        f"[n IN best | n{{{columns}{extra}}}] AS found"
+    )
+
+
 def count_query(kind: Kind, filters: Filters) -> str:
     """How many of ``kind`` match, up to the cap."""
     where = _conditions(kind, filters)
@@ -530,6 +634,13 @@ def count_query(kind: Kind, filters: Filters) -> str:
         + (f"WITH n WHERE {' AND '.join(where)}\n" if where and filters.active else "")
         + "RETURN count(*) AS n"
     )
+
+
+def _count_what_was_led_to(found: Found, kinds: set[str]) -> None:
+    """A debate is counted whether its title matched or only a speech did."""
+    for kind in kinds:
+        if listed := len({h.id for h in found.hits if h.type == kind}):
+            found.counts[kind] = max(listed, found.counts.get(kind, 0))
 
 
 #: One pool for every search in the process: how many queries searches have
@@ -547,25 +658,26 @@ class GraphEngine:  # pylint: disable=too-few-public-methods
     def search(self, terms: list[Term], types: list[str] | None, filters: Filters,
                keep: int = KEEP, near: Near | None = None) -> Found:
         """The best matches of each wanted kind."""
-        wanted = [k for k in KINDS if types is None or k.type in types
+        wanted = [k for k in KINDS if types is None or k.type in types or k.to in types
                   or (k.type == WIKIDATA and DESCRIBES & set(types))]
-        running = {k.type: _POOL.submit(self._kind, k, terms, filters, keep, near) for k in wanted}
+        running = {k: _POOL.submit(self._kind, k, terms, filters, keep, near) for k in wanted}
         found = Found()
-        for name, future in running.items():
+        for kind, future in running.items():
             try:
                 hits, count = future.result(timeout=self._timeout * 2)
             except (Neo4jError, DriverError, TimeoutError) as exc:
                 # One kind missing is said, not hidden: the page names it.
-                logger.warning("search: %s did not answer: %s", name, exc)
-                found.partial.append(name)
+                logger.warning("search: %s did not answer: %s", kind.type, exc)
+                found.partial.append(kind.type)
                 continue
-            if name == WIKIDATA:
+            if kind.type == WIKIDATA:
                 # What an item describes may be of a kind nobody asked for.
                 found.hits += [h for h in hits if types is None or h.type in types]
                 continue
             found.hits += hits
-            if count:
-                found.counts[name] = count
+            if count and not kind.leads:
+                found.counts[kind.type] = count
+        _count_what_was_led_to(found, {k.to for k in wanted if k.leads})
         return found
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
@@ -584,7 +696,7 @@ class GraphEngine:  # pylint: disable=too-few-public-methods
                 every = False
                 rows += asking.best(every=False)
                 count = count or len(rows)
-            if count >= keep:
+            if count >= keep and not kind.leads:
                 count = asking.count(every=every)
             if len(rows) >= keep and near and near.country and kind.country_in \
                     and not filters.country:

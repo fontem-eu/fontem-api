@@ -38,5 +38,13 @@
   {"q": "abramovich", "lang": "en", "want": [{"type": "sanction", "title": "abramovich|абрамович"}], "within": 5},
   {"q": "wagner group", "lang": "en", "want": [{"type": "sanction", "title": "wagner"}], "within": 5},
   {"q": "hospital", "lang": "pt", "near": "PT170", "why": "the reader is in Lisbon", "want": [{"country": "PRT", "title": "hospital"}], "within": 3},
-  {"q": "hospital", "lang": "en", "nuts": "PT", "why": "region filter", "want": [{"country": "PRT"}], "within": 1}
+  {"q": "hospital", "lang": "en", "nuts": "PT", "why": "region filter", "want": [{"country": "PRT"}], "within": 1},
+  {"q": "fuglsang", "lang": "en", "want": [{"type": "politician", "title": "fuglsang"}], "within": 1},
+  {"q": "roberta metsola", "lang": "en", "want": [{"type": "politician", "title": "metsola"}], "within": 1},
+  {"q": "animal welfare", "lang": "en", "want": [{"type": "debate", "title": "animal welfare"}], "within": 5},
+  {"q": "bem-estar dos animais", "lang": "pt", "want": [{"type": "debate", "title": "animais"}], "within": 10},
+  {"q": "carbon border adjustment mechanism", "lang": "en", "why": "the votes have the name, the procedure's title does not", "want": [{"type": "procedure"}], "within": 5},
+  {"q": "2025/0419(COD)", "lang": "en", "want": [{"type": "procedure", "id": "2025-0419"}], "within": 1},
+  {"q": "gang violence sweden", "lang": "en", "want": [{"type": "debate", "title": "gang violence"}], "within": 2},
+  {"q": "dyr er følende væsener", "lang": "da", "why": "said in a speech, in Danish", "want": [{"type": "debate", "title": "animal|dyr"}], "within": 3}
 ]
