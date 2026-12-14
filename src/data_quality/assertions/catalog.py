@@ -256,6 +256,16 @@ def min_coverage(min_ratio: float, label: str) -> Evaluator:
     return _ev
 
 
+def at_most_share(limit: float, label: str) -> Evaluator:
+    """``max_ratio`` for small limits, with row['detail'] as the example."""
+    def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
+        total, hits = int(row.get("total") or 0), int(row.get("hits") or 0)
+        share = hits / total if total else 0.0
+        example = f": {row['detail']}" if hits and row.get("detail") else ""
+        return share <= limit, f"{hits} of {total} {label} ({share:.2%}, max {limit:.1%}){example}"
+    return _ev
+
+
 def zero_with_detail(label: str = "stale") -> Evaluator:
     """OK when row['violations'] == 0; surfaces row['detail'] when not."""
     def _ev(row: Mapping[str, Any]) -> tuple[bool, str]:
@@ -752,23 +762,27 @@ ASSERTIONS: list[Assertion] = [
         "France's register states, 85 had one. event-schemas 0.37.1 leaves the flags unknown. "
         "Non-zero: a store built with an older one, or a path around contract_red_flags.",
     ),
+    # ---- One company is one company (src/data_quality/company_identity.py) ---
     Assertion(
-        "grain.one_company_a_node", GRAIN,
-        "A French company's VAT number and register number are the same company's",
-        WARN, "cypher",
-        # A French VAT number is FR, a key, and the register number; the key
-        # tells another company's number from a mistyped one (38 of those).
-        "MATCH (c:Company) WHERE c.country = 'FRA' AND c.registered_as IS NOT NULL "
-        "AND c.vat =~ 'FR[0-9]{11}' "
-        "WITH c, left(replace(replace(c.registered_as, ' ', ''), '.', ''), 9) AS number, "
-        "right(c.vat, 9) AS in_vat, toInteger(substring(c.vat, 2, 2)) AS key "
-        "WHERE number <> in_vat AND (12 + 3 * (toInteger(in_vat) % 97)) % 97 = key "
-        "RETURN count(c) AS violations, collect(c.name)[0] AS detail",
-        zero_with_detail("nodes that hold two companies"),
-        "13 on 2026-12-13, with 96 contracts: Amarante, the security firm that trains EU staff, "
-        "and a dissolved Amarante near Lille. A TED supplier is matched by name and country to "
-        "the company with the LEI even where its VAT number is another's, and that number is "
-        "then written on the node. Found because someone was in office at a company struck off.",
+        "consistency.same_as_class_is_one_company", CONSISTENCY,
+        "SAME_AS classes hold one company: official numbers agree (at most 1 in 200 not)",
+        WARN, "consistency", "SameAsClasses",
+        at_most_share(0.005, "SAME_AS classes holding two companies"),
+        "Every page reads a class as one company. On 2026-12-14 836 of the 24,652 classes that "
+        "could be checked held two. The links are made pair by pair, and the two ends "
+        "rarely have a number each: A is like B, B like C, and nobody compares A with C. "
+        "The consolidator must not join two classes whose numbers contradict each other.",
+    ),
+    Assertion(
+        "consistency.company_node_is_one_company", CONSISTENCY,
+        "A company's VAT number and its LEI are the same company's (at most 1 in 200 not)",
+        WARN, "consistency", "CompanyNodes",
+        at_most_share(0.005, "records holding two companies"),
+        "Amarante, the security firm that trains EU staff, and a dissolved Amarante near Lille "
+        "shared a record (found 2026-12-13 because someone was in office at a company struck "
+        "off). TED suppliers were attached by name to a company already there, and their VAT "
+        "number written on it: 449 of 7,165 on 2026-12-14, 1 in 16. A loader attaches by "
+        "official number only; a link by name is a SAME_AS, which can be taken back.",
     ),
     Assertion(
         "golden.boards_everyone_knows", GOLDEN,
