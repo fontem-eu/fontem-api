@@ -14,7 +14,7 @@ every member state its own budget.
 WHAT EACH SHARD LISTS
 ---------------------
 The most important pages of each kind in that country, picked nightly by
-the search-rank job into ``search.sitemap_entry`` (src/data/sitemap_lists.py
+the rank job into ``search.sitemap_entry`` (src/data/sitemap_lists.py
 says how and why). Companies also always include every actively listed
 company, read from the graph as before. Until the first nightly run after
 a deploy has built the lists, authorities fall back to the graph's top

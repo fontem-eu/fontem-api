@@ -58,7 +58,7 @@ ENOUGH = 10
 TRANSLATED, ALIAS, BODY = 0.97, 0.95, 0.5
 
 #: Relationships that say something about an entity's place in the world
-#: (search_rank.RANK_TYPES has the reasons). Two kinds read fewer.
+#: (entity_ranks.RANK_TYPES). Two kinds read fewer.
 _LINKS = ("AWARDED_TO", "AWARDED", "BID_ON", "LISTED_AS", "SUBSIDIARY_OF", "REPORTED",
           "FILED_BY", "SANCTIONED", "HAS_WIKI", "OWNS", "DIRECTS", "DIRECTOR_OF")
 

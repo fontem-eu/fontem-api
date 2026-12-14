@@ -1,18 +1,15 @@
 """Which entity pages the sitemaps advertise, precomputed nightly.
 
 The entity sitemap shards name the most important pages of each kind in
-each country. Choosing them is a scan of search.entity_lex (9M rows, no
-index on country), 2–12 s per shard — too much to pay per request across
-~160 shards on the shared Postgres. So the nightly search-rank job
-(src/etl/search_rank.py) picks them all in one pass (~30 s on prod,
-2026-10-29) into ``search.sitemap_entry``, and the shard endpoints read
-that small table.
+each country: too much to work out per request across ~160 shards. So the
+nightly rank job (src/etl/entity_ranks.py) picks them all into
+``search.sitemap_entry``, and the shard endpoints read that small table.
 
 "Most important" is the rank job's own score: ``importance`` (breadth of
-relationships, summed over a SAME_AS cluster) for companies, public
-bodies and cohesion grants, one record per cluster — the member a search
-result would show; value for contracts, which the graph cannot rank
-(two edges each). Lobbyists are listed whole: 19k, under one file.
+relationships, summed over a SAME_AS cluster) for companies, public bodies
+and cohesion grants, one record per cluster; value for contracts, which the
+graph cannot rank (two edges each), read from the graph a page of the
+country's buyers at a time. Lobbyists are listed whole, under one file.
 """
 from __future__ import annotations
 
@@ -20,6 +17,9 @@ import json
 import os
 
 import psycopg
+from neo4j import READ_ACCESS
+
+from src.data.graph._value_quality import canonical_predicate, trusted_value
 
 #: EU-27 + EEA + CH + GB, alpha-3. The set the platform covers. Kept in
 #: step with ENTITY_COUNTRIES in fontem-community-api's sitemap index.
@@ -58,7 +58,7 @@ INSERT INTO search.sitemap_entry (entity_type, country, pos, entity_id)
 WITH picked AS (
   SELECT DISTINCT ON (entity_type, coalesce(cluster_id, entity_id))
          entity_type, entity_id, country, importance
-  FROM search.entity_lex
+  FROM search.entity_rank
   WHERE entity_type IN ('company', 'authority', 'eu_cohesion')
     AND country = ANY(%(countries)s) AND importance > 0
   ORDER BY entity_type, coalesce(cluster_id, entity_id), member_importance DESC, entity_id
@@ -67,31 +67,47 @@ WITH picked AS (
          row_number() OVER (PARTITION BY entity_type, country
                             ORDER BY importance DESC, entity_id) AS pos
   FROM picked
-), contracts AS (
-  SELECT 'contract'::text AS entity_type, country, entity_id,
-         row_number() OVER (PARTITION BY country ORDER BY value_eur DESC, entity_id) AS pos
-  FROM search.entity_lex
-  WHERE entity_type = 'contract' AND country = ANY(%(countries)s)
-    AND value_eur IS NOT NULL
-    -- An OJ S reference ("2017/S 153-317645") names the same notice as its
-    -- publication number ("317645-2017"), and on prod all but 12 of them
-    -- have a twin stored under that number, ranked here in its own right.
-    -- Listing both would name one page twice.
-    AND strpos(entity_id, '/') = 0
 ), lobbyists AS (
   SELECT entity_type, ''::text AS country, entity_id,
          row_number() OVER (ORDER BY importance DESC, entity_id) AS pos
-  FROM search.entity_lex
+  FROM search.entity_rank
   WHERE entity_type = %(lobbying)s
 )
 SELECT entity_type, country, pos, entity_id FROM ranked
  WHERE pos <= (%(limits)s::jsonb ->> entity_type)::int
 UNION ALL
-SELECT entity_type, country, pos, entity_id FROM contracts
- WHERE pos <= (%(limits)s::jsonb ->> 'contract')::int
-UNION ALL
 SELECT entity_type, country, pos, entity_id FROM lobbyists
 """
+
+_BUYERS = "MATCH (a:Authority) WHERE a.country = $code RETURN a.authority_id AS id ORDER BY id"
+
+#: The most valuable contracts of one page of buyers, by the id their page is
+#: reached by. An OJ S reference ("2017/S 153-317645") names the same notice as
+#: its publication number, under which all but a handful have a twin ranked in
+#: its own right: listing both would name one page twice.
+_LARGEST = f"""
+UNWIND $ids AS id
+MATCH (a:Authority {{authority_id: id}})-[:AWARDED]->(ct:Contract)
+WHERE {canonical_predicate('ct')}
+WITH DISTINCT ct, {trusted_value('ct')} AS eur
+WITH coalesce(ct.ted_notice_id, ct.contract_key) AS id, eur
+WHERE eur > 0 AND id IS NOT NULL AND NOT id CONTAINS '/'
+RETURN id, eur ORDER BY eur DESC, id LIMIT $limit
+"""
+#: Buyers per graph transaction, as src/etl/country_contracts.py reads them.
+_BUYERS_PAGE = 300
+
+
+def largest_contracts(driver, code: str, limit: int) -> list[str]:
+    """The ids of the ``limit`` most valuable contracts ``code``'s buyers awarded."""
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        buyers = [r["id"] for r in session.run(_BUYERS, code=code) if r["id"]]
+        best: dict[str, float] = {}
+        for start in range(0, len(buyers), _BUYERS_PAGE):
+            rows = session.run(_LARGEST, ids=buyers[start:start + _BUYERS_PAGE], limit=limit)
+            best.update((r["id"], r["eur"]) for r in rows)
+            best = dict(sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))[:limit])
+    return list(best)
 
 
 def dsn() -> str | None:
@@ -103,12 +119,16 @@ def dsn() -> str | None:
                .replace("postgresql+psycopg://", "postgresql://"))
 
 
-def rebuild(conn: psycopg.Connection) -> dict[str, int]:
+def rebuild(conn: psycopg.Connection, driver) -> dict[str, int]:
     """Replace the lists in one transaction; returns rows per entity type.
 
-    DELETE rather than TRUNCATE: a shard read during the ~30 s rebuild
-    sees yesterday's list instead of waiting on an exclusive lock.
+    The contracts are read from the graph first, so the transaction is short.
+    DELETE rather than TRUNCATE: a shard read meanwhile sees yesterday's list
+    instead of waiting on an exclusive lock.
     """
+    contracts = [("contract", code, pos, entity_id) for code in COUNTRIES
+                 for pos, entity_id in enumerate(
+                     largest_contracts(driver, code, PER_COUNTRY["contract"]), 1)]
     with conn.cursor() as cur:
         cur.execute(DDL)
         cur.execute("DELETE FROM search.sitemap_entry")
@@ -117,6 +137,10 @@ def rebuild(conn: psycopg.Connection) -> dict[str, int]:
             "limits": json.dumps(PER_COUNTRY),
             "lobbying": LOBBYING,
         })
+        with cur.copy("COPY search.sitemap_entry (entity_type, country, pos, entity_id)"
+                      " FROM STDIN") as copy:
+            for row in contracts:
+                copy.write_row(row)
         cur.execute("SELECT entity_type, count(*) FROM search.sitemap_entry GROUP BY 1")
         return dict(cur.fetchall())
 

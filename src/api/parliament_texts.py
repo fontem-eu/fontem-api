@@ -50,18 +50,9 @@ def report_url(report_id: str | None, lang: str | None) -> str | None:
     return REPORT_PAGE.format(report=report_id, lang=(lang or "en").upper()) if report_id else None
 
 
-def search_url(result: dict[str, Any], lang: str | None) -> str | None:
-    """Where the Parliament publishes a search result of these kinds: a
-    member's page, a debate's verbatim report, a procedure's file. None for
-    another kind, or one it has no page for."""
-    meta = result.get("meta") or {}
-    if result["type"] == "politician" and meta.get("is_member"):
-        return MEMBER_PAGE.format(lang=lang or "en", person_id=result["id"])
-    if result["type"] == "debate":
-        return report_url(meta.get("report_id"), lang)
-    if result["type"] == "procedure" and meta.get("label"):
-        return PROCEDURE_PAGE.format(lang="fr" if lang == "fr" else "en", label=meta["label"])
-    return None
+def procedure_url(label: str, lang: str | None) -> str:
+    """A legislative procedure's file at the Parliament's observatory."""
+    return PROCEDURE_PAGE.format(lang="fr" if lang == "fr" else "en", label=label)
 
 
 def laws_of(procedures: list[dict], lang: str | None) -> list[dict]:

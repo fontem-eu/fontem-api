@@ -27,6 +27,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.api import graph_schema
+from src.search.graph import index_statements
 from src.api.routers import contracts
 from src.api.routers.contracts import _fulltext_query
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
@@ -266,4 +267,4 @@ def test_one_refused_statement_does_not_skip_the_rest():
 
     ran = graph_schema.ensure_indexes(Neo4j())
     assert first not in ran
-    assert ran == list(graph_schema._STATEMENTS[1:])  # noqa: SLF001
+    assert ran == [*graph_schema._STATEMENTS[1:], *index_statements()]  # noqa: SLF001

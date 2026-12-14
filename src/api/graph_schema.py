@@ -15,8 +15,6 @@ degrades on its own if the index is genuinely absent.
 """
 from __future__ import annotations
 
-import os
-
 from loguru import logger
 
 from src.search.graph import index_statements
@@ -128,18 +126,6 @@ _STATEMENTS = (
 )
 
 
-#: Which engine answers /search/results: "stores" asks every store
-#: (src/search), anything else the Postgres copy. Set per environment by the
-#: chart (search.engine), because the chart renders from main everywhere: a
-#: merge must not change production's search, nor build its indexes there.
-SEARCH_ENGINE_ENV = "SEARCH_ENGINE"
-
-
-def searches_stores() -> bool:
-    """Whether this environment's search asks the stores themselves."""
-    return os.environ.get(SEARCH_ENGINE_ENV, "").strip().lower() == "stores"
-
-
 def ensure_indexes(neo4j) -> list[str]:
     """Create any missing index. Returns the statements that ran.
 
@@ -156,7 +142,7 @@ def ensure_indexes(neo4j) -> list[str]:
         logger.warning("could not ensure graph indexes: {}", exc)
         return ran
     with session_cm as session:
-        for statement in (*_STATEMENTS, *(index_statements() if searches_stores() else ())):
+        for statement in (*_STATEMENTS, *index_statements()):
             try:
                 session.run(statement)
                 ran.append(statement)

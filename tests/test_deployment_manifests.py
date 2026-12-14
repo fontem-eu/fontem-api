@@ -75,20 +75,6 @@ def test_job_hooks_disable_the_mesh_sidecar():
         )
 
 
-def test_the_search_migration_carries_every_column_the_sink_writes():
-    """The sink INSERTs name_lex_i18n and parts; a hook that does not add
-    them turns every batch into a dead letter on a fresh database."""
-    hook = (_TEMPLATES / "search-migrate-job.yaml").read_text(encoding="utf-8")
-    for column in ("name_lex_i18n tsvector", "parts jsonb"):
-        assert f"ADD COLUMN IF NOT EXISTS {column}" in hook, \
-            f"search-migrate does not add {column}"
-    # ...and a register's contract with no vector (words only): a NOT NULL
-    # left in place fails that insert, and the sink skips its events.
-    for column in ("embedding", "encoder_id"):
-        assert f"ALTER COLUMN {column} DROP NOT NULL" in hook, \
-            f"search-migrate leaves {column} NOT NULL"
-
-
 #: Registries a Pod may pull from: our own, and the Nexus pull-through
 #: mirrors. Everything else runs only while its layers happen to be cached
 #: on the node -- which is how minio went ImagePullBackOff in fontem-shared

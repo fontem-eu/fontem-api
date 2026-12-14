@@ -20,32 +20,31 @@ from the contract's ``is_no_call`` flag, which is missing on France's
 ``framework`` is the part of the money that is framework agreements: what may
 be bought under one, not what was.
 
-Run by the rank job (src/etl/search_rank.py), after the figures: the
+Run by the rank job (src/etl/entity_ranks.py), after the figures: the
 largest buyers are read from ``search.entity_figures``. The largest
 suppliers are companies of any country, by the contracts won from this
 country's buyers; every member of a winning group counts as having won it.
 
 Usage (alone; the rank job runs it every night):
-    python -m src.etl.search_rank --countries-only
+    python -m src.etl.entity_ranks --only countries
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 
 import psycopg
-from neo4j import GraphDatabase, READ_ACCESS
+from neo4j import READ_ACCESS
 
 from src.data.graph._value_quality import (
     canonical_count, canonical_predicate, trusted_value, trusted_value_sum,
 )
 from src.data.sitemap_lists import COUNTRIES
-from src.etl.search_store import now_iso, set_state
+from src.etl.rank_store import now_iso, set_state
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +134,7 @@ _TOP_BUYERS = """
 WITH one AS (
   SELECT DISTINCT ON (coalesce(l.cluster_id, l.entity_id))
          l.entity_id, f.contracts, f.value_eur
-    FROM search.entity_lex l
+    FROM search.entity_rank l
     JOIN search.entity_figures f USING (entity_type, entity_id)
    WHERE l.entity_type = 'authority' AND l.country = %(code)s
    ORDER BY coalesce(l.cluster_id, l.entity_id), l.member_importance DESC, l.entity_id
@@ -147,12 +146,12 @@ SELECT entity_id, contracts, value_eur FROM one
 #: Every record of the identities these companies belong to.
 _CLUSTERS = """
 WITH asked AS (
-  SELECT entity_id, cluster_id FROM search.entity_lex
+  SELECT entity_id, cluster_id FROM search.entity_rank
    WHERE entity_type = 'company' AND entity_id = ANY(%(ids)s)
 )
 SELECT a.entity_id, coalesce(l.entity_id, a.entity_id), coalesce(a.cluster_id, a.entity_id)
   FROM asked a
-  LEFT JOIN search.entity_lex l
+  LEFT JOIN search.entity_rank l
     ON l.entity_type = 'company' AND l.cluster_id = a.cluster_id
 """
 
@@ -280,7 +279,7 @@ def profile(conn: psycopg.Connection, driver, code: str) -> dict | None:
 
 def rebuild(conn: psycopg.Connection, driver, codes: tuple[str, ...] = COUNTRIES) -> dict:
     """Every country's profile, each committed as it is done. Returns the
-    state ``lex_state['country_contracts']`` records."""
+    state ``job_state['country_contracts']`` records."""
     started = time.monotonic()
     conn.execute(DDL)
     conn.commit()
@@ -307,17 +306,9 @@ def rebuild(conn: psycopg.Connection, driver, codes: tuple[str, ...] = COUNTRIES
     return state
 
 
-def countries(dsn: str) -> dict:
+def countries(conn: psycopg.Connection, driver) -> dict:
     """The step as the rank job runs it."""
-    driver = GraphDatabase.driver(
-        os.environ["NEO4J_URI"],
-        auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
-    )
-    try:
-        with psycopg.connect(dsn) as conn:
-            return rebuild(conn, driver)
-    finally:
-        driver.close()
+    return rebuild(conn, driver)
 
 
 def countries_summary(state: dict) -> str:

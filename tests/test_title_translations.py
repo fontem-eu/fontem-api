@@ -10,7 +10,6 @@ original beside it, so a reader can always see what the source published.
 from unittest.mock import MagicMock
 
 from src.api.lang import title_original_expr
-from src.api.routers.search import _localise_titles
 from src.data.graph.graph_contract_source import GraphContractSource
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
@@ -228,38 +227,3 @@ def _results():
         {"type": "contract", "id": "n2", "title": "Untranslated"},
         {"type": "authority", "id": "a1", "title": "Ředitelství silnic a dálnic"},
     ]
-
-
-def test_search_cards_show_translations_and_keep_the_original():
-    source = MagicMock()
-    source.get_title_translations.return_value = {
-        "notices": {"n1": {"title": "Klatovy bypass", "original": "Obchvat Klatov"}},
-        "cohesion": {"Q1": {"title": "Ausbau des Hafens", "original": "Upgrading of the port"}},
-        "authorities": {"a1": {"title": "Straßen- und Autobahndirektion",
-                               "original": "Ředitelství silnic a dálnic"}}}
-    results = _results()
-    _localise_titles(results, "de", source)
-    assert [r["title"] for r in results] == [
-        "Klatovy bypass", "Ausbau des Hafens", "Skanska", "Untranslated",
-        "Straßen- und Autobahndirektion"]
-    assert results[0]["title_original"] == "Obchvat Klatov"
-    assert results[4]["title_original"] == "Ředitelství silnic a dálnic"
-    assert "title_original" not in results[2] and "title_original" not in results[3]
-    assert source.get_title_translations.call_args.kwargs == {
-        "notice_ids": ["n1", "n2"], "cohesion_ids": ["Q1"], "authority_ids": ["a1"]}
-
-
-def test_search_without_a_language_looks_nothing_up():
-    source = MagicMock()
-    results = _results()
-    _localise_titles(results, None, source)
-    source.get_title_translations.assert_not_called()
-    assert results == _results()
-
-
-def test_search_keeps_its_results_when_the_lookup_fails():
-    source = MagicMock()
-    source.get_title_translations.side_effect = RuntimeError("neo4j down")
-    results = _results()
-    _localise_titles(results, "de", source)
-    assert results == _results()
