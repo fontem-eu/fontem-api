@@ -103,6 +103,15 @@ def test_a_politician_has_their_affiliation_and_its_history(client):
                               "final_votes": {"for": 812, "against": 301, "abstention": 0}}
 
 
+def test_a_former_member_has_the_role_they_came_back_with(client):
+    client.source.politician = lambda _id: {
+        "person": VIRKKUNEN, "speeches": 156, "debates": 125,
+        "role_since": "Executive Vice-President of the Commission"}
+    body = client.get("/politicians/124726").json()["politician"]
+    assert body["role"] == "Executive Vice-President of the Commission"
+    assert body["in_office"] is False
+
+
 def test_a_commissioner_has_a_role_and_no_member_page():
     person = politician_view({"person_id": "101463", "name": "Johannes Hahn", "is_member": False,
                               "role": "Member of the Commission"}, "pt")

@@ -38,7 +38,8 @@ def politician(person_id: PersonId, lang: Lang = None, *,
         raise HTTPException(status_code=404, detail="no such politician")
     person = found["person"]
     return {
-        "politician": texts.politician_view(person, safe_lang(lang)),
+        "politician": texts.politician_view(
+            {**person, "role": person.get("role") or found.get("role_since")}, safe_lang(lang)),
         "counts": {
             "speeches": found["speeches"], "debates": found["debates"],
             "final_votes": {side: person.get(f"final_votes_{side}") or 0

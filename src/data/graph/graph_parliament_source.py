@@ -26,7 +26,14 @@ MATCH (p:Politician {person_id: $id}) WHERE p._stub IS NULL
 RETURN properties(p) AS person,
   COUNT { (p)<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair' } AS speeches,
   COUNT { MATCH (p)<-[:SPOKEN_BY]-(s:Speech)-[:MADE_IN]->(d:Debate)
-          WHERE s.kind <> 'chair' AND d.kind = $debate RETURN DISTINCT d } AS debates
+          WHERE s.kind <> 'chair' AND d.kind = $debate RETURN DISTINCT d } AS debates,
+  // What a former member came back as: a commissioner, the head of a bank.
+  COLLECT { MATCH (p)<-[:SPOKEN_BY]-(s:Speech)
+            WHERE last(p.mandate_ends) <> '' AND s.speaker_role IS NOT NULL
+              AND s.speaker_group IS NULL AND s.sitting_date > last(p.mandate_ends)
+              AND s.sitting_date > coalesce(last(p.group_ends), '')
+            RETURN s.speaker_role ORDER BY s.sitting_date DESC, s.position DESC LIMIT 1
+          }[0] AS role_since
 """
 _PERSON_SPEECHES = """
 MATCH (p:Politician {person_id: $id})<-[:SPOKEN_BY]-(s:Speech) WHERE s.kind <> 'chair'
