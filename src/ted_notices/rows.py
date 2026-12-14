@@ -39,8 +39,8 @@ LEGACY_STAGES = {
     "7": "award", "J": "award", "R": "award", "E": "award",
     "K": "modification", "V": "direct_award", "1": "correction", "2": "correction"}
 
-_OJ_REFERENCE = re.compile(r"^(\d{4})/S\s+\d+-(\d+)$")
-_PUBLICATION = re.compile(r"^0*(\d+-\d{4})$")
+_OJ_REFERENCE = re.compile(r"^(\d{4})/S \d{1,3}-(\d{1,8})$")
+_PUBLICATION = re.compile(r"^\d{1,8}-\d{4}$")
 _VERSIONED_ID = re.compile(r"^([0-9a-f-]{36})-\d+$")
 _GERMAN = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "ae", "Ö": "oe", "Ü": "ue",
                          "ß": "ss"})
@@ -79,11 +79,11 @@ def clean_name(value: str | None) -> str | None:
 def plain_reference(value: str | None) -> str | None:
     """A notice named in any of TED's ways, in one: "2019/S 200-484950" and
     "00484950-2019" are 484950-2019; a notice id loses its version."""
-    value = (value or "").strip()
+    value = " ".join((value or "").split())
     if match := _OJ_REFERENCE.match(value):
         value = f"{match[2]}-{match[1]}"
-    if match := _PUBLICATION.match(value):
-        return match[1]
+    if _PUBLICATION.match(value):
+        return value.lstrip("0")
     if match := _VERSIONED_ID.match(value):
         return match[1]
     return value or None

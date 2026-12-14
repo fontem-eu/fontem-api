@@ -93,7 +93,8 @@ def test_names_are_cleaned_as_the_graph_cleans_them(name, cleaned):
 
 
 @pytest.mark.parametrize("said, plain", [
-    ("2019/S 200-484950", "484950-2019"), ("00047807-2023", "47807-2023"),
+    ("2019/S 200-484950", "484950-2019"), ("2023/S  017-047807 ", "47807-2023"),
+    ("00047807-2023", "47807-2023"),
     ("047807-2023", "47807-2023"),
     ("1d8cdcd0-ae3a-4cd9-8726-eed5622dd966-01", "1d8cdcd0-ae3a-4cd9-8726-eed5622dd966"),
     ("CrossBorderLaw", "CrossBorderLaw"), ("", None), (None, None)])
