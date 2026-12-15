@@ -153,6 +153,11 @@ spec:
             - name: STATS_DATABASE_URL
               value: "postgresql://{{ .Values.fontemStats.user }}:$(STATS_POSTGRES_PASSWORD)@{{ .Values.fontemStats.host }}:5432/{{ .Values.fontemStats.database }}"
             {{- end }}
+            # LaBSE embeddings for the catalogue search (src/catalogue_search):
+            # the same service and model as the community API's ask router.
+            # Without it the search goes by words and EuroVoc alone.
+            - name: LINGUISTICS_URL
+              value: {{ .Values.linguisticsUrl | default "http://fontem-linguistics.linguistics-service.svc.cluster.local:8080" | quote }}
             # Events store — read-only, powers the ETL-runs + per-source
             # pipeline-health DQ endpoints (EtlRunsSource). Independent of
             # fontemStats, so wired unconditionally from the same secret the
