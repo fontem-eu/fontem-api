@@ -177,12 +177,7 @@ class CatalogueIndex:
         for entry in self.entries:
             hit = Scored(entry)
             for key, weight in wanted.items():
-                padded = f" {key} "
-                field_weight = max(
-                    FIELDS["title"] if padded in entry.title_words else 0.0,
-                    FIELDS["text"] if padded in entry.text_words else 0.0,
-                    FIELDS["breakdown"] if any(padded in v for v in entry.value_words.values())
-                    else 0.0)
+                field_weight = _field_weight(entry, f" {key} ")
                 if field_weight:
                     gain = weight * field_weight * idf[key]
                     hit.lexical += gain
@@ -214,6 +209,17 @@ class CatalogueIndex:
         fused = _fuse(scored)
         results = [_result(hit, wanted, expansion) for hit in fused[:limit]]
         return {"query": query, "about": expansion.named, "results": results}
+
+
+def _field_weight(entry: Entry, padded: str) -> float:
+    """Where in an entry a phrase is found, by the weight of the best place."""
+    if padded in entry.title_words:
+        return FIELDS["title"]
+    if padded in entry.text_words:
+        return FIELDS["text"]
+    if any(padded in v for v in entry.value_words.values()):
+        return FIELDS["breakdown"]
+    return 0.0
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

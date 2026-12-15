@@ -119,29 +119,27 @@ class Thesaurus:
                     used[start:start + size] = [True] * size
         return list(dict.fromkeys(found))
 
+    def _reach(self, cid: str) -> list[tuple[str, float]]:
+        """A named concept and the ones its links lead to, each with its weight."""
+        reached = [(cid, WEIGHTS["self"])]
+        for narrower in self._links(cid, "nt"):
+            reached.append((narrower, WEIGHTS["nt"]))
+            reached += [(deeper, WEIGHTS["nt2"]) for deeper in self._links(narrower, "nt")]
+        for related in self._links(cid, "rt"):
+            reached.append((related, WEIGHTS["rt"]))
+            reached += [(narrower, WEIGHTS["rt_nt"]) for narrower in self._links(related, "nt")]
+        reached += [(broader, WEIGHTS["bt"]) for broader in self._links(cid, "bt")]
+        return reached
+
     def expand(self, text: str) -> Expansion:
         """The concepts a text names, their narrower, related and broader
         concepts, and the English phrases to look for, each with its weight."""
         out = Expansion()
         weights: dict[str, float] = {}
-
-        def take(cid: str, weight: float) -> None:
-            if weights.get(cid, 0.0) < weight:
-                weights[cid] = weight
-
         for cid in self.named_in(text):
             out.named += self.english(cid)[:1]
-            take(cid, WEIGHTS["self"])
-            for narrower in self._links(cid, "nt"):
-                take(narrower, WEIGHTS["nt"])
-                for deeper in self._links(narrower, "nt"):
-                    take(deeper, WEIGHTS["nt2"])
-            for related in self._links(cid, "rt"):
-                take(related, WEIGHTS["rt"])
-                for narrower in self._links(related, "nt"):
-                    take(narrower, WEIGHTS["rt_nt"])
-            for broader in self._links(cid, "bt"):
-                take(broader, WEIGHTS["bt"])
+            for reached, weight in self._reach(cid):
+                weights[reached] = max(weights.get(reached, 0.0), weight)
         for cid, weight in weights.items():
             for label in self.english(cid):
                 key = phrase(label)
