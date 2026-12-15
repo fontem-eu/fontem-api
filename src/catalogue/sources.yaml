@@ -202,6 +202,9 @@ not_sources:
   # Every fact of the ESEF reports, in the stats store: the same source as
   # load_eu_listings (eu-esef), whose entry lists its CronJob.
   - load_esef_facts
+  # What TED notices say of each company, onto the graph: the same source as
+  # load_ted_notices (eu-ted-notices), whose entry lists its CronJob.
+  - load_ted_company_profiles
 
 sources:
   # ---- EU-wide and worldwide, not (yet) loaded -----------------------------

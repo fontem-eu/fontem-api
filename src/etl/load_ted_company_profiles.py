@@ -36,10 +36,46 @@ from fontem_event_schemas import builders
 from fontem_events import EventLog
 from neo4j import GraphDatabase
 
+from src.etl.data_description import DataDescription
 from src.etl.dry_run_log import DryRunEventLog
 from src.ted_notices import profiles
 
 logger = logging.getLogger(__name__)
+
+DESCRIPTION = DataDescription(
+    producer="load_ted_company_profiles",  # a literal: the registry reads it without importing
+    label="What tender notices say of a company",
+    theme="procurement",
+    summary=(
+        "For each company that won a contract in TED: every postcode, town and region its "
+        "notices give, its websites, its size, whether it is listed, and its owners' "
+        "nationalities."
+    ),
+    entities=("Company",),
+    coverage=(
+        "Companies that won a TED contract since 2011, as the notices describe them: a firm's "
+        "branches give their own addresses, so a company has places, not one place. Tenderers "
+        "that never won are not covered yet. A sole trader's websites and e-mail domains are "
+        "left out."
+    ),
+    upstream="TED notices kept whole (load_ted_notices)",
+    update_freq="daily",
+    answers=(
+        "Where does a supplier that gives no number in its notices work?",
+        "Is this supplier the registered company of that name, or a namesake elsewhere?",
+    ),
+    use=(
+        "A supplier known by its name alone is linked to a registered company only where "
+        "their places agree; far apart, the link waits for review."
+    ),
+    references=({
+        "publisher": "Publications Office of the European Union",
+        "name": "TED – Tenders Electronic Daily: the organisations its notices name",
+        "url": "https://ted.europa.eu/en/",
+        "licence_url": "https://ted.europa.eu/en/legal-notice#copyright",
+        "licence": "Reusable under Commission Decision 2011/833/EU",
+    },),
+)
 
 PRODUCER = "load_ted_company_profiles"
 IRI = "http://data.fontem.eu/id/Company/{}"
@@ -113,6 +149,12 @@ def _pages(records: set[str], size: int = 5000):
         yield ordered[start:start + size]
 
 
+def _graph():
+    uri = os.environ.get("NEO4J_URI", "bolt://neo4j:7687")
+    auth = (os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", ""))
+    return GraphDatabase.driver(uri, auth=auth)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -129,10 +171,8 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     dsn = os.environ["STATS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
-    driver = GraphDatabase.driver(
-        os.environ.get("NEO4J_URI", "bolt://neo4j:7687"),
-        auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", "")))
-    log = DryRunEventLog() if args.dry_run else EventLog.from_env()
+    driver = _graph()
+    log = EventLog.from_env() if not args.dry_run else DryRunEventLog()
     try:
         with psycopg.connect(dsn, autocommit=True) as conn:
             profiles.ensure_schema(conn)
