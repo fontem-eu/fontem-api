@@ -1,0 +1,25 @@
+{{- if .Values.tedCompanyProfiles.enabled }}
+{{- /*
+src/etl/load_ted_company_profiles.py: what TED notices say of each company
+record (places, websites, size, owners' nationalities) onto the graph, as
+UpsertCompany. Daily, after etl-ted-notices (07:30), over the notices
+published in the last week. The first run over every notice since 2011 is a
+Job by hand (--all --pause 2): each UpsertCompany has the consolidator look
+at the record again.
+*/}}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-ted-company-profiles"
+      "schedule"         .Values.tedCompanyProfiles.schedule
+      "suspend"          (.Values.tedCompanyProfiles.suspended | default false)
+      "module"           "src.etl.load_ted_company_profiles"
+      "args"             .Values.tedCompanyProfiles.args
+      "deadlineSeconds"  .Values.tedCompanyProfiles.deadlineSeconds
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "256Mi"
+      "memLimit"         "1Gi"
+      "extraEnv"         $statsEnv
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

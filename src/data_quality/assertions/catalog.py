@@ -442,6 +442,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     # succeeds, so this watches the job; stats.inpi_accounts_recent the data.
     "etl-inpi-accounts": 912,
     "etl-ted-notices": 30,            # daily
+    "etl-ted-company-profiles": 30,   # daily
     # Weekly (Mondays) national contract registers: Portugal's BASE and
     # France's DECP; a day of slack.
     "etl-base-pt": 192,
