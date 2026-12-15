@@ -161,7 +161,7 @@ def _host(value: str | None) -> str | None:
     if not text:
         return None
     try:
-        host = urlsplit(text if "//" in text else "http://" + text).hostname or ""
+        host = urlsplit(text if "//" in text else "//" + text).hostname or ""
     except ValueError:
         return None
     host = host.removeprefix("www.")
@@ -201,12 +201,8 @@ def _latest(rows: list[dict], key: str) -> Any:
     return max(stated, key=lambda r: r["published"] or date.min)[key] if stated else None
 
 
-def profile(rows: Iterable[dict]) -> dict[str, Any]:
-    """A record's profile from its parties' rows (postcode, town, nuts,
-    website, email_domain, size, listed, natural_person, owner_countries,
-    published). A natural person's websites and e-mail domains are left
-    out: they can name the person."""
-    rows = list(rows)
+def _tallies(rows: list[dict]) -> dict[str, _Tally]:
+    """The lists of a profile, counted over the rows."""
     tallies = {k: _Tally() for k in ("postcodes", "towns", "nuts", "websites", "domains", "owners")}
     for r in rows:
         when = r["published"]
@@ -219,8 +215,25 @@ def profile(rows: Iterable[dict]) -> dict[str, Any]:
         tallies["domains"].add(_domain(r["email_domain"]), when)
         for country in r["owner_countries"] or ():
             tallies["owners"].add(country if _COUNTRY.match(country or "") else None, when)
+    return tallies
+
+
+def _natural_person(rows: list[dict]) -> bool | None:
+    """True once a notice says so; False when notices say only that it is not."""
     said = {r["natural_person"] for r in rows} - {None}
-    person = True if True in said else (False if said else None)
+    if True in said:
+        return True
+    return False if said else None
+
+
+def profile(rows: Iterable[dict]) -> dict[str, Any]:
+    """A record's profile from its parties' rows (postcode, town, nuts,
+    website, email_domain, size, listed, natural_person, owner_countries,
+    published). A natural person's websites and e-mail domains are left
+    out: they can name the person."""
+    rows = list(rows)
+    tallies = _tallies(rows)
+    person = _natural_person(rows)
     return {
         "notice_postal_codes": tallies["postcodes"].top(MAX_PLACES),
         "notice_cities": tallies["towns"].top(MAX_PLACES),
