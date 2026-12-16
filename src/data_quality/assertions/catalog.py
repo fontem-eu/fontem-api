@@ -1435,11 +1435,12 @@ ASSERTIONS: list[Assertion] = [
         "stats.infofin_units_have_a_file", STATS,
         "Every unit of regulated information names its file", WARN, "stats",
         _stats_guarded(_INFOFIN_UNIT, ("violations", "total"),
-                       "SELECT count(*) FILTER (WHERE file IS NULL OR title IS NULL "
-                       "OR type_code IS NULL) AS violations, count(*) AS total FROM infofin.unit"),
-        zero_violations("units without a file, title or type", total_key="total"),
-        "DILA's metadata requires the file, title and primary type of every unit; one "
-        "without them was read from the wrong field of the export.",
+                       "SELECT count(*) FILTER (WHERE file IS NULL OR type_code IS NULL) "
+                       "AS violations, count(*) AS total FROM infofin.unit"),
+        zero_violations("units without a file or type", total_key="total"),
+        "DILA's metadata requires the file and primary type of every unit; one without them "
+        "was read from the wrong field of the export. The title is not required: 24 units "
+        "of 2009 (agent TOT) are published without one (prod, 2026-12-17).",
     ),
     Assertion(
         "stats.infofin_esef_reports_kept", STATS,
@@ -1470,7 +1471,8 @@ ASSERTIONS: list[Assertion] = [
         "Recent regulated information of French listed companies is filed by a company",
         WARN, "cypher",
         "MATCH (d:Disclosure {system: 'fr-info-financiere'}) WHERE d.year >= 2021 "
-        "RETURN count(d) AS total, count { (d)-[:FILED_BY]->() } AS covered",
+        "RETURN count(d) AS total, "
+        "count(CASE WHEN EXISTS { (d)-[:FILED_BY]->() } THEN 1 END) AS covered",
         min_coverage(0.9, "units since 2021 FILED_BY a company"),
         "Measured on prod before the load (2026-12-16): 95.9% of the units since 2021 name "
         "an issuer the graph holds by LEI or by an ISIN listed for one company (59% of all "
