@@ -1,0 +1,244 @@
+"""France's regulated information (DILA info-financière): index, cache, graph.
+
+The fixtures are real records of the index, exported 2026-12-16: a results
+release filed under two types, Christian Dior SE's ESEF annual report, a
+correction, a unit of 2012 without a sending date, one without an LEI.
+"""
+# pylint: disable=redefined-outer-name
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+from fontem_event_schemas import validate
+
+from src.etl import load_info_financiere as job
+from src.etl.dry_run_log import DryRunEventLog
+from src.infofin import cache, graph, index
+from tests.test_ted_notices import DSN, needs_db
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "infofin"
+UNIT = dict(zip(index.COLUMNS, [None] * len(index.COLUMNS)))
+DIOR = "b0f5a7d1-0000-5000-8000-000000000001"
+
+
+def record(name: str) -> dict:
+    """A fixture's record."""
+    return json.loads((FIXTURES / f"{name}.jsonl").read_text(encoding="utf-8").splitlines()[0])
+
+
+def unit(name: str) -> dict:
+    """A fixture's row, by column."""
+    return dict(zip(index.COLUMNS, index.row(record(name))))
+
+
+def test_a_release_filed_under_two_types_keeps_both():
+    u = unit("press")
+    assert (u["agent"], u["uin"]) == ("MKW", "117523_20261216")
+    assert u["type_codes"] == ["001006", "001007"] and u["type_code"] == "001006"
+    assert u["lei"] == "969500A4R8HLXMZQDT80" and u["isin"] == "FR0013482791"
+    assert u["language"] == "en" and u["format"] == "pdf"
+    assert u["file"] == "MKW/2026/12/FCMKW117523_20261216.pdf"
+    assert "Bloomberg" in u["distribution"] and u["status"] == "NEW"
+    assert json.loads(u["raw"]) == record("press")
+
+
+def test_an_annual_report_is_an_esef_zip():
+    u = unit("esef")
+    assert u["issuer"] == "CHRISTIAN DIOR SE" and u["lei"] == "969500WESYQMQ1F2C272"
+    assert u["type_code"] == "003000" and u["format"] == "zip"
+
+
+def test_a_correction_names_the_unit_it_corrects():
+    u = unit("rectif")
+    assert u["status"] == "REC" and u["amends"] == "BWR/170210_20261110"
+
+
+@pytest.mark.parametrize("rel, agent, want", [
+    ("MDBWR170210_20261110.xml", "BWR", "BWR/170210_20261110"),
+    ("MDMKW001234_20250101.XML", "BWR", "MKW/001234_20250101"),
+    ("", "BWR", None), ("whatever.xml", "BWR", None),
+])
+def test_an_amended_unit_is_read_from_its_metadata_file_name(rel, agent, want):
+    rec = {"informationdeposee_inf_upg_inf_inf_upg_rel": rel,
+           "identificationdiffuseur_idi_cod_dif": agent}
+    assert index.amended_key(rec) == want
+
+
+def test_an_old_unit_without_dates_or_lei_is_kept():
+    u = unit("old")
+    assert u["sent_to_amf"] is None and u["transmitted"]
+    assert u["lei"] is None and u["issuer"] == "IPSOGEN"
+
+
+def test_placeholders_are_no_values():
+    rec = {**record("nolei"), "identificationsociete_iso_cd_isi": "999999999999",
+           "identificationsociete_iso_code_tkr_iso_cd_tkr": "99999999",
+           "uin_dat_mar": "9999-01-01T00:00:00+00:00"}
+    u = dict(zip(index.COLUMNS, index.row(rec)))
+    assert u["isin"] is None and u["ticker"] is None and u["sent_to_market"] is None
+
+
+def test_a_record_without_its_keys_is_not_a_unit():
+    assert index.row({"uin_idt_uin": "1"}) is None
+
+
+def test_a_unit_becomes_a_disclosure_with_every_field():
+    body = graph.payload({**unit("press"), "digest": None}, "5a0c3f9e-46a4-5d5b-9a43-1d1c6b2a0001")
+    validate("UpsertDisclosure", 1, body)
+    assert body["system"] == "fr-info-financiere" and body["disclosure_id"] == "MKW/117523_20261216"
+    assert body["filed_date"] == "2026-12-16" and body["year"] == 2026
+    assert body["title_lang"] == "en" and body["disclosure_type"] == "001006"
+    assert body["url"].endswith("/OPENDATA/AMF/MKW/2026/12/FCMKW117523_20261216.pdf")
+    details = body["details"]
+    assert details["type_codes"] == "001006,001007"
+    assert details["issuer_lei"] == "969500A4R8HLXMZQDT80"
+    assert all(not isinstance(v, (list, dict)) for v in details.values())  # the sink keeps scalars
+
+
+def test_a_unit_is_dated_by_its_release_to_the_market():
+    body = graph.payload(unit("old"), None)  # no date of sending to the AMF
+    validate("UpsertDisclosure", 1, body)
+    assert body["filed_date"] == "2012-01-05" and "company_gmr_id" not in body
+    assert body["details"]["transmitted"].startswith("2012-01-04")
+
+
+class _Graph:
+    """The graph's answers to the company look-ups."""
+
+    def __init__(self, by_lei=None, by_isin=None):
+        self.by_lei, self.by_isin = by_lei or {}, by_isin or {}
+
+    def session(self):
+        return self
+
+    def close(self):
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def run(self, cypher, **params):
+        if cypher is graph.COMPANIES_BY_LEI:
+            return [{"lei": k, "gmr_id": v} for k, v in self.by_lei.items() if k in params["leis"]]
+        return [{"isin": k, "gmr_id": v} for k, v in self.by_isin.items() if k in params["isins"]]
+
+
+def test_a_company_is_found_by_lei_else_by_isin():
+    units = [unit("esef"), unit("nolei"), unit("old")]
+    found = graph.companies(_Graph({"969500WESYQMQ1F2C272": DIOR},
+                                   {units[1]["isin"]: "c-isin"}), units)
+    assert found == {("MKW", units[0]["uin"]): DIOR, ("MKW", units[1]["uin"]): "c-isin"}
+
+
+class _Answers:
+    """DILA's answers, one per request, in order."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def get(self, url, timeout):  # pylint: disable=unused-argument
+        self.asked.append(url)
+        status, body = self.answers.pop(0)
+        return SimpleNamespace(status_code=status, content=body)
+
+
+def test_a_refused_file_is_asked_again_and_a_missing_one_is_not():
+    waits = []
+    assert cache.download(_Answers((503, b""), (200, b"%PDF")), "A/x.pdf",
+                          sleep=waits.append) == (200, b"%PDF")
+    assert waits == [cache.RETRY_WAITS[0]]
+    assert cache.download(_Answers((404, b"")), "A/y.pdf", sleep=waits.append) == (404, None)
+    session = _Answers(*[(503, b"")] * (len(cache.RETRY_WAITS) + 1))
+    assert cache.download(session, "A/z.pdf", sleep=lambda _s: None) == (503, None)
+    assert len(session.asked) == len(cache.RETRY_WAITS) + 1
+
+
+@pytest.fixture
+def conn():
+    """A store with an empty ``infofin`` schema."""
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        connection.execute("DROP SCHEMA IF EXISTS infofin CASCADE")
+        index.ensure_schema(connection)
+        index.ensure_schema(connection)  # again: nothing to do
+        cache.ensure_schema(connection)
+        graph.ensure_schema(connection)
+        yield connection
+
+
+ALL = ("press", "esef", "rectif", "old", "nolei")
+
+
+@needs_db
+def test_a_second_read_of_the_index_changes_nothing(conn):
+    first = index.write(conn, [record(n) for n in ALL])
+    assert (first.read, first.written, first.unkeyed) == (5, 5, 0)
+    assert index.write(conn, [record(n) for n in ALL]).written == 0
+    changed = {**record("press"), "informationdeposee_inf_tit_inf": "Corrected title"}
+    assert index.write(conn, [changed]).written == 1
+    title = conn.execute("SELECT title FROM infofin.unit WHERE uin = '117523_20261216'").fetchone()
+    assert title == ("Corrected title",)
+
+
+class _Store:
+    """The object store, in memory."""
+
+    def __init__(self):
+        self.kept = {}
+
+    def put(self, path, data):
+        self.kept[path] = data
+
+
+@needs_db
+def test_files_are_fetched_once_esef_first(conn):
+    index.write(conn, [record(n) for n in ALL])
+    paths = cache.missing(conn, limit=10)
+    assert paths[0].endswith(".zip") and len(paths) == 5
+    store = _Store()
+    answers = _Answers((200, b"PK zip"), (404, b""), *[(200, b"%PDF")] * 3)
+    counts = cache.fetch(conn, store, answers, paths, pause=0, sleep=lambda _s: None)
+    assert (counts["kept"], counts["absent"]) == (4, 1)
+    assert store.kept[paths[0]] == b"PK zip"
+    assert cache.missing(conn, limit=10) == []  # the absent one is not asked for again
+
+
+class _Log:
+    """An event log that keeps what it is given."""
+
+    def __init__(self):
+        self.events = []
+
+    def batch(self, _batch_id, producer):  # pylint: disable=unused-argument
+        log = self
+
+        class _Batch:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def upsert(self, event_type, iri, domain, payload):  # pylint: disable=unused-argument
+                log.events.append(payload)
+        return _Batch()
+
+
+@needs_db
+def test_the_graph_is_told_once_and_again_when_a_company_appears(conn):
+    index.write(conn, [record(n) for n in ALL])
+    log = _Log()
+    first = job.step_graph(conn, _Graph(), log)
+    assert first["emitted"] == 5 and first["without_company"] == 5
+    assert job.step_graph(conn, _Graph(), log)["emitted"] == 0
+    third = job.step_graph(conn, _Graph({"969500WESYQMQ1F2C272": DIOR}), log)
+    assert third["emitted"] == 1 and log.events[-1]["company_gmr_id"] == DIOR
+    nolei = _Graph({"969500WESYQMQ1F2C272": DIOR}, {unit("nolei")["isin"]: "c-isin"})
+    assert job.step_graph(conn, nolei, DryRunEventLog())["emitted"] == 1
+    assert job.step_graph(conn, nolei, log)["emitted"] == 1  # the dry run noted nothing

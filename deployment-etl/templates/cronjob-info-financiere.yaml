@@ -1,0 +1,33 @@
+{{- if .Values.infoFinanciere.enabled }}
+{{- /*
+src/etl/load_info_financiere.py: France's regulated information (AMF, DILA
+info-financière). Daily: the index since the newest unit held (bulk export),
+up to 5,000 new content files into the object store, and the units that
+changed onto the graph as Disclosures. The first load is a Job by hand:
+--all, then --steps files over days.
+*/}}
+{{- $cache := list }}
+{{- with .Values.infoFinanciere.cache }}
+{{- if .enabled }}
+{{- $cache = append $cache (dict "name" "INFOFIN_CACHE_ENDPOINT" "value" .endpoint) }}
+{{- $cache = append $cache (dict "name" "INFOFIN_CACHE_BUCKET" "value" (.bucket | default "info-financiere")) }}
+{{- $cache = append $cache (dict "name" "INFOFIN_CACHE_ACCESS_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .accessKeyKey))) }}
+{{- $cache = append $cache (dict "name" "INFOFIN_CACHE_SECRET_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" .credentialsSecret "key" .secretKeyKey))) }}
+{{- end }}
+{{- end }}
+{{- $statsEnv := include "edgar-gmr-etl.statsEnv" . | fromYamlArray }}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-info-financiere"
+      "schedule"         .Values.infoFinanciere.schedule
+      "suspend"          (.Values.infoFinanciere.suspended | default false)
+      "module"           "src.etl.load_info_financiere"
+      "args"             .Values.infoFinanciere.args
+      "deadlineSeconds"  .Values.infoFinanciere.deadlineSeconds
+      "cpuRequest"       "100m"
+      "cpuLimit"         "1"
+      "memRequest"       "256Mi"
+      "memLimit"         "1Gi"
+      "extraEnv"         (concat $statsEnv $cache)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}
