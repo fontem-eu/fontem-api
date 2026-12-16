@@ -20,6 +20,7 @@ import httpx
 
 from src.catalogue_search.index import CatalogueIndex, Embed, dataset_entry, doc_entry, source_entry
 from src.catalogue_search.thesaurus import load
+from src.etl.other_sources import OTHER_SOURCES
 from src.etl.registry import discover
 from src.stats_etl.datasets import SEED_DATASETS
 
@@ -59,7 +60,10 @@ def _docs() -> list[dict]:
 
 def build(stats_source, embed: Embed | None) -> CatalogueIndex:
     """Every source, data set and article, as one index."""
-    entries = [source_entry(d.as_dict()) for d in discover()]
+    # The graph's producers, and the other sources that name a store to query
+    # (Wikidata); the rest of OTHER_SOURCES are credited, not queried.
+    entries = [source_entry(d.as_dict())
+               for d in (*discover(), *(o for o in OTHER_SOURCES if o.store))]
     if stats_source is not None and getattr(stats_source, "configured", False):
         try:
             entries += [dataset_entry(_as_described(row))
