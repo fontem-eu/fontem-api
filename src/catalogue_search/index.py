@@ -109,20 +109,31 @@ def _first_sentence(text: str | None, limit: int = 240) -> str:
     return (text if end < 0 else text[:end + 1])[:limit]
 
 
+#: A source kept outside the graph: the language it is queried in, and the
+#: article that gives its prefixes and example queries.
+STORES = {"rdf": ("sparql", "store-rdf")}
+
+
 def source_entry(desc: dict) -> Entry:
-    """A source the graph is built from, by its own description. The whole of
-    it is searched; a result carries its first sentence and its record types."""
+    """A source the graph is built from, or another store that can be queried,
+    by its own description. The whole of it is searched; a result carries its
+    caution, its first sentence and how to query it."""
     parts = [desc.get("summary"), desc.get("coverage"), desc.get("use"),
              " ".join(desc.get("answers") or ()), " ".join(desc.get("entities") or ())]
+    how: dict = {"caution": desc.get("caution"), "tool": "query_graph"}
+    if desc.get("store") in STORES:
+        lang, article = STORES[desc["store"]]
+        how |= {"lang": lang, "coverage": _first_sentence(desc.get("coverage")),
+                "examples": f"get_doc {article}: its prefixes and example queries"}
+    else:
+        how |= {"lang": "cypher", "records": list(desc.get("entities") or ()),
+                "coverage": _first_sentence(desc.get("coverage")),
+                "properties": ("get_schema with labels=<these records> gives their "
+                               "properties and links")}
     return Entry(
         kind="source", id=desc.get("producer") or desc.get("label", ""),
         title=desc.get("label") or desc.get("producer", ""),
-        text=" ".join(p for p in parts if p),
-        how={"tool": "query_graph", "lang": "cypher",
-             "records": list(desc.get("entities") or ()),
-             "coverage": _first_sentence(desc.get("coverage")),
-             "properties": ("get_schema with labels=<these records> gives their "
-                            "properties and links")})
+        text=" ".join(p for p in parts if p), how=how)
 
 
 def doc_entry(article: dict) -> Entry:

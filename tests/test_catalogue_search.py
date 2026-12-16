@@ -196,3 +196,21 @@ def test_a_data_set_is_described_as_the_code_has_it():
     top = TestClient(app).get("/catalogue/search", params={"q": "inflation"}).json()["results"][0]
     assert top["id"] == "prc_hicp_aind"
     assert top["fit"] == 1.0
+
+
+def test_wikidata_is_found_for_context_and_carries_its_warning():
+    """When something happened is in the Wikidata mirror: find_data names it,
+    with its language and the warning that it is community-edited and not for
+    figures."""
+    app = FastAPI()
+    app.include_router(router_module.router)
+    stats = MagicMock(configured=True)
+    stats.list_datasets.return_value = [OFFENCES, HOUSES]
+    app.state.catalogue_search = CatalogueSearch(stats)
+    found = TestClient(app).get("/catalogue/search",
+                                params={"q": "When was the Global Gateway launched"}).json()
+    top = found["results"][0]
+    assert top["id"] == "wikidata"
+    assert top["how"]["lang"] == "sparql"
+    assert top["how"]["caution"].startswith("Community-edited data: use it for context")
+    assert "never for a figure" in top["how"]["caution"]

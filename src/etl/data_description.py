@@ -78,6 +78,13 @@ class DataDescription:  # pylint: disable=too-many-instance-attributes
     #: name, publisher, maintainer, url, licence, licence_url, citation.
     #: A key the publisher states nothing about is left out, never guessed.
     references: tuple[dict, ...] = field(default_factory=tuple)
+    #: For a source outside the graph that can still be queried: the store and
+    #: its language, "rdf" (SPARQL). Empty for the graph's own producers, and
+    #: for a source that is credited but not queried.
+    store: str = ""
+    #: What the data must not be used for, said to whoever queries it: the
+    #: data catalogue search shows it with every result from this source.
+    caution: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -92,4 +99,6 @@ class DataDescription:  # pylint: disable=too-many-instance-attributes
             "answers": list(self.answers),
             "use": self.use,
             "references": [dict(r) for r in self.references],
+            "store": self.store,
+            "caution": self.caution,
         }

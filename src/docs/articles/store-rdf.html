@@ -36,3 +36,30 @@ points at it with <code>f:coveredBy</code>; leaving those out, as above,
 counts each contract once.</p>
 <p>Results come back as bindings and are flattened to columns and rows
 before a plot sees them, so a SPARQL source is used exactly like any other.</p>
+<h2>Wikidata: context, never figures</h2>
+<p><strong>Wikidata is community-edited: anyone can change it, and it is not an
+official record.</strong> Use it for context: what something is, when it began
+or happened, who or where. Never rest a figure, or a verdict on one, on it; take
+numbers from the official statistics (Eurostat and the other data sets), and
+say that the context comes from Wikidata.</p>
+<p>The mirror holds Wikidata's items with their direct statements (no
+qualifiers or references) and labels in the EU languages, kept current within
+the hour. Find an item by its name, then read the property you need:</p>
+<pre><code>PREFIX wdt:  &lt;http://www.wikidata.org/prop/direct/&gt;
+PREFIX rdfs: &lt;http://www.w3.org/2000/01/rdf-schema#&gt;
+SELECT ?item ?began WHERE {
+  ?item rdfs:label "Global Gateway"@en ;
+        wdt:P571 ?began .
+}</code></pre>
+<p>Properties that give context: <code>P571</code> inception (when it began),
+<code>P585</code> point in time (when an event happened), <code>P580</code> /
+<code>P582</code> start and end, <code>P31</code> instance of (what it is),
+<code>P17</code> country, <code>P131</code> where it is located,
+<code>P159</code> headquarters. An election, a treaty, a programme or a
+declaration is an item like any other:</p>
+<pre><code>PREFIX wdt:  &lt;http://www.wikidata.org/prop/direct/&gt;
+PREFIX rdfs: &lt;http://www.w3.org/2000/01/rdf-schema#&gt;
+SELECT ?item ?when WHERE {
+  ?item rdfs:label "Schuman Declaration"@en ;
+        wdt:P585 ?when .
+}</code></pre>
