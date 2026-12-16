@@ -8,6 +8,7 @@ correction, a unit of 2012 without a sending date, one without an LEI.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,6 +89,17 @@ def test_a_unit_without_its_agent_code_takes_it_from_its_file():
            "fichierdecontenu_inf_fic_nom": "NDF/2009/01/FCNDFMAN20090114_080157.doc"}
     u = dict(zip(index.COLUMNS, index.row(rec)))
     assert (u["agent"], u["uin"], u["format"]) == ("NDF", "MAN20090114_080157", "doc")
+
+
+def test_a_unit_kept_from_the_market_is_dated_by_its_sending_to_the_amf():
+    """01/01/8888 Paris time ("not released to the market") comes as 8887-12-31 UTC."""
+    rec = {**record("press"), "uin_dat_mar": "8887-12-31T23:00:00+00:00"}
+    u = dict(zip(index.COLUMNS, index.row(rec)))
+    assert u["sent_to_market"] is None
+    stored = {**u, "sent_to_market": datetime(8887, 12, 31, 23, tzinfo=timezone.utc)}
+    body = graph.payload(stored, None)
+    validate("UpsertDisclosure", 1, body)
+    assert body["year"] == 2026 and "sent_to_market" not in body["details"]
 
 
 def test_a_record_without_its_keys_is_not_a_unit():
@@ -192,6 +204,9 @@ def test_a_second_read_of_the_index_changes_nothing(conn):
     assert index.write(conn, [changed]).changed == 1
     title = conn.execute("SELECT title FROM infofin.unit WHERE uin = '117523_20261216'").fetchone()
     assert title == ("Corrected title",)
+    # a corrected reader rewrites the rows it reads differently, the record unchanged
+    conn.execute("UPDATE infofin.unit SET sent_to_market = '8887-12-31T23:00:00Z'")
+    assert index.write(conn, [record(n) for n in ALL]).changed == 5
 
 
 class _Store:
