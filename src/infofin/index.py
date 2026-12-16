@@ -167,10 +167,19 @@ def _list(value: Any) -> list[str] | None:
     return [t for t in (_text(i) for i in items) if t] or None
 
 
+def _agent(record: dict) -> str | None:
+    """The distribution agent: its code, or for units of 2008-2009 that lack
+    it (1,518), the first folder of the file's path ("NDF/2009/01/...")."""
+    agent = _text(record.get("identificationdiffuseur_idi_cod_dif"))
+    if agent:
+        return agent
+    file = _text(record.get("fichierdecontenu_inf_fic_nom")) or ""
+    return file.split("/", 1)[0] if "/" in file else None
+
+
 def unit_key(record: dict) -> tuple[str, str] | None:
     """(agent, uin) of a record; None for one without them."""
-    agent = _text(record.get("identificationdiffuseur_idi_cod_dif"))
-    uin = _text(record.get("uin_idt_uin"))
+    agent, uin = _agent(record), _text(record.get("uin_idt_uin"))
     return (agent, uin) if agent and uin else None
 
 
@@ -190,8 +199,7 @@ def amended_key(record: dict) -> str | None:
 
 def row(record: dict) -> tuple | None:
     """The ``infofin.unit`` row of an export record, in COLUMNS order."""
-    agent = _text(record.get("identificationdiffuseur_idi_cod_dif"))
-    uin = _text(record.get("uin_idt_uin"))
+    agent, uin = _agent(record), _text(record.get("uin_idt_uin"))
     if not (agent and uin):
         return None
     file = _text(record.get("fichierdecontenu_inf_fic_nom")) or ""
