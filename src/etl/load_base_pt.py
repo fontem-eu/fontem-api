@@ -76,6 +76,9 @@ from src.services.location_service import LocationService
 
 log = logging.getLogger(__name__)
 
+#: The run's outcome in a line, for the run log (src/etl/_run_wrapper.py).
+LAST_SUMMARY: str | None = None
+
 DESCRIPTION = DataDescription(
     producer="load_base_pt",
     label="BASE Portugal contracts",
@@ -282,10 +285,17 @@ def authority_id_for(nif: str | None, name: str | None, known: dict[str, str]) -
     return None
 
 
+#: An HTML line break, with the spaces around it. BASE's portal lets buyers
+#: type them into titles: 3,760 contracts in prod carried a raw "<br/>"
+#: (2026-12-16), and no other tag. Only the break is replaced, so no other
+#: text changes and no other record is sent again.
+_LINE_BREAK = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
+
+
 def _text(raw: Any) -> str | None:
     if isinstance(raw, list):
         raw = "; ".join(str(x) for x in raw if x)
-    s = html.unescape(str(raw or "")).strip()
+    s = _LINE_BREAK.sub(" ", html.unescape(str(raw or ""))).strip()
     return s or None
 
 
@@ -525,7 +535,7 @@ def load_year(  # pylint: disable=too-many-arguments,too-many-locals
     announced = set() if announced is None else announced
     seen = state.load(year)
     new_authorities: set[str] = set()
-    counts = {"records": 0, "emitted": 0, "unchanged": 0, "events": 0}
+    counts = {"records": 0, "emitted": 0, "unchanged": 0, "events": 0, "known_before": len(seen)}
     pending: list[tuple[str, list]] = []
 
     def flush() -> None:
@@ -563,6 +573,20 @@ def load_year(  # pylint: disable=too-many-arguments,too-many-locals
     flush()
     state.save(year, seen)
     return counts
+
+
+def shortfall(counts: dict[str, int]) -> str | None:
+    """Why a year's file looks broken, or None. On 2026-12-13 IMPIC published
+    9 of its 15 yearly files as 172 empty bytes; the next load read 0 records
+    for those years and reported success. A year with no records, or with
+    fewer than half the contracts already loaded from it, fails the run: the
+    other years still load, and nothing is retracted for a short file."""
+    read, before = counts.get("records", 0), counts.get("known_before", 0)
+    if not read:
+        return "no records"
+    if before and read < before / 2:
+        return f"{read} records, {before} loaded before"
+    return None
 
 
 def _files(dataset: str, dest: Path, years: Iterable[int],
@@ -612,7 +636,7 @@ def _output(dry_run: bool, store, cache: Path):  # pragma: no cover - wiring
     return EventLog.from_env(), State(store, cache)
 
 
-def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
+def _args(argv: list[str] | None) -> argparse.Namespace:  # pragma: no cover - wiring
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--from", dest="first", type=int, default=2012)
     parser.add_argument("--to", dest="last", type=int, default=2100)
@@ -620,7 +644,11 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--limit", type=int, default=None,
                         help="records per year (testing)")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
+    args = _args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     store = fetch_base_pt.RawStore.from_env()
     known = _known_authorities_from_env()
@@ -629,11 +657,20 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - wiring
     contracts = _contract_files(args.cache, range(args.first, args.last + 1), store)
     notices, mods = companions(args.cache, args.first, max(y for y, _ in contracts), store)
     announced: set[str] = set()
+    broken = []
     for year, path in contracts:
-        log.info("%d: %s", year, load_year(path, year, event_log, state, known,
-                                           limit=args.limit, announced=announced,
-                                           notices=notices, modifications=mods))
+        counts = load_year(path, year, event_log, state, known, limit=args.limit,
+                           announced=announced, notices=notices, modifications=mods)
+        log.info("%d: %s", year, counts)
+        problem = None if args.limit else shortfall(counts)
+        if problem:
+            broken.append(f"{year} ({problem})")
     print(getattr(event_log, "counts", ""), file=sys.stderr)
+    if broken:
+        global LAST_SUMMARY  # pylint: disable=global-statement
+        LAST_SUMMARY = "broken source files: " + ", ".join(broken)
+        log.error("BASE: %s", LAST_SUMMARY)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
