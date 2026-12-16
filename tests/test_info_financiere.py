@@ -265,3 +265,44 @@ def test_the_graph_is_told_once_and_again_when_a_company_appears(conn):
     nolei = _Graph({"969500WESYQMQ1F2C272": DIOR}, {unit("nolei")["isin"]: "c-isin"})
     assert job.step_graph(conn, nolei, DryRunEventLog())["emitted"] == 1
     assert job.step_graph(conn, nolei, log)["emitted"] == 1  # the dry run noted nothing
+
+
+class _Api:
+    """DILA's index API: the count, and exports cut short ``cut`` times."""
+
+    def __init__(self, records, cut):
+        self.records, self.cut, self.exports = records, cut, 0
+
+    def get(self, url, timeout, stream=False):  # pylint: disable=unused-argument
+        if "/records?" in url:
+            return SimpleNamespace(raise_for_status=lambda: None,
+                                   json=lambda: {"total_count": len(self.records)})
+        if index.TYPE_DATASET in url:
+            return SimpleNamespace(raise_for_status=lambda: None, iter_lines=lambda: [])
+        self.exports += 1
+        lines = [json.dumps(r) for r in self.records]
+        if self.exports <= self.cut:
+            lines = lines[:2]
+        return _Stream(lines)
+
+
+class _Stream(SimpleNamespace):
+    """A streamed export."""
+
+    def __init__(self, lines):
+        super().__init__(raise_for_status=lambda: None, iter_lines=lambda: iter(lines))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+@needs_db
+def test_an_export_cut_short_is_read_again_then_fails_the_run(conn):
+    api = _Api([record(n) for n in ALL], cut=1)
+    counts = job.step_index(conn, api, full=True, sample=None)
+    assert (counts["read"], api.exports) == (5, 2)
+    with pytest.raises(RuntimeError, match="short after 3 reads"):
+        job.step_index(conn, _Api([record(n) for n in ALL], cut=9), full=True, sample=None)
