@@ -151,14 +151,17 @@
       "id": "store-rdf",
       "section": "Data stores",
       "title": "The RDF store (SPARQL)",
-      "summary": "Virtuoso, the ontology prefixes, and when a property path beats a Cypher variable-length match.",
+      "summary": "Virtuoso, the ontology prefixes, when a property path beats a Cypher variable-length match, and the Wikidata mirror: community-edited, for context (what something is, when it happened), never for figures.",
       "tags": [
         "sparql",
         "rdf",
         "virtuoso",
         "ontology",
         "wikidata",
-        "ownership"
+        "ownership",
+        "wikidata context",
+        "dates",
+        "events"
       ]
     },
     {

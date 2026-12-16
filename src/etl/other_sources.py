@@ -243,15 +243,33 @@ OTHER_SOURCES: tuple[DataDescription, ...] = (
     ),
     DataDescription(
         producer="wikidata",
-        label="Wikidata",
+        label="Wikidata (community-edited)",
         theme="reference",
-        summary="The Wikidata items of the companies, people and bodies the platform holds.",
+        summary=("A mirror of Wikidata, the encyclopedia's open database: people, "
+                 "organisations, places, events, laws and programmes, with their dates "
+                 "and links."),
+        coverage=("Community-edited: anyone can change it, and it is not an official "
+                  "record. Wikidata's items and their direct statements (no qualifiers "
+                  "or references), labels in the EU languages, kept current within the "
+                  "hour."),
         update_freq="continuous",
+        answers=(
+            "When was the Global Gateway launched",
+            "On what date was the Schuman Declaration made",
+            "When was the 2024 Moldovan presidential election held",
+            "What kind of thing is an organisation and which country is it in",
+        ),
         use=(
             "Names in other languages, identifiers and links for the entities "
-            "we hold, kept current by following Wikidata's stream of edits and "
-            "re-reading each changed item into our triple store."
+            "we hold, and background on everything else (what something is, when "
+            "it began or happened, where), kept current by following Wikidata's "
+            "stream of edits and re-reading each changed item into our triple store."
         ),
+        store="rdf",
+        caution=("Community-edited data: use it for context (what something is, when it "
+                 "began or happened, who or where), never for a figure or a verdict that "
+                 "rests on one. Take numbers from official statistics, and say the "
+                 "context comes from Wikidata."),
         references=(
             {
                 "name": "Wikidata",
