@@ -107,6 +107,36 @@ def _session() -> requests.Session:
     return session
 
 
+#: Reads of one export before a short one fails the run: the server can cut a
+#: long stream with no error (prod 2026-12-16: 515,873 of 542,515).
+EXPORT_TRIES = 3
+
+
+def _read_export(conn, session, url: str, expected: int) -> Counter:
+    """Read one export until it holds ``expected`` records, at most
+    EXPORT_TRIES times; what a short read wrote is kept."""
+    counts: Counter = Counter()
+    for attempt in range(1, EXPORT_TRIES + 1):
+        with session.get(url, stream=True, timeout=3600) as resp:
+            resp.raise_for_status()
+            result = index.write(conn, index.jsonl(resp.iter_lines()))
+        counts.update(written=result.changed, unkeyed=result.unkeyed)
+        counts["read"] = result.read
+        if result.read >= expected:
+            return counts
+        logger.warning("index: export cut short (%d of %d records), read %d of %d",
+                       result.read, expected, attempt, EXPORT_TRIES)
+    raise RuntimeError(f"index export short after {EXPORT_TRIES} reads: "
+                       f"{counts['read']} of {expected} records")
+
+
+def _expected(session, *, since=None, where=None, limit=None) -> int:
+    resp = session.get(index.count_url(since=since, where=where), timeout=120)
+    resp.raise_for_status()
+    total = int(resp.json()["total_count"])
+    return min(total, limit) if limit is not None else total
+
+
 def step_index(conn, session, *, full: bool, sample: int | None) -> Counter:
     """Read the index (all, sample or since the newest held) and the types."""
     index.ensure_schema(conn)
@@ -114,21 +144,16 @@ def step_index(conn, session, *, full: bool, sample: int | None) -> Counter:
     resp = session.get(index.type_export_url(), timeout=120)
     resp.raise_for_status()
     counts["types"] = index.write_types(conn, index.jsonl(resp.iter_lines()))
-    urls: list[str]
     if sample:
-        urls = [index.export_url(limit=sample, order_desc=True),
-                index.export_url(where=index.ESEF_ONLY, limit=20, order_desc=True)]
+        reads = [{"limit": sample}, {"where": index.ESEF_ONLY, "limit": 20}]
     elif full:
-        urls = [index.export_url()]
+        reads = [{}]
     else:
         newest = index.newest_sent(conn)
-        since = (newest - OVERLAP) if newest else None
-        urls = [index.export_url(since=since)]
-    for url in urls:
-        with session.get(url, stream=True, timeout=3600) as resp:
-            resp.raise_for_status()
-            result = index.write(conn, index.jsonl(resp.iter_lines()))
-        counts.update(read=result.read, written=result.changed, unkeyed=result.unkeyed)
+        reads = [{"since": (newest - OVERLAP) if newest else None}]
+    for read in reads:
+        url = index.export_url(**read, order_desc="limit" in read)
+        counts.update(_read_export(conn, session, url, _expected(session, **read)))
         logger.info("index: %s", dict(counts))
     return counts
 
