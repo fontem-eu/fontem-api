@@ -82,6 +82,14 @@ def test_placeholders_are_no_values():
     assert u["isin"] is None and u["ticker"] is None and u["sent_to_market"] is None
 
 
+def test_a_unit_without_its_agent_code_takes_it_from_its_file():
+    rec = {**record("old"), "identificationdiffuseur_idi_cod_dif": None,
+           "uin_idt_uin": "MAN20090114_080157",
+           "fichierdecontenu_inf_fic_nom": "NDF/2009/01/FCNDFMAN20090114_080157.doc"}
+    u = dict(zip(index.COLUMNS, index.row(rec)))
+    assert (u["agent"], u["uin"], u["format"]) == ("NDF", "MAN20090114_080157", "doc")
+
+
 def test_a_record_without_its_keys_is_not_a_unit():
     assert index.row({"uin_idt_uin": "1"}) is None
 
