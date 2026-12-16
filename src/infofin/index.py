@@ -112,21 +112,28 @@ _LANGUAGES = {"français": "fr", "francais": "fr", "anglais": "en", "fr": "fr", 
 ESEF_ONLY = 'fichierdecontenu_inf_fic_nom like "%.zip"'
 
 
+def _params(since: datetime | None, where: str | None) -> dict[str, Any]:
+    clauses = [c for c in (f'uin_dat_amf >= "{since.isoformat()}"' if since else None, where) if c]
+    return {"where": " and ".join(clauses)} if clauses else {}
+
+
 def export_url(*, since: datetime | None = None, where: str | None = None,
                limit: int | None = None, order_desc: bool = False) -> str:
     """The bulk export of the index (jsonl): the units sent to the AMF on or
     after ``since`` and matching ``where``, or all of them. A unit with no
     sending date (86k of 2008-2013) is in the full export only."""
-    params: dict[str, Any] = {}
-    clauses = [c for c in (f'uin_dat_amf >= "{since.isoformat()}"' if since else None, where) if c]
-    if clauses:
-        params["where"] = " and ".join(clauses)
+    params = _params(since, where)
     if limit is not None:
         params["limit"] = limit
     if order_desc:
         params["order_by"] = "uin_dat_amf desc"
     query = f"?{urlencode(params)}" if params else ""
     return f"{API}/{DATASET}/exports/jsonl{query}"
+
+
+def count_url(*, since: datetime | None = None, where: str | None = None) -> str:
+    """How many units ``export_url`` with the same filter holds (``total_count``)."""
+    return f"{API}/{DATASET}/records?{urlencode({**_params(since, where), 'limit': 0})}"
 
 
 def type_export_url() -> str:
