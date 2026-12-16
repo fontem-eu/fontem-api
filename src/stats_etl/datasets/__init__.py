@@ -14,6 +14,9 @@ WID_BULK_PAGE = "https://wid.world/bulk_download/"
 
 #: The update frequency of every yearly dataset.
 YEARLY = "1 year"
+HALF_YEARLY = "6 months"
+QUARTERLY = "3 months"
+MONTHLY = "1 month"
 
 EUROSTAT_BULK = (
     "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/{code}/"
@@ -96,7 +99,7 @@ def _ecb(code: str, label: str, flow: str, notes: str) -> Dataset:
         dim_ids=[],
         dim_sizes=[],
         time_unit="quarter",
-        update_freq="3 months",
+        update_freq=QUARTERLY,
         enabled=True,
         notes=f"{notes} {ECB_ATTRIBUTION}",
     )
@@ -294,7 +297,7 @@ SEED_DATASETS: list[Dataset] = [
     _ds("migr_pop3ctb", "Population × citizenship × country of birth",
         "migration", [0]),
     _ds("migr_asyappctzm", "Asylum applicants (monthly) × citizenship",
-        "migration", [0], update_freq="1 month", time_unit="month"),
+        "migration", [0], update_freq=MONTHLY, time_unit="month"),
     _ds("migr_asydcfsta", "First-instance asylum decisions × citizenship",
         "migration", [0]),
 
@@ -449,7 +452,7 @@ SEED_DATASETS: list[Dataset] = [
               "index (2015 = 100 / 2025 = 100), RCH_A_AVG annual average rate "
               "of change (%). tipsho10 is the deflated index."),
     _ds("prc_hpi_q", "House price index (quarterly)",
-        "housing", [0], update_freq="3 months", time_unit="quarter",
+        "housing", [0], update_freq=QUARTERLY, time_unit="quarter",
         notes="Nominal, quarterly from 2005. purchase TOTAL, DW_NEW, DW_EXST; "
               "unit I15_Q / I25_Q quarterly index (2015 = 100 / 2025 = 100), "
               "RCH_Q change on the previous quarter, RCH_A change on the same "
@@ -710,11 +713,11 @@ SEED_DATASETS: list[Dataset] = [
               "central, S1312 state, S1313 local, S1314 social security); "
               "unit PC_GDP % of GDP, MIO_EUR, MIO_NAC."),
     _ds("irt_lt_mcby_m", "Long-term government bond yields (monthly)",
-        "government", [0], update_freq="1 month", time_unit="month",
+        "government", [0], update_freq=MONTHLY, time_unit="month",
         notes="The cost of government borrowing: the 10-year government bond "
               "yield of the EMU convergence criterion, % a year. int_rt MCBY."),
     _ds("prc_hicp_minr", "Inflation: consumer prices, monthly (HICP)",
-        "prices", [0], update_freq="1 month", time_unit="month",
+        "prices", [0], update_freq=MONTHLY, time_unit="month",
         notes="Consumer price inflation month by month, the figure in the "
               "news. unit RCH_A annual rate of change (%), RCH_M monthly rate, "
               "RCH_MV12MAVR 12-month average rate, I15 / I25 index; coicop18 "
@@ -724,7 +727,7 @@ SEED_DATASETS: list[Dataset] = [
               "divisions (CP01 food, CP04 housing, CP07 transport). ECOICOP "
               "ver. 2, from 1996."),
     _ds("une_rt_m", "Unemployment rate, monthly × age × sex",
-        "labour", [0], update_freq="1 month", time_unit="month",
+        "labour", [0], update_freq=MONTHLY, time_unit="month",
         notes="Unemployment and youth unemployment month by month. age TOTAL "
               "15-74, Y_LT25 under 25 (youth), Y25-74; unit PC_ACT % of the "
               "labour force, THS_PER thousand persons; s_adj SA seasonally "
@@ -736,13 +739,13 @@ SEED_DATASETS: list[Dataset] = [
               "Y15-29, Y25-54, Y55-64; unit PC_POP % of the age group, "
               "THS_PER thousand persons; sex."),
     _ds("jvs_q_r21", "Job vacancies × activity (quarterly)",
-        "labour", [0], update_freq="3 months", time_unit="quarter",
+        "labour", [0], update_freq=QUARTERLY, time_unit="quarter",
         notes="Open jobs employers cannot fill. indic_em JOBVAC vacancies, "
               "JOBOCC occupied posts, JVR job vacancy rate (%), JVRCH_Q change "
               "on the quarter; nace_r2_1 activity (NACE Rev. 2.1); sizeclas "
               "TOTAL, GE10 ten employees or more; s_adj."),
     _ds("earn_mw_cur", "Minimum wage, monthly (half-yearly)",
-        "labour", [0], update_freq="6 months", time_unit="half-year",
+        "labour", [0], update_freq=HALF_YEARLY, time_unit="half-year",
         notes="The statutory national minimum wage per month, in January and "
               "July, for the countries that have one. currency EUR, NAC "
               "national currency, PPS purchasing power standards."),
@@ -802,17 +805,17 @@ SEED_DATASETS: list[Dataset] = [
               "Azerbaijan, TOTAL, ...; siec G3000 natural gas, G3200 LNG; "
               "unit MIO_M3 million m3, TJ_GCV terajoules."),
     _ds("nrg_pc_204", "Electricity prices for households (half-yearly)",
-        "energy", [0], update_freq="6 months", time_unit="half-year",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
         notes="What households pay per kWh. tax I_TAX all taxes included, "
               "X_VAT without VAT, X_TAX without taxes; nrg_cons KWH2500-4999 "
               "the middle band, TOT_KWH all; currency EUR, NAC, PPS."),
     _ds("nrg_pc_202", "Gas prices for households (half-yearly)",
-        "energy", [0], update_freq="6 months", time_unit="half-year",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
         notes="What households pay for gas. unit KWH per kWh, GJ_GCV per "
               "gigajoule; tax I_TAX, X_VAT, X_TAX; nrg_cons GJ20-199 the "
               "middle band, TOT_GJ all; currency EUR, NAC, PPS."),
     _ds("nrg_pc_205", "Electricity prices for businesses (half-yearly)",
-        "energy", [0], update_freq="6 months", time_unit="half-year",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
         notes="What industry and other non-household consumers pay per kWh. "
               "nrg_cons MWH500-1999 a middle band, MWH_GE150000 the largest, "
               "TOT_KWH all; tax I_TAX, X_VAT, X_TAX; currency EUR, NAC, PPS."),
@@ -824,7 +827,7 @@ SEED_DATASETS: list[Dataset] = [
               "N900H nuclear, RA100 hydro, RA300 wind, RA410 / RA420 solar, "
               "O4000XBIO oil, ...; unit GWH, KTOE, TJ."),
     _ds("migr_asytpspop", "Temporary protection: beneficiaries per thousand people (monthly)",
-        "migration", [0], update_freq="1 month", time_unit="month",
+        "migration", [0], update_freq=MONTHLY, time_unit="month",
         notes="People from Ukraine (and others) under temporary protection at "
               "the end of the month, per thousand inhabitants of the host "
               "country (multiply by its population for a count). citizen UA "
@@ -867,7 +870,7 @@ SEED_DATASETS: list[Dataset] = [
               "depression, HRT_CHR_ATK heart attack, STRK_CHR stroke, ...; "
               "unit PC %; age; sex; isced11 education."),
     _ds("tour_occ_nim", "Nights spent at tourist accommodation (monthly)",
-        "tourism", [0], update_freq="1 month", time_unit="month",
+        "tourism", [0], update_freq=MONTHLY, time_unit="month",
         notes="Tourism month by month. c_resid DOM residents, FOR "
               "non-residents, TOTAL; nace_r2 I551 hotels, I551-I553 all "
               "accommodation; unit NR nights, PCH_SM change on the same month "
