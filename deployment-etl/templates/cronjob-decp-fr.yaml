@@ -31,6 +31,7 @@ contracts TED already reports.
       "module"           "src.etl.load_decp_fr"
       "args"             $args
       "deadlineSeconds"  21600
+      "startingDeadlineSeconds" 3600
       "cpuRequest"       "250m"
       "cpuLimit"         "1"
       "memRequest"       "1Gi"
