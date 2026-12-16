@@ -17,6 +17,7 @@ Usage:
         "module"   "src.etl.load_eu_sanctions"
         "args"     (list)
         "deadlineSeconds" 3600
+        "startingDeadlineSeconds" 3600   (optional)
         "cpuRequest" "250m" "cpuLimit" "1"
         "memRequest" "512Mi" "memLimit" "2Gi"
         "extraEnv" (list)
@@ -50,6 +51,16 @@ spec:
   suspend: {{ .Values.cronjobsSuspended | default false }}
   {{- end }}
   schedule: {{ .schedule | quote }}
+  {{- /*
+    Without a starting deadline the controller starts the latest missed
+    run as soon as a suspended CronJob is resumed, however old the miss.
+    On 2026-12-07 that started etl-base-pt and the cover job that must
+    follow it at the same moment. A job that is one link in a timed chain
+    sets it, so a run missed by more than that is skipped, not run late.
+  */}}
+  {{- with .startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ . }}
+  {{- end }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
