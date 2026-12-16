@@ -20,7 +20,7 @@ from typing import Any
 import psycopg
 from fontem_event_schemas import builders
 
-from src.infofin.index import COLUMNS, FILES
+from src.infofin.index import COLUMNS, FILES, real_date
 
 SYSTEM = "fr-info-financiere"
 IRI = "http://data.fontem.eu/id/Disclosure/fr-info-financiere/{}"
@@ -92,10 +92,17 @@ def companies(session, units: list[dict]) -> dict[tuple[str, str], str]:
     return out
 
 
-def _day(value: datetime | str | None) -> str | None:
+def _iso(value: datetime | str | None) -> str | None:
+    """An ISO timestamp, None for a placeholder (index.REAL_YEARS)."""
     if value is None:
         return None
-    return value.date().isoformat() if isinstance(value, datetime) else str(value)[:10]
+    text = value.isoformat() if isinstance(value, datetime) else str(value)
+    return text if real_date(text) else None
+
+
+def _day(value: datetime | str | None) -> str | None:
+    text = _iso(value)
+    return text[:10] if text else None
 
 
 def _joined(items: list[str] | None, sep: str) -> str | None:
@@ -104,8 +111,8 @@ def _joined(items: list[str] | None, sep: str) -> str | None:
 
 def payload(unit: dict, company: str | None) -> dict:
     """The UpsertDisclosure of a unit."""
-    when = unit["sent_to_market"] or unit["sent_to_amf"] or unit["transmitted"]
-    day = _day(when)
+    day = next(filter(None, map(_day, (unit["sent_to_market"], unit["sent_to_amf"],
+                                       unit["transmitted"]))), None)
     details = {
         "issuer": unit["issuer"], "issuer_lei": unit["lei"], "issuer_isin": unit["isin"],
         "issuer_ticker": unit["ticker"], "issuer_market": unit["market"],
@@ -128,12 +135,6 @@ def payload(unit: dict, company: str | None) -> dict:
         title_lang=unit["language"] if unit["language"] in ("fr", "en") else None,
         url=FILES + unit["file"] if unit["file"] else None,
         details={k: v for k, v in details.items() if v is not None})
-
-
-def _iso(value: datetime | str | None) -> str | None:
-    if value is None:
-        return None
-    return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
 def digest(body: dict) -> str:

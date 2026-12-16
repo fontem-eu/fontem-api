@@ -139,12 +139,21 @@ def _text(value: Any) -> str | None:
     return text or None
 
 
+#: Dates outside these years are DILA's placeholders: 01/01/9999 "release
+#: date unknown", 01/01/8888 "not released to the market", which the export
+#: gives in UTC (8887-12-31T23:00:00+00:00).
+REAL_YEARS = range(1990, 2101)
+
+
+def real_date(text: str | None) -> bool:
+    """A date whose year is a real one (not a placeholder)."""
+    return bool(text) and text[:4].isdigit() and int(text[:4]) in REAL_YEARS
+
+
 def _when(value: Any) -> str | None:
-    """An ISO timestamp, or None for DILA's placeholders (9999, 8888)."""
+    """An ISO timestamp, or None for DILA's placeholders."""
     text = _text(value)
-    if not text or text.startswith(("9999", "8888")):
-        return None
-    return text
+    return text if real_date(text) else None
 
 
 def _codes(value: Any) -> list[str]:
@@ -271,7 +280,8 @@ INSERT INTO infofin.unit ({_COLS}) SELECT DISTINCT ON (agent, uin) {_COLS} FROM 
 ORDER BY agent, uin
 ON CONFLICT (agent, uin) DO UPDATE SET
     {", ".join(f"{c} = excluded.{c}" for c in COLUMNS[2:])}, loaded_at = now()
-WHERE infofin.unit.raw IS DISTINCT FROM excluded.raw
+WHERE ({", ".join("infofin.unit." + c for c in COLUMNS[2:])})
+    IS DISTINCT FROM ({", ".join("excluded." + c for c in COLUMNS[2:])})
 """
 
 
@@ -285,8 +295,9 @@ class Written:
 
 
 def write(conn: psycopg.Connection, records: Iterable[dict], batch: int = 5000) -> Written:
-    """Write records, a batch per transaction; a record that did not change
-    is left as it is."""
+    """Write records, a batch per transaction; a unit whose row would not
+    change (its record, and what this module reads from it) is left as it is,
+    so a re-read with a corrected reader rewrites only what it corrects."""
     out = Written()
     rows: list[tuple] = []
     for record in records:
