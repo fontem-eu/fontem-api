@@ -147,7 +147,7 @@ def test_an_unchanged_record_is_not_emitted_again(tmp_path):
     assert sorted(log.events) == ["UpsertAuthority", "UpsertCompany", "UpsertCompany",
                                   "UpsertContract", "UpsertContract"]
     again = b.load_year(path, 2025, _Log(), state, {})
-    assert again == {"records": 2, "emitted": 0, "unchanged": 2, "events": 0}
+    assert again == {"records": 2, "emitted": 0, "unchanged": 2, "events": 0, "known_before": 2}
 
 
 def test_html_entities_in_the_bulk_files_are_decoded():
@@ -214,3 +214,40 @@ def test_the_digest_does_not_depend_on_which_record_met_the_buyer_first():
     later = b.events_for(_rec(), {BUYER_NIF: b.authority_id_for(BUYER_NIF, None, {})}, set())
     assert [e[0] for e in first][0] == "UpsertAuthority" and len(later) == len(first) - 1
     assert b.digest(first) == b.digest(later)
+
+
+@pytest.mark.parametrize("typed, title", [
+    ("Aquisição de serviços<br/>de limpeza", "Aquisição de serviços de limpeza"),
+    ("Obras  <BR> \n na escola<br />", "Obras na escola"),
+    ("Aquisição&lt;br/&gt;de papel", "Aquisição de papel"),
+    ("Ampolas (600mcg<>1ml)", "Ampolas (600mcg<>1ml)"),
+    ("moeda de coleção <o mundo digital>", "moeda de coleção <o mundo digital>"),
+])
+def test_a_line_break_typed_into_a_title_becomes_a_space(typed, title):
+    # 3,760 BASE titles in prod carried a raw "<br/>" (2026-12-16); other
+    # angle brackets are text ("600mcg<>1ml", "<o mundo digital>").
+    assert _contract(_rec(objectoContrato=typed))["title"] == title
+
+
+def test_an_empty_year_file_is_loaded_as_nothing_and_called_broken(tmp_path):
+    """IMPIC's update of 2026-12-13 shipped 9 yearly files as 172 empty bytes."""
+    full = tmp_path / "contratos2024.zip"
+    with zipfile.ZipFile(full, "w") as z:
+        z.writestr("Contratos2024.json", json.dumps([_rec(), _rec(idcontrato="2")]))
+    state = b.State(None, tmp_path / "state")
+    first = b.load_year(full, 2024, _Log(), state, {})
+    assert b.shortfall(first) is None
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("Contratos2024.json", "[]")
+    counts = b.load_year(empty, 2024, _Log(), state, {})
+    assert counts["records"] == 0 and counts["known_before"] == 2
+    assert b.shortfall(counts) == "no records"
+    # Nothing was forgotten: the full file afterwards changes nothing.
+    assert b.load_year(full, 2024, _Log(), state, {})["emitted"] == 0
+
+
+def test_a_year_far_shorter_than_before_is_called_broken():
+    assert b.shortfall({"records": 40, "known_before": 100}) == "40 records, 100 loaded before"
+    assert b.shortfall({"records": 60, "known_before": 100}) is None
+    assert b.shortfall({"records": 3, "known_before": 0}) is None
