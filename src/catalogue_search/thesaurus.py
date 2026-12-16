@@ -78,6 +78,12 @@ class Expansion:
     #: Phrase (compared form) -> weight, and phrase -> the English label it came from.
     phrases: dict[str, float] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    #: Phrase -> the question's words it stands for, each as strongly as the link
+    #: that led to it: "rape" covers "violence" at WEIGHTS["rt_nt"].
+    covers: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: The question's words that name a concept, and those that name a place.
+    known: set[str] = field(default_factory=set)
+    places: set[str] = field(default_factory=set)
 
 
 class Thesaurus:
@@ -103,7 +109,11 @@ class Thesaurus:
     def named_in(self, text: str) -> list[str]:
         """The concepts whose label appears in a text, longest labels first, a
         word used once: "sexual violence" wins over "violence" inside it."""
-        found: list[str] = []
+        return list(dict.fromkeys(cid for cid, _ in self._named(text)))
+
+    def _named(self, text: str) -> list[tuple[str, tuple[str, ...]]]:
+        """Each concept a text names, with the words that name it."""
+        found: list[tuple[str, tuple[str, ...]]] = []
         tokens = words(text)
         used = [False] * len(tokens)
         for size in range(min(MAX_WORDS, len(tokens)), 0, -1):
@@ -112,12 +122,12 @@ class Thesaurus:
                     continue
                 if size == 1 and (len(tokens[start]) < 3 or tokens[start] in FUNCTION_WORDS):
                     continue
-                key = " ".join(tokens[start:start + size])
-                cids = self._by_label.get(key)
+                span = tuple(tokens[start:start + size])
+                cids = self._by_label.get(" ".join(span))
                 if cids:
-                    found += sorted(cids)
+                    found += [(cid, span) for cid in sorted(cids)]
                     used[start:start + size] = [True] * size
-        return list(dict.fromkeys(found))
+        return found
 
     def _reach(self, cid: str) -> list[tuple[str, float]]:
         """A named concept and the ones its links lead to, each with its weight."""
@@ -133,20 +143,41 @@ class Thesaurus:
 
     def expand(self, text: str) -> Expansion:
         """The concepts a text names, their narrower, related and broader
-        concepts, and the English phrases to look for, each with its weight."""
+        concepts, and the English phrases to look for, each with its weight and
+        the words of the text it stands for. A place (EuroVoc's geography
+        domain: countries, regions, groups of countries) is marked as one."""
         out = Expansion()
         weights: dict[str, float] = {}
-        for cid in self.named_in(text):
-            out.named += self.english(cid)[:1]
+        stands_for: dict[str, list[tuple[tuple[str, ...], float]]] = {}
+        for cid, span in self._named(text):
+            out.named += [n for n in self.english(cid)[:1] if n not in out.named]
+            out.known.update(span)
+            if self._concepts.get(cid, {}).get("geo"):
+                out.places.update(span)
             for reached, weight in self._reach(cid):
                 weights[reached] = max(weights.get(reached, 0.0), weight)
+                stands_for.setdefault(reached, []).append((span, weight))
         for cid, weight in weights.items():
             for label in self.english(cid):
                 key = phrase(label)
-                if key and out.phrases.get(key, 0.0) < weight:
+                if not key:
+                    continue
+                _cover(out.covers.setdefault(key, {}), key, stands_for[cid])
+                if out.phrases.get(key, 0.0) < weight:
                     out.phrases[key] = weight
                     out.labels[key] = label
         return out
+
+
+def _cover(covered: dict[str, float], key: str,
+           spans: list[tuple[tuple[str, ...], float]]) -> None:
+    """What a phrase found in an entry says of the question's words. A phrase
+    that is only part of the words naming a concept ("air" of "air pollution")
+    covers itself, not the concept."""
+    own = set(key.split())
+    for span, weight in spans:
+        for word in (own & set(span)) if own < set(span) else span:
+            covered[word] = max(covered.get(word, 0.0), weight)
 
 
 @functools.lru_cache(maxsize=1)
