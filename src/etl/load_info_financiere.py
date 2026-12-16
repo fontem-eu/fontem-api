@@ -127,8 +127,8 @@ def step_index(conn, session, *, full: bool, sample: int | None) -> Counter:
     for url in urls:
         with session.get(url, stream=True, timeout=3600) as resp:
             resp.raise_for_status()
-            written = index.write(conn, index.jsonl(resp.iter_lines()))
-        counts.update(read=written.read, written=written.written, unkeyed=written.unkeyed)
+            result = index.write(conn, index.jsonl(resp.iter_lines()))
+        counts.update(read=result.read, written=result.changed, unkeyed=result.unkeyed)
         logger.info("index: %s", dict(counts))
     return counts
 

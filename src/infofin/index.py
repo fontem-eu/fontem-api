@@ -272,7 +272,7 @@ class Written:
     """What a write did."""
 
     read: int = 0
-    written: int = 0
+    changed: int = 0
     unkeyed: int = 0
 
 
@@ -289,10 +289,10 @@ def write(conn: psycopg.Connection, records: Iterable[dict], batch: int = 5000) 
             continue
         rows.append(r)
         if len(rows) >= batch:
-            out.written += _write_rows(conn, rows)
+            out.changed += _write_rows(conn, rows)
             rows = []
     if rows:
-        out.written += _write_rows(conn, rows)
+        out.changed += _write_rows(conn, rows)
     return out
 
 

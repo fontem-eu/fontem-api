@@ -178,10 +178,10 @@ ALL = ("press", "esef", "rectif", "old", "nolei")
 @needs_db
 def test_a_second_read_of_the_index_changes_nothing(conn):
     first = index.write(conn, [record(n) for n in ALL])
-    assert (first.read, first.written, first.unkeyed) == (5, 5, 0)
-    assert index.write(conn, [record(n) for n in ALL]).written == 0
+    assert (first.read, first.changed, first.unkeyed) == (5, 5, 0)
+    assert index.write(conn, [record(n) for n in ALL]).changed == 0
     changed = {**record("press"), "informationdeposee_inf_tit_inf": "Corrected title"}
-    assert index.write(conn, [changed]).written == 1
+    assert index.write(conn, [changed]).changed == 1
     title = conn.execute("SELECT title FROM infofin.unit WHERE uin = '117523_20261216'").fetchone()
     assert title == ("Corrected title",)
 
