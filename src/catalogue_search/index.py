@@ -96,8 +96,16 @@ def dataset_entry(row: dict) -> Entry:
              "time": row.get("time_unit"), "source": row.get("source")})
 
 
+def _first_sentence(text: str | None, limit: int = 240) -> str:
+    """Enough of a long description to say what it covers."""
+    text = " ".join((text or "").split())
+    end = text.find(". ")
+    return (text if end < 0 else text[:end + 1])[:limit]
+
+
 def source_entry(desc: dict) -> Entry:
-    """A source the graph is built from, by its own description."""
+    """A source the graph is built from, by its own description. The whole of
+    it is searched; a result carries its first sentence and its record types."""
     parts = [desc.get("summary"), desc.get("coverage"), desc.get("use"),
              " ".join(desc.get("answers") or ()), " ".join(desc.get("entities") or ())]
     return Entry(
@@ -106,8 +114,9 @@ def source_entry(desc: dict) -> Entry:
         text=" ".join(p for p in parts if p),
         how={"tool": "query_graph", "lang": "cypher",
              "records": list(desc.get("entities") or ()),
-             "coverage": desc.get("coverage"), "use": desc.get("use"),
-             "properties": "get_schema lists each record's properties and links"})
+             "coverage": _first_sentence(desc.get("coverage")),
+             "properties": ("get_schema with labels=<these records> gives their "
+                            "properties and links")})
 
 
 def doc_entry(article: dict) -> Entry:

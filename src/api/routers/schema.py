@@ -16,9 +16,10 @@ prompt on models whose context can afford it.
 from __future__ import annotations
 
 import time
+from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query as QueryParam
 from neo4j import Query
 from neo4j.exceptions import Neo4jError
 
@@ -344,19 +345,50 @@ def _derive(client: Neo4jClient) -> dict:
     openapi_extra=agent_tool(
         name="get_schema",
         when=(
-            "Returns the graph's schema: every node label with its "
-            "property keys and count, every relationship type WITH its "
-            "direction (from-label to to-label), and the query conventions "
-            "(country code format, value units, which edges are "
-            "bookkeeping). Call this BEFORE writing any graph query."
+            "you need a record type's properties, its links WITH their direction, "
+            "and the query conventions (country code format, value units) before "
+            "writing a graph query. Name the record types you need in `labels` "
+            "(e.g. 'Politician,ParliamentVote'): the whole schema is long"
         ),
         group="docs",
         core=True,
     ),
 )
 @inject
-async def graph_schema(client: FromDishka[Neo4jClient]) -> dict:
-    """The live graph schema, cached server-side."""
+async def graph_schema(
+    client: FromDishka[Neo4jClient],
+    labels: Annotated[str | None, QueryParam(
+        max_length=500,
+        description="Record types to describe, comma-separated; all when absent")] = None,
+) -> dict:
+    """The live graph schema, cached server-side; with `labels`, only those
+    record types, the links that touch them and the conventions about them."""
+    payload = await _whole(client)
+    wanted = {w.strip() for w in (labels or "").split(",") if w.strip()}
+    return schema_of(payload, wanted) if wanted else payload
+
+
+def schema_of(payload: dict, wanted: set[str]) -> dict:
+    """The schema cut to some record types. A convention naming no record type
+    at all (country codes, units) is about every query and stays."""
+    known = {n["label"] for n in payload.get("node_labels", [])}
+    asked = {label for label in known if label.lower() in {w.lower() for w in wanted}}
+
+    def names(text: str) -> set[str]:
+        return {label for label in known if label in text}
+    return {
+        "conventions": [c for c in payload.get("conventions", [])
+                        if not names(c) or names(c) & asked],
+        "relationships": [r for r in payload.get("relationships", [])
+                          if r.get("from") in asked or r.get("to") in asked],
+        "node_labels": [n for n in payload.get("node_labels", []) if n["label"] in asked],
+        "unknown": sorted(w for w in wanted if w.lower() not in {a.lower() for a in asked}),
+        "cached_at": payload.get("cached_at"),
+    }
+
+
+async def _whole(client: Neo4jClient) -> dict:
+    """The whole schema, derived at most once per CACHE_TTL_SECONDS."""
     now = time.time()
     if _cache["payload"] is not None and now - _cache["at"] < CACHE_TTL_SECONDS:
         return _cache["payload"]

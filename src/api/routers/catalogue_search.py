@@ -41,7 +41,7 @@ def search_catalogue(
     request: Request,
     q: Annotated[str, Query(min_length=2, max_length=300,
                             description="The subject, in plain words, any EU language")],
-    limit: Annotated[int, Query(ge=1, le=20, description="How many results")] = 8,
+    limit: Annotated[int, Query(ge=1, le=20, description="How many results")] = 5,
 ) -> dict:
     """The data sets, sources and articles that answer a subject, best first: each
     with what matched, the breakdowns that fit and how to query it."""

@@ -319,3 +319,36 @@ def test_the_data_quality_indexes_are_ensured():
     assert len(names) == len(set(names))
     for name, target in graph_schema.DQ_INDEXES:
         assert f"CREATE INDEX {name} IF NOT EXISTS FOR {target}" in graph_schema._STATEMENTS  # pylint: disable=protected-access
+
+
+def test_a_caller_can_ask_for_some_record_types_only():
+    """The whole schema runs to 27,000 characters, which a fact check paid for
+    on every look-up; one asking for two record types gets those."""
+    payload = {
+        "conventions": ["Country codes are ISO-3166 alpha-3.",
+                        "Contracts point at their winners: (Contract)-[:AWARDED_TO]->(Company).",
+                        "A Politician has a group; a ParliamentVote lists its voters."],
+        "relationships": [{"pattern": "(Contract)-[:AWARDED_TO]->(Company)", "from": "Contract",
+                           "to": "Company"},
+                          {"pattern": "(Speech)-[:SPOKEN_BY]->(Politician)", "from": "Speech",
+                           "to": "Politician"}],
+        "node_labels": [{"label": "Company"}, {"label": "Contract"}, {"label": "Politician"},
+                        {"label": "Speech"}, {"label": "ParliamentVote"}],
+        "cached_at": 1.0}
+    cut = schema_mod.schema_of(payload, {"politician", "Nonsense"})
+    assert [n["label"] for n in cut["node_labels"]] == ["Politician"]
+    assert [r["pattern"] for r in cut["relationships"]] == ["(Speech)-[:SPOKEN_BY]->(Politician)"]
+    assert cut["conventions"] == ["Country codes are ISO-3166 alpha-3.",
+                                  "A Politician has a group; a ParliamentVote lists its voters."]
+    assert cut["unknown"] == ["Nonsense"]
+
+
+def test_the_labels_parameter_reaches_the_cut():
+    _fresh_cache()
+    client = make_test_client(neo4j_client=FakeNeo4jClient())
+    whole = client.get("/schema/graph").json()
+    some = client.get("/schema/graph", params={"labels": "Company"}).json()
+    cleanup_dishka()
+    assert {n["label"] for n in whole["node_labels"]} == {"Company", "Contract"}
+    assert [n["label"] for n in some["node_labels"]] == ["Company"]
+    assert len(some["relationships"]) == 1
