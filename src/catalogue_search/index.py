@@ -11,9 +11,15 @@ store. A question finds them three ways at once:
   * meaning: LaBSE embeddings of the question and of each entry, which also
     carry a question asked in another language.
 
-The two rankings are fused (reciprocal rank fusion), so an entry found by both
-rises above one found by either. Each result says how to query it: for a data
-set, the dimension values that matched and a query to start from.
+Words and meaning are each scaled to 0..1 and added, so an entry found by both
+rises above one found by either. Each result says how much of the question it
+covers (fit), what it lacks (missing) and how to query it: for a data set, the
+dimension values that matched and a query to start from.
+
+What a question is about is its subject words: those EuroVoc names or the
+catalogue has somewhere, less the places (every data set is broken down by
+country and region, so "in Spain" says where to look, not what for). A word
+neither knows ("granted", "risen") cannot be judged and is left out.
 """
 from __future__ import annotations
 
@@ -133,6 +139,9 @@ class Scored:
     dense: float = 0.0
     fused: float = 0.0
     matched: dict[str, float] = field(default_factory=dict)
+    #: The question's subject words it has, itself or through EuroVoc, each as
+    #: strongly as the link that led there (1 for the word itself).
+    covered: dict[str, float] = field(default_factory=dict)
 
 
 class CatalogueIndex:
@@ -161,13 +170,20 @@ class CatalogueIndex:
                     logger.warning("catalogue search: entries not embedded (%s)",
                                    type(exc).__name__)
 
+    def _found(self, key: str) -> int:
+        """How many entries have a phrase anywhere."""
+        padded = f" {key} "
+        return sum(1 for e in self.entries
+                   if padded in e.title_words or padded in e.text_words
+                   or any(padded in v for v in e.value_words.values()))
+
     def _idf(self, key: str) -> float:
         """Rarer phrases say more: "rape" more than "rate"."""
-        padded = f" {key} "
-        found = sum(1 for e in self.entries
-                    if padded in e.title_words or padded in e.text_words
-                    or any(padded in v for v in e.value_words.values()))
-        return math.log(1 + len(self.entries) / (1 + found))
+        return math.log(1 + len(self.entries) / (1 + self._found(key)))
+
+    def _subject(self, own: set[str], expansion: Expansion) -> set[str]:
+        """The question's words that say what it is about (see the module)."""
+        return {w for w in own - expansion.places if w in expansion.known or self._found(w)}
 
     def _looked_for(self, query: str, expansion: Expansion) -> dict[str, float]:
         """Phrase -> weight: the question's own words, then EuroVoc's."""
@@ -177,9 +193,10 @@ class CatalogueIndex:
                 wanted[key] = weight
         return wanted
 
-    def _lexical(self, wanted: dict[str, float], own: set[str]) -> list[Scored]:
-        """Each entry's word score, times the share of the question's own words
-        it has, so "food prices" puts the price index with its food breakdown
+    def _lexical(self, wanted: dict[str, float], subject: set[str],
+                 expansion: Expansion) -> list[Scored]:
+        """Each entry's word score, times the share of the question's subject
+        it covers, so "food prices" puts the price index with its food breakdown
         above every other price."""
         idf = {key: self._idf(key) for key in wanted}
         scored = []
@@ -191,8 +208,9 @@ class CatalogueIndex:
                     gain = weight * field_weight * idf[key]
                     hit.lexical += gain
                     hit.matched[key] = gain
-            if own:
-                hit.lexical *= 0.5 + 0.5 * len(own & hit.matched.keys()) / len(own)
+                    _cover(hit.covered, key, expansion.covers.get(key, {}), subject)
+            if subject:
+                hit.lexical *= 0.5 + 0.5 * _share(hit, subject)
             scored.append(hit)
         return scored
 
@@ -212,12 +230,26 @@ class CatalogueIndex:
         """The entries that answer a question, best first, with how to query them."""
         expansion = self._thesaurus.expand(query)
         wanted = self._looked_for(query, expansion)
-        own = {w for w in words(query) if w in wanted}
-        scored = self._lexical(wanted, own)
+        subject = self._subject({w for w in words(query) if w in wanted}, expansion)
+        scored = self._lexical(wanted, subject, expansion)
         self._dense(query, scored)
         fused = _fuse(scored)
-        results = [_result(hit, wanted, expansion) for hit in fused[:limit]]
+        results = [_result(hit, wanted, expansion, subject) for hit in fused[:limit]]
         return {"query": query, "about": expansion.named, "results": results}
+
+
+def _cover(covered: dict[str, float], key: str, through: dict[str, float],
+           subject: set[str]) -> None:
+    """Mark the subject words a matched phrase covers: itself, if it is one,
+    and those EuroVoc led to it from."""
+    for word, weight in [(key, 1.0), *through.items()]:
+        if word in subject:
+            covered[word] = max(covered.get(word, 0.0), weight)
+
+
+def _share(hit: Scored, subject: set[str]) -> float:
+    """How much of the question's subject an entry covers, 0..1."""
+    return sum(hit.covered.values()) / len(subject)
 
 
 def _field_weight(entry: Entry, padded: str) -> float:
@@ -250,15 +282,22 @@ def _fuse(scored: list[Scored]) -> list[Scored]:
     return sorted((h for h in scored if h.lexical > 0 or h.dense > 0), key=lambda h: -h.fused)
 
 
-def _result(hit: Scored, wanted: dict[str, float], expansion: Expansion) -> dict:
+def _result(hit: Scored, wanted: dict[str, float], expansion: Expansion,
+            subject: set[str]) -> dict:
     entry = hit.entry
     why = [expansion.labels.get(key, key) for key, _ in
            sorted(hit.matched.items(), key=lambda kv: -kv[1])[:6]]
-    # How much of the question it covers, for the caller to tell a fit from a
-    # neighbour: 1 is every word of the question, or a meaning as close as any.
-    out = {"kind": entry.kind, "id": entry.id, "title": entry.title, "matched": why,
-           "fit": round(min(hit.fused, 1.0), 2),
-           "how": {k: v for k, v in entry.how.items() if v}}
+    out = {"kind": entry.kind, "id": entry.id, "title": entry.title, "matched": why}
+    if subject:
+        # The share of what the question is about that the entry has, so the
+        # caller can tell data that answers from data that merely sits nearby.
+        out["fit"] = round(_share(hit, subject), 2)
+        if subject - hit.covered.keys():
+            out["missing"] = sorted(subject - hit.covered.keys())
+    else:
+        # No word the catalogue or EuroVoc knows: only the ranking can tell.
+        out["fit"] = round(min(hit.fused, 1.0), 2)
+    out["how"] = {k: v for k, v in entry.how.items() if v}
     if entry.kind == "dataset":
         out["breakdowns"] = _matching_values(entry, wanted)
         out["how"]["example"] = _example(entry, out["breakdowns"])

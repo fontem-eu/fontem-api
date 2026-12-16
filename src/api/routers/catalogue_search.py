@@ -34,7 +34,10 @@ def _search(request: Request) -> CatalogueSearch:
         name="find_data",
         when=("you need to know which of Dargle's data can answer something, and how to "
               "query it: describe the subject in plain words, e.g. 'violence against women', "
-              "'house prices', 'how members voted on the AI Act', 'company profits'"),
+              "'house prices', 'how members voted on the AI Act', 'company profits'. "
+              "A result's fit is how much of the subject it holds (1: all of it) and "
+              "missing names the words it lacks; when every result lacks the subject, "
+              "Dargle does not hold that data"),
         group="discovery", core=True),
 )
 def search_catalogue(
@@ -44,5 +47,6 @@ def search_catalogue(
     limit: Annotated[int, Query(ge=1, le=20, description="How many results")] = 5,
 ) -> dict:
     """The data sets, sources and articles that answer a subject, best first: each
-    with what matched, the breakdowns that fit and how to query it."""
+    with what matched, how much of the subject it holds (fit, and the words it
+    lacks as missing), the breakdowns that fit and how to query it."""
     return _search(request).search(q, limit)

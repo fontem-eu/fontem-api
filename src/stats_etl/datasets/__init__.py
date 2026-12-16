@@ -253,7 +253,10 @@ SEED_DATASETS: list[Dataset] = [
     _ds("edat_lfse_04", "Population by educational attainment × NUTS-2",
         "education", [2]),
     _ds("rd_e_gerdreg", "R&D expenditure (% GDP) × NUTS-2",
-        "rd", [2]),
+        "rd", [2],
+        notes="Research and development spending (GERD) by who does it: "
+              "sectperf BES business, GOV government, HES universities, PNP "
+              "private non-profit, TOTAL; unit PC_GDP, MIO_EUR, EUR_HAB."),
     _ds("rd_p_persreg", "R&D personnel × NUTS-2",
         "rd", [2]),
     _ds("htec_emp_reg2", "High-tech employment × NUTS-2",
@@ -373,7 +376,9 @@ SEED_DATASETS: list[Dataset] = [
     _ds("gov_10a_main",
         "Government revenue, expenditure and main aggregates",
         "government", [0],
-        notes="sector S13 general government (S1311 central ... S1314 social "
+        notes="What governments take in and spend, and their budget deficit "
+              "or surplus (B9). "
+              "sector S13 general government (S1311 central ... S1314 social "
               "security), S1 total economy, S212 EU institutions; na_item TE "
               "total expenditure, TR total revenue, B9 net lending/borrowing, "
               "D2REC taxes on production, D5REC current taxes on income and "
@@ -382,7 +387,9 @@ SEED_DATASETS: list[Dataset] = [
     _ds("gov_10a_exp",
         "Government expenditure by function (COFOG)",
         "government", [0],
-        notes="cofog99 GF01 general public services ... GF10 social "
+        notes="Government spending on each function: defence, health, "
+              "education, police, social protection and the rest. "
+              "cofog99 GF01 general public services ... GF10 social "
               "protection, TOTAL; na_item TE total expenditure and its "
               "transactions; sector S13 and subsectors; unit MIO_EUR, PC_GDP, "
               "PC_TOT."),
@@ -421,7 +428,9 @@ SEED_DATASETS: list[Dataset] = [
     _ds("prc_hicp_aind",
         "HICP: annual average index and rate of change",
         "prices", [0],
-        notes="coicop CP00 all items and its divisions; unit INX_A_AVG "
+        notes="Consumer price inflation as the EU measures it, all items and "
+              "by what households buy (food, energy, rents, transport...). "
+              "coicop CP00 all items and its divisions; unit INX_A_AVG "
               "annual average index, RCH_A_AVG annual average rate of "
               "change (%)."),
 

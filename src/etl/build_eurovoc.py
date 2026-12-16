@@ -49,6 +49,12 @@ SELECT ?c ?l WHERE {{ ?c skos:inScheme <{scheme}> ; {prop} ?l .
 _LINKS = """PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 SELECT ?c ?o WHERE {{ ?c skos:inScheme <{scheme}> ; {prop} ?o . ?o skos:inScheme <{scheme}> .
   FILTER(STRSTARTS(STR(?c), "{prefix}{digit}")) }}"""
+#: The concepts of domain 72, GEOGRAPHY: countries, regions and groups of
+#: countries, each in a microthesaurus numbered 72xx ("7206 Europe").
+_GEOGRAPHY = """PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+SELECT ?c WHERE {{ ?m a <{prefix}schema#MicroThesaurus> ; skos:prefLabel ?ml .
+  FILTER(lang(?ml) = "en" && STRSTARTS(STR(?ml), "72"))
+  ?c skos:inScheme ?m ; skos:inScheme <{scheme}> . }}"""
 
 
 def _rows(client: httpx.Client, template: str, **params) -> list[dict]:
@@ -78,8 +84,8 @@ def _id(uri: str) -> str:
 
 
 def build(client: httpx.Client) -> dict:
-    """The thesaurus: per concept its labels by language (preferred first) and
-    its broader, narrower and related concepts."""
+    """The thesaurus: per concept its labels by language (preferred first), its
+    broader, narrower and related concepts, and ``"geo": true`` on a place."""
     concepts: dict[str, dict] = {}
     for prop in ("skos:prefLabel", "skos:altLabel"):
         for lang in LANGUAGES:
@@ -95,6 +101,10 @@ def build(client: httpx.Client) -> dict:
                 concept = concepts.get(_id(row["c"]["value"]))
                 if concept is not None:
                     concept.setdefault(short, []).append(_id(row["o"]["value"]))
+    for row in _rows(client, _GEOGRAPHY):
+        concept = concepts.get(_id(row["c"]["value"]))
+        if concept is not None:
+            concept["geo"] = True
     return {"source": "EuroVoc, Publications Office of the European Union",
             "url": ("https://op.europa.eu/en/web/eu-vocabularies/dataset/-/resource"
                     "?uri=http://publications.europa.eu/resource/dataset/eurovoc"),

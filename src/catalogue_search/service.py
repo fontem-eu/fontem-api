@@ -2,9 +2,10 @@
 declares, kept for a while, and embedded through fontem-linguistics.
 
 The entries come from the places that already know: each producer's own
-DESCRIPTION (src.etl.registry), the statistics store's data set table, and the
-documentation manifest. Built on first use and rebuilt after REFRESH_S, so a new
-data set is found within hours without a deploy.
+DESCRIPTION (src.etl.registry), the statistics store's data set table (each data
+set described as this code's seed list has it: the store's copy is refreshed only
+by the next sync), and the documentation manifest. Built on first use and rebuilt
+after REFRESH_S, so a new data set is found within hours without a deploy.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import httpx
 from src.catalogue_search.index import CatalogueIndex, Embed, dataset_entry, doc_entry, source_entry
 from src.catalogue_search.thesaurus import load
 from src.etl.registry import discover
+from src.stats_etl.datasets import SEED_DATASETS
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,7 @@ REFRESH_S = 6 * 3600
 MANIFEST = Path(__file__).resolve().parent.parent / "docs" / "manifest.json"
 #: The service takes at most 256 texts per call.
 EMBED_BATCH = 256
+_SEEDS = {seed.code: seed for seed in SEED_DATASETS}
 
 
 def linguistics_embedder(base_url: str, timeout: float = 3.0) -> Embed:
@@ -59,7 +62,8 @@ def build(stats_source, embed: Embed | None) -> CatalogueIndex:
     entries = [source_entry(d.as_dict()) for d in discover()]
     if stats_source is not None and getattr(stats_source, "configured", False):
         try:
-            entries += [dataset_entry(row) for row in stats_source.list_datasets()
+            entries += [dataset_entry(_as_described(row))
+                        for row in stats_source.list_datasets()
                         if row.get("enabled", True) and row.get("code")]
         except Exception as exc:  # pylint: disable=broad-except
             # The graph's sources still answer; half a catalogue beats an error.
@@ -67,6 +71,15 @@ def build(stats_source, embed: Embed | None) -> CatalogueIndex:
                            type(exc).__name__)
     entries += [doc_entry(a) for a in _docs() if a.get("id")]
     return CatalogueIndex(entries, load(), embed)
+
+
+def _as_described(row: dict) -> dict:
+    """A data set's row with the label and notes the code gives it."""
+    seed = _SEEDS.get(row["code"])
+    if seed is None:
+        return row
+    return {**row, "label": seed.label or row.get("label"),
+            "notes": seed.notes or row.get("notes")}
 
 
 class CatalogueSearch:  # pylint: disable=too-few-public-methods
