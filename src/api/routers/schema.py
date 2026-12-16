@@ -363,7 +363,7 @@ async def graph_schema(
 ) -> dict:
     """The live graph schema, cached server-side; with `labels`, only those
     record types, the links that touch them and the conventions about them."""
-    payload = await _whole(client)
+    payload = _whole(client)
     wanted = {w.strip() for w in (labels or "").split(",") if w.strip()}
     return schema_of(payload, wanted) if wanted else payload
 
@@ -387,7 +387,7 @@ def schema_of(payload: dict, wanted: set[str]) -> dict:
     }
 
 
-async def _whole(client: Neo4jClient) -> dict:
+def _whole(client: Neo4jClient) -> dict:
     """The whole schema, derived at most once per CACHE_TTL_SECONDS."""
     now = time.time()
     if _cache["payload"] is not None and now - _cache["at"] < CACHE_TTL_SECONDS:
