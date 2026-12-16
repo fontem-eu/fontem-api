@@ -306,3 +306,16 @@ def test_an_export_cut_short_is_read_again_then_fails_the_run(conn):
     assert (counts["read"], api.exports) == (5, 2)
     with pytest.raises(RuntimeError, match="short after 3 reads"):
         job.step_index(conn, _Api([record(n) for n in ALL], cut=9), full=True, sample=None)
+
+
+@needs_db
+def test_one_files_run_at_a_time(conn, monkeypatch):
+    index.write(conn, [record(n) for n in ALL])
+    monkeypatch.setattr(cache.Cache, "from_env", classmethod(lambda cls: _Store()))
+    with psycopg.connect(DSN, autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (job.FILES_LOCK,))
+        busy = job.step_files(conn, _Answers(), max_files=10, pause=0, formats=None)
+        assert busy == {"skipped_busy": 1}
+        other.execute("SELECT pg_advisory_unlock(%s)", (job.FILES_LOCK,))
+    answers = _Answers(*[(200, b"x")] * 5)
+    assert job.step_files(conn, answers, max_files=10, pause=0, formats=None)["kept"] == 5

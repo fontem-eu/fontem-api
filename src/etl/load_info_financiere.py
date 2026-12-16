@@ -50,6 +50,8 @@ USER_AGENT = "dargle-etl/1.0 (open-data re-use; info-financiere bulk, one connec
 #: A daily run re-reads the last week: corrections and late units.
 OVERLAP = timedelta(days=7)
 EMIT_BATCH = 2000
+#: The advisory lock the files step holds (one fetcher of DILA's files at a time).
+FILES_LOCK = 718_210_001
 
 #: Read by src.etl._run_wrapper into events.etl_run.summary.
 LAST_SUMMARY: str | None = None
@@ -166,6 +168,21 @@ def step_files(conn, session, *, max_files: int, pause: float,
     if store is None:
         logger.warning("files: INFOFIN_CACHE_* unset; nothing fetched")
         return Counter(skipped_no_cache=1)
+    # One fetcher at a time: the daily run passes over its files while a
+    # first load's Job (days long) holds the lock, and DILA is asked once.
+    if not conn.execute("SELECT pg_try_advisory_lock(%s)", (FILES_LOCK,)).fetchone()[0]:
+        logger.info("files: another run is fetching; this one leaves the files to it")
+        return Counter(skipped_busy=1)
+    try:
+        return _fetch_files(conn, session, store, max_files=max_files, pause=pause,
+                            formats=formats)
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(%s)", (FILES_LOCK,))
+
+
+def _fetch_files(  # pylint: disable=too-many-arguments
+        conn, session, store, *, max_files: int, pause: float,
+        formats: list[str] | None) -> Counter:
     counts: Counter = Counter()
     while counts["asked"] < max_files:
         paths = cache.missing(conn, formats=formats, limit=min(1000, max_files - counts["asked"]))
