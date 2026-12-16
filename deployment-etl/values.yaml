@@ -268,6 +268,24 @@ tedNotices:
   # A month's package is read in about five minutes.
   deadlineSeconds: 7200
 
+# France's regulated information (src/etl/load_info_financiere.py, gitops#896):
+# DILA's info-financière, daily. The index is a bulk export; each content file
+# is fetched once into the object store (infofinCache: the minio of tedRaw, its
+# own bucket). The first load (--all, then files over days) is a Job by hand.
+infoFinanciere:
+  enabled: false
+  schedule: "15 8 * * *"
+  suspended: false
+  args: []
+  deadlineSeconds: 7200
+  cache:
+    enabled: false
+    endpoint: ""
+    bucket: info-financiere
+    credentialsSecret: minio-credentials
+    accessKeyKey: MINIO_ROOT_USER
+    secretKeyKey: MINIO_ROOT_PASSWORD
+
 tedCompanyProfiles:
   enabled: false
   schedule: "30 9 * * *"

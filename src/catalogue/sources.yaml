@@ -128,6 +128,15 @@ loaded:
     country: FRA
     cronjobs: [etl-amf-notices]
     access: "Published notices (PDF), indexed in BDIF; read and kept whole"
+  load_info_financiere:
+    source_id: fr-info-financiere
+    name: Info-financière (AMF, DILA)
+    scope: national
+    category: securities_filings
+    country: FRA
+    cronjobs: [etl-info-financiere]
+    access: "Bulk index export (Opendatasoft) and one file per unit, each fetched once"
+    issue: fontem/gitops#896
   load_inpi_accounts:
     source_id: fr-annual-accounts
     name: Comptes annuels (INPI)

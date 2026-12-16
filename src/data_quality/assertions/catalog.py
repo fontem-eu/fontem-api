@@ -98,6 +98,9 @@ _TED_SOURCE = "ted.source"
 
 #: load_inpi_accounts creates it on its first run (src/inpi/accounts.py).
 _INPI_ACCOUNT = "inpi.account"
+_INFOFIN_UNIT = "infofin.unit"
+_INFOFIN_EMITTED = "infofin.emitted"
+_INFOFIN_FILE = "infofin.file"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
 _INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
 #: Least share of public filings in a sample (measured: see the assertion).
@@ -443,6 +446,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-inpi-accounts": 912,
     "etl-ted-notices": 30,            # daily
     "etl-ted-company-profiles": 30,   # daily
+    "etl-info-financiere": 30,        # daily
     # Weekly (Mondays) national contract registers: Portugal's BASE and
     # France's DECP; a day of slack.
     "etl-base-pt": 192,
@@ -1414,6 +1418,64 @@ ASSERTIONS: list[Assertion] = [
         "A supplier that gives no number is told from its namesakes by its town and postcode. "
         "Measured on 320 notices of 2012 to 2026: 91% in 2012, all since 2021. Far fewer "
         "means an address is read from the wrong element. A 0.1% sample of pages.",
+    ),
+
+    # ---- France's regulated information (load_info_financiere; 2026-12-16) -----
+    Assertion(
+        "stats.infofin_index_fresh", STATS,
+        "The index of France's regulated information is current", WARN, "stats",
+        _stats_guarded(_INFOFIN_UNIT, ("violations",),
+                       "SELECT count(*) AS violations FROM (SELECT max(sent_to_amf) AS newest "
+                       "FROM infofin.unit) x WHERE newest < now() - interval '4 days'"),
+        zero_violations("days-old index"),
+        "DILA publishes units every business day (about 100 a day); the newest held older "
+        "than four days means the daily export stopped or came back empty.",
+    ),
+    Assertion(
+        "stats.infofin_units_have_a_file", STATS,
+        "Every unit of regulated information names its file", WARN, "stats",
+        _stats_guarded(_INFOFIN_UNIT, ("violations", "total"),
+                       "SELECT count(*) FILTER (WHERE file IS NULL OR title IS NULL "
+                       "OR type_code IS NULL) AS violations, count(*) AS total FROM infofin.unit"),
+        zero_violations("units without a file, title or type", total_key="total"),
+        "DILA's metadata requires the file, title and primary type of every unit; one "
+        "without them was read from the wrong field of the export.",
+    ),
+    Assertion(
+        "stats.infofin_esef_reports_kept", STATS,
+        "Every ESEF annual report of France's regulated information is kept", WARN, "stats",
+        _stats_guarded(_INFOFIN_FILE, ("violations", "total"),
+                       "SELECT count(*) FILTER (WHERE f.file IS NULL) AS violations, "
+                       "count(*) AS total FROM infofin.unit u LEFT JOIN infofin.file f "
+                       "ON f.file = u.file AND f.status = 200 WHERE u.format = 'zip' "
+                       "AND u.sent_to_amf < now() - interval '2 days'"),
+        zero_violations("ESEF zips not kept", total_key="total"),
+        "The annual reports' ESEF zips are fetched first (src/infofin/cache.py) and feed "
+        "the financial statements; one not kept two days on was refused by DILA or the "
+        "object store failed.",
+    ),
+    Assertion(
+        "stats.infofin_units_on_graph", STATS,
+        "Every unit of regulated information is on the graph", WARN, "stats",
+        _stats_guarded(_INFOFIN_EMITTED, ("violations", "total"),
+                       "SELECT count(*) FILTER (WHERE e.agent IS NULL) AS violations, "
+                       "count(*) AS total FROM infofin.unit u LEFT JOIN infofin.emitted e "
+                       "USING (agent, uin) WHERE u.loaded_at < now() - interval '2 days'"),
+        zero_violations("units never emitted", total_key="total"),
+        "Each unit becomes a Disclosure (system fr-info-financiere) in the run that reads "
+        "it; one left out for two days means the graph step failed.",
+    ),
+    Assertion(
+        "coverage.infofin_recent_units_filed_by", COVERAGE,
+        "Recent regulated information of French listed companies is filed by a company",
+        WARN, "cypher",
+        "MATCH (d:Disclosure {system: 'fr-info-financiere'}) WHERE d.year >= 2021 "
+        "RETURN count(d) AS total, count { (d)-[:FILED_BY]->() } AS covered",
+        min_coverage(0.9, "units since 2021 FILED_BY a company"),
+        "Measured on prod before the load (2026-12-16): 95.9% of the units since 2021 name "
+        "an issuer the graph holds by LEI or by an ISIN listed for one company (59% of all "
+        "units: before 2018 issuers rarely gave an LEI and FIRDS does not list delisted "
+        "shares). Far fewer means the LEI or ISIN look-up broke.",
     ),
 
     # ---- INPI filed annual accounts (load_inpi_accounts; 2026-12-11) ---------

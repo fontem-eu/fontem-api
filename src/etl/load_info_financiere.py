@@ -1,0 +1,242 @@
+"""France's regulated information (AMF, DILA "info-financière"), whole.
+
+Three steps, each resumable; a run does them in order:
+
+1. index: the metadata of every information unit, in bulk from DILA's
+   Opendatasoft export, into the stats store's ``infofin`` schema
+   (src/infofin/index.py). The first run reads all of it (~540k units since
+   2008); a daily run reads the units sent since the newest held, less a
+   week for late corrections.
+2. files: the content file of each unit, fetched once from DILA into the
+   object store (src/infofin/cache.py), ESEF annual reports first, then the
+   newest; ``--max-files`` bounds a run.
+3. graph: one :Disclosure per unit, FILED_BY its company
+   (src/infofin/graph.py); only what changed is emitted.
+
+``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
+only, through all three steps.
+
+Usage::
+
+    python -m src.etl.load_info_financiere --all                 # first load, all units
+    python -m src.etl.load_info_financiere                       # daily
+    python -m src.etl.load_info_financiere --sample 2000         # shared
+    python -m src.etl.load_info_financiere --steps files --max-files 200000 --pause 0.3
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import time
+import uuid
+from collections import Counter
+from datetime import timedelta
+
+import psycopg
+import requests
+from fontem_events import EventLog
+from neo4j import GraphDatabase
+
+from src.etl.data_description import DataDescription
+from src.etl.dry_run_log import DryRunEventLog
+from src.infofin import cache, graph, index
+
+logger = logging.getLogger(__name__)
+
+PRODUCER = "load_info_financiere"
+USER_AGENT = "dargle-etl/1.0 (open-data re-use; info-financiere bulk, one connection)"
+#: A daily run re-reads the last week: corrections and late units.
+OVERLAP = timedelta(days=7)
+EMIT_BATCH = 2000
+
+#: Read by src.etl._run_wrapper into events.etl_run.summary.
+LAST_SUMMARY: str | None = None
+
+DESCRIPTION = DataDescription(
+    producer="load_info_financiere",  # a literal: the registry reads it without importing
+    label="Regulated information of French listed companies (AMF, info-financière)",
+    theme="securities",
+    summary=(
+        "Everything companies listed in France must publish and file with the market "
+        "regulator (AMF) since 2008: results and other press releases, annual and half-year "
+        "financial reports (with their ESEF accounts), voting rights and share capital, "
+        "share buybacks, inside information, prospectus and governance notices."
+    ),
+    entities=("Disclosure", "infofin.unit", "infofin.type", "infofin.file"),
+    coverage=(
+        "Every information unit DILA publishes for the AMF, about 540,000 since April 2008, "
+        "each with its issuer (name, LEI, ISIN, ticker), document type in the AMF's "
+        "classification (French and English labels), title, language, dates sent to the AMF "
+        "and to the market, whether it corrects or adds to an earlier unit, and its file "
+        "(PDF mostly; ESEF zip for annual reports since 2021). On the graph each is a "
+        "Disclosure of system fr-info-financiere, FILED_BY the company with that LEI or "
+        "listed under that ISIN; units of issuers the graph does not hold have no FILED_BY. "
+        "The files themselves are kept, not read: no full text."
+    ),
+    upstream="DILA, info-financière (Mécanisme officiel de stockage des informations réglementées)",
+    update_freq="daily",
+    answers=(
+        "What did LVMH publish as regulated information in 2025?",
+        "When did a company publish its annual financial report, and where is the file?",
+        "Which French listed companies announced share buybacks this month?",
+        "Which announcements corrected an earlier one?",
+    ),
+    use=(
+        "Daily, the platform reads the new units from DILA's index, keeps each file once, "
+        "and adds each unit to its company's record, so a company's filings can be read "
+        "next to its accounts and owners; the annual reports' ESEF accounts feed the "
+        "financial statements."
+    ),
+    references=({
+        "name": "Info-financière: flux d'informations réglementées (flux-amf-new-prod)",
+        "publisher": "Direction de l'information légale et administrative (DILA)",
+        "maintainer": "Autorité des marchés financiers (AMF)",
+        "url": "https://www.data.gouv.fr/fr/datasets/info-financiere/",
+        "licence": "Licence Ouverte 2.0",
+        "licence_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+        "citation": "Info-financiere.gouv.fr/DILA, https://echanges.dila.gouv.fr/OPENDATA/AMF/",
+    },),
+)
+
+
+def _session() -> requests.Session:
+    session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
+    return session
+
+
+def step_index(conn, session, *, full: bool, sample: int | None) -> Counter:
+    """Read the index (all, sample or since the newest held) and the types."""
+    index.ensure_schema(conn)
+    counts: Counter = Counter()
+    resp = session.get(index.type_export_url(), timeout=120)
+    resp.raise_for_status()
+    counts["types"] = index.write_types(conn, index.jsonl(resp.iter_lines()))
+    urls: list[str]
+    if sample:
+        urls = [index.export_url(limit=sample, order_desc=True),
+                index.export_url(where=index.ESEF_ONLY, limit=20, order_desc=True)]
+    elif full:
+        urls = [index.export_url()]
+    else:
+        newest = index.newest_sent(conn)
+        since = (newest - OVERLAP) if newest else None
+        urls = [index.export_url(since=since)]
+    for url in urls:
+        with session.get(url, stream=True, timeout=3600) as resp:
+            resp.raise_for_status()
+            result = index.write(conn, index.jsonl(resp.iter_lines()))
+        counts.update(read=result.read, written=result.changed, unkeyed=result.unkeyed)
+        logger.info("index: %s", dict(counts))
+    return counts
+
+
+def step_files(conn, session, *, max_files: int, pause: float,
+               formats: list[str] | None) -> Counter:
+    """Fetch files not kept yet, up to ``max_files``."""
+    cache.ensure_schema(conn)
+    store = cache.Cache.from_env()
+    if store is None:
+        logger.warning("files: INFOFIN_CACHE_* unset; nothing fetched")
+        return Counter(skipped_no_cache=1)
+    counts: Counter = Counter()
+    while counts["asked"] < max_files:
+        paths = cache.missing(conn, formats=formats, limit=min(1000, max_files - counts["asked"]))
+        if not paths:
+            break
+        counts["asked"] += len(paths)
+        counts.update(cache.fetch(conn, store, session, paths, pause=pause))
+        logger.info("files: %s", dict(counts))
+    return counts
+
+
+def _emit(conn, driver, log, units: list[dict], counts: Counter) -> None:
+    """Emit the units of one page whose disclosure changed; note them all."""
+    with driver.session() as session:
+        found = graph.companies(session, units)
+    changed, rows = [], []
+    for unit in units:
+        company = found.get((unit["agent"], unit["uin"]))
+        body = graph.payload(unit, company)
+        dig = graph.digest(body)
+        rows.append((unit["agent"], unit["uin"], dig, company))
+        if dig != unit["digest"]:
+            changed.append(body)
+        counts["with_company" if company else "without_company"] += 1
+    if changed:
+        with log.batch(uuid.uuid4(), producer=PRODUCER) as emit:
+            for body in changed:
+                iri = graph.IRI.format(body["disclosure_id"].replace("/", "-"))
+                emit.upsert("UpsertDisclosure", iri=iri, domain="disclosure", payload=body)
+    if not isinstance(log, DryRunEventLog):
+        graph.record_emitted(conn, rows)
+    counts["emitted"] += len(changed)
+    counts["unchanged"] += len(units) - len(changed)
+
+
+def step_graph(conn, driver, log) -> Counter:
+    """Emit the units that changed since they were last emitted."""
+    graph.ensure_schema(conn)
+    counts: Counter = Counter()
+    after = ("", "")
+    while units := graph.pending(conn, after=after, limit=EMIT_BATCH):
+        after = (units[-1]["agent"], units[-1]["uin"])
+        _emit(conn, driver, log, units, counts)
+        logger.info("graph: %s", dict(counts))
+    return counts
+
+
+def _graph_driver():
+    uri = os.environ.get("NEO4J_URI", "bolt://neo4j:7687")
+    auth = (os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", ""))
+    return GraphDatabase.driver(uri, auth=auth)
+
+
+def main(argv=None) -> int:  # pylint: disable=too-many-locals
+    global LAST_SUMMARY  # pylint: disable=global-statement
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--all", action="store_true", help="read the whole index")
+    parser.add_argument("--sample", type=int, default=None,
+                        help="the N newest units and the 20 newest ESEF reports only (shared)")
+    parser.add_argument("--steps", default="index,files,graph",
+                        help="which steps, comma-separated (default all three)")
+    parser.add_argument("--max-files", type=int, default=5000,
+                        help="files to fetch in this run at most (default 5000)")
+    parser.add_argument("--pause", type=float, default=cache.PAUSE,
+                        help="seconds between two file requests")
+    parser.add_argument("--formats", default=None,
+                        help="fetch only these file formats, e.g. zip,xhtml")
+    parser.add_argument("--dry-run", action="store_true", help="emit nothing to the graph")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    steps = {s.strip() for s in args.steps.split(",") if s.strip()}
+    dsn = os.environ["STATS_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+    started = time.monotonic()
+    summary: dict[str, Counter] = {}
+    session = _session()
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        if "index" in steps:
+            summary["index"] = step_index(conn, session, full=args.all, sample=args.sample)
+        if "files" in steps:
+            formats = args.formats.split(",") if args.formats else None
+            summary["files"] = step_files(conn, session, max_files=args.max_files,
+                                          pause=args.pause, formats=formats)
+        if "graph" in steps:
+            driver = _graph_driver()
+            log = EventLog.from_env() if not args.dry_run else DryRunEventLog()
+            try:
+                summary["graph"] = step_graph(conn, driver, log)
+            finally:
+                driver.close()
+                log.close()
+    LAST_SUMMARY = "; ".join(f"{k}: {dict(v)}" for k, v in summary.items())
+    logger.info("done in %.0f s: %s", time.monotonic() - started, LAST_SUMMARY)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
