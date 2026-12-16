@@ -1,8 +1,12 @@
 """Sanity checks on the bundled SEED_DATASETS list."""
 from __future__ import annotations
 
-# pylint: disable=missing-function-docstring
+# pylint: disable=missing-function-docstring,redefined-outer-name
 
+import pytest
+
+from src.catalogue_search.index import CatalogueIndex, dataset_entry
+from src.catalogue_search.thesaurus import load
 from src.stats_etl.datasets import HEADLINES, OWN_JOB_SOURCES, SEED_DATASETS, find
 from src.stats_etl.ecb_source import ECB_DATASETS
 from src.stats_etl.oecd_source import OECD_DATASETS
@@ -187,3 +191,38 @@ def test_every_headline_names_a_seeded_dataset_and_whole_codes():
         assert find(code) is not None, code
         assert slice_ and all(k and v for k, v in slice_.items()), code
     assert HEADLINES["ilc_peps01n"]["age"] == "Y_LT18"
+
+
+@pytest.fixture(scope="module")
+def described():
+    """The catalogue search over the seeds as they are described, before any
+    load brings their breakdowns: the words a question uses must be there."""
+    return CatalogueIndex([dataset_entry({"code": d.code, "label": d.label, "theme": d.theme,
+                                          "notes": d.notes}) for d in SEED_DATASETS], load())
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("inflation in October 2022", "prc_hicp_minr"),
+    ("youth unemployment", "une_rt_m"),
+    ("government debt", "gov_10dd_edpt1"),
+    ("borrowing costs of Italy", "irt_lt_mcby_m"),
+    ("minimum wage", "earn_mw_cur"),
+    ("gender pay gap", "earn_gr_gpgr2"),
+    ("job vacancies", "jvs_q_r21"),
+    ("energy poverty", "ilc_mdes01"),
+    ("greenhouse gas emissions", "env_air_gge"),
+    ("renewable energy", "nrg_ind_ren"),
+    ("gas imports from Russia", "nrg_ti_gas"),
+    ("electricity prices for households", "nrg_pc_204"),
+    ("electricity from coal", "nrg_bal_peh"),
+    ("Ukrainian refugees under temporary protection", "migr_asytpspop"),
+    ("migrants returned after an order to leave", "migr_eirtn"),
+    ("farmers income", "aact_eaa06"),
+    ("farm subsidies", "aact_eaa01"),
+    ("people with diabetes", "hlth_ehis_cd1e"),
+])
+def test_the_figures_debates_cite_are_found_by_the_words_of_a_question(described, question,
+                                                                         answer):
+    """Questions fact checks of Parliament speeches could not answer
+    (December 2026): each finds the data set that now holds the answer."""
+    assert described.search(question, 1)["results"][0]["id"] == answer

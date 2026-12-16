@@ -14,6 +14,9 @@ WID_BULK_PAGE = "https://wid.world/bulk_download/"
 
 #: The update frequency of every yearly dataset.
 YEARLY = "1 year"
+HALF_YEARLY = "6 months"
+QUARTERLY = "3 months"
+MONTHLY = "1 month"
 
 EUROSTAT_BULK = (
     "https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/{code}/"
@@ -96,7 +99,7 @@ def _ecb(code: str, label: str, flow: str, notes: str) -> Dataset:
         dim_ids=[],
         dim_sizes=[],
         time_unit="quarter",
-        update_freq="3 months",
+        update_freq=QUARTERLY,
         enabled=True,
         notes=f"{notes} {ECB_ATTRIBUTION}",
     )
@@ -294,7 +297,7 @@ SEED_DATASETS: list[Dataset] = [
     _ds("migr_pop3ctb", "Population × citizenship × country of birth",
         "migration", [0]),
     _ds("migr_asyappctzm", "Asylum applicants (monthly) × citizenship",
-        "migration", [0], update_freq="1 month", time_unit="month"),
+        "migration", [0], update_freq=MONTHLY, time_unit="month"),
     _ds("migr_asydcfsta", "First-instance asylum decisions × citizenship",
         "migration", [0]),
 
@@ -449,7 +452,7 @@ SEED_DATASETS: list[Dataset] = [
               "index (2015 = 100 / 2025 = 100), RCH_A_AVG annual average rate "
               "of change (%). tipsho10 is the deflated index."),
     _ds("prc_hpi_q", "House price index (quarterly)",
-        "housing", [0], update_freq="3 months", time_unit="quarter",
+        "housing", [0], update_freq=QUARTERLY, time_unit="quarter",
         notes="Nominal, quarterly from 2005. purchase TOTAL, DW_NEW, DW_EXST; "
               "unit I15_Q / I25_Q quarterly index (2015 = 100 / 2025 = 100), "
               "RCH_Q change on the previous quarter, RCH_A change on the same "
@@ -693,6 +696,185 @@ SEED_DATASETS: list[Dataset] = [
               "(KND_CHDC child day care, KND_ACCOM accommodation, KND_HOM "
               "home help, ...); spdepm MT means-tested, NMT not, TOTAL; unit "
               "PC_GDP % of GDP, PPS_HAB per inhabitant, MIO_EUR, ..."),
+
+    # ── What debates cite (NUTS-0) ──────────────────────────────
+    # The figures speakers in the European Parliament quote and fact checks
+    # could not find (claims read by hand in December 2026): monthly
+    # inflation and unemployment, the deficit and debt, minimum wages and the
+    # pay gap, energy prices and where the gas comes from, emissions,
+    # returns of people ordered to leave, farm incomes. Each is a country
+    # table; the label and notes say it in the words a question uses.
+    _ds("gov_10dd_edpt1", "Government deficit and debt (excessive deficit procedure)",
+        "government", [0],
+        notes="The budget deficit or surplus and the public debt as the EU's "
+              "fiscal rules count them. na_item B9 net lending (+) / net "
+              "borrowing (-), the deficit or surplus; GD gross debt; D41PAY "
+              "interest paid; B1GQ GDP; sector S13 general government (S1311 "
+              "central, S1312 state, S1313 local, S1314 social security); "
+              "unit PC_GDP % of GDP, MIO_EUR, MIO_NAC."),
+    _ds("irt_lt_mcby_m", "Long-term government bond yields (monthly)",
+        "government", [0], update_freq=MONTHLY, time_unit="month",
+        notes="The cost of government borrowing: the 10-year government bond "
+              "yield of the EMU convergence criterion, % a year. int_rt MCBY."),
+    _ds("prc_hicp_minr", "Inflation: consumer prices, monthly (HICP)",
+        "prices", [0], update_freq=MONTHLY, time_unit="month",
+        notes="Consumer price inflation month by month, the figure in the "
+              "news. unit RCH_A annual rate of change (%), RCH_M monthly rate, "
+              "RCH_MV12MAVR 12-month average rate, I15 / I25 index; coicop18 "
+              "TOTAL all items, FOOD food incl. alcohol and tobacco, NRG "
+              "energy, ELC_GAS electricity and gas, SERV services, IGD_NNRG "
+              "non-energy industrial goods, TOT_X_NRG_FOOD core, CP01 ... CP13 "
+              "divisions (CP01 food, CP04 housing, CP07 transport). ECOICOP "
+              "ver. 2, from 1996."),
+    _ds("une_rt_m", "Unemployment rate, monthly × age × sex",
+        "labour", [0], update_freq=MONTHLY, time_unit="month",
+        notes="Unemployment and youth unemployment month by month. age TOTAL "
+              "15-74, Y_LT25 under 25 (youth), Y25-74; unit PC_ACT % of the "
+              "labour force, THS_PER thousand persons; s_adj SA seasonally "
+              "adjusted, NSA, TC trend; sex."),
+    _ds("lfsi_emp_a", "Employment rate × age × sex",
+        "labour", [0],
+        notes="How many people work: indic_em EMP_LFS employment, ACT active "
+              "population; age Y20-64 (the EU target's), Y15-64, Y15-24, "
+              "Y15-29, Y25-54, Y55-64; unit PC_POP % of the age group, "
+              "THS_PER thousand persons; sex."),
+    _ds("jvs_q_r21", "Job vacancies × activity (quarterly)",
+        "labour", [0], update_freq=QUARTERLY, time_unit="quarter",
+        notes="Open jobs employers cannot fill. indic_em JOBVAC vacancies, "
+              "JOBOCC occupied posts, JVR job vacancy rate (%), JVRCH_Q change "
+              "on the quarter; nace_r2_1 activity (NACE Rev. 2.1); sizeclas "
+              "TOTAL, GE10 ten employees or more; s_adj."),
+    _ds("earn_mw_cur", "Minimum wage, monthly (half-yearly)",
+        "labour", [0], update_freq=HALF_YEARLY, time_unit="half-year",
+        notes="The statutory national minimum wage per month, in January and "
+              "July, for the countries that have one. currency EUR, NAC "
+              "national currency, PPS purchasing power standards."),
+    _ds("earn_gr_gpgr2", "Gender pay gap × activity",
+        "labour", [0],
+        notes="How much less women earn per hour than men, % of men's average "
+              "gross hourly earnings (unadjusted). nace_r2 B-S_X_O the "
+              "headline (industry, construction and services except public "
+              "administration), and each activity."),
+    _ds("earn_nt_taxwedge", "Tax wedge on labour costs",
+        "tax", [0],
+        notes="Income tax and social contributions as % of what a worker "
+              "costs an employer, for a single person without children on "
+              "two-thirds of the average wage. unit RT %."),
+    _ds("ilc_mdes01", "Unable to keep their home adequately warm × household",
+        "social", [0],
+        notes="Energy poverty: the share of people who cannot afford to keep "
+              "their home warm. hhcomp TOTAL and household types; rskpovth "
+              "TOTAL, B_60 below the poverty threshold, A_60 above; unit PC %."),
+    _ds("ilc_pnp13", "Gender pension gap",
+        "social", [0],
+        notes="How much lower women's pensions are than men's, % (statinfo "
+              "AVG mean). age Y65-79 (the headline), Y65-74, Y_GE65."),
+    _ds("ilc_di12", "Income inequality: Gini coefficient",
+        "social", [0],
+        notes="Inequality of disposable household income, 0 (equal) to 100. "
+              "statinfo GINI_HND; age TOTAL, Y_LT18."),
+    _ds("env_air_gge", "Greenhouse gas emissions × source sector",
+        "environment", [0],
+        notes="Climate-changing emissions as reported to the UN. airpol GHG "
+              "all greenhouse gases (CO2 equivalent), CO2, CH4 methane, N2O, "
+              "fluorinated gases; src_crf TOTX4_MEMO total without land use, "
+              "CRF1A1 energy industries, CRF1A3 transport, CRF1A4 households "
+              "and services, CRF2 industrial processes, CRF3 agriculture, "
+              "CRF5 waste, ...; unit MIO_T / THS_T tonnes."),
+    _ds("env_wasmun", "Municipal waste and recycling",
+        "environment", [0],
+        notes="Household and similar waste. wst_oper GEN generated, RCY "
+              "recycled, RCY_M material recycling, RCY_C_D composting, RCV_E "
+              "energy recovery, DSP_L_OTH landfill; unit KG_HAB kg per person, "
+              "THS_T thousand tonnes."),
+    _ds("nrg_ind_ren", "Renewable energy share",
+        "energy", [0],
+        notes="Share of energy from renewable sources, % of gross final "
+              "consumption. nrg_bal REN overall (the EU target's), REN_ELC "
+              "electricity, REN_HEAT_CL heating and cooling, REN_TRA "
+              "transport."),
+    _ds("nrg_ind_id", "Energy import dependency",
+        "energy", [0],
+        notes="How much of a country's energy is imported: net imports as % "
+              "of gross available energy. siec TOTAL, G3000 natural gas, "
+              "O4100_TOT crude oil, C0000X0350-0370 solid fossil fuels (coal)."),
+    _ds("nrg_ti_gas", "Natural gas imports × country of origin",
+        "energy", [0],
+        notes="Where the gas comes from, Russia included. partner RU Russia, "
+              "NO Norway, US United States, DZ Algeria, QA Qatar, AZ "
+              "Azerbaijan, TOTAL, ...; siec G3000 natural gas, G3200 LNG; "
+              "unit MIO_M3 million m3, TJ_GCV terajoules."),
+    _ds("nrg_pc_204", "Electricity prices for households (half-yearly)",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
+        notes="What households pay per kWh. tax I_TAX all taxes included, "
+              "X_VAT without VAT, X_TAX without taxes; nrg_cons KWH2500-4999 "
+              "the middle band, TOT_KWH all; currency EUR, NAC, PPS."),
+    _ds("nrg_pc_202", "Gas prices for households (half-yearly)",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
+        notes="What households pay for gas. unit KWH per kWh, GJ_GCV per "
+              "gigajoule; tax I_TAX, X_VAT, X_TAX; nrg_cons GJ20-199 the "
+              "middle band, TOT_GJ all; currency EUR, NAC, PPS."),
+    _ds("nrg_pc_205", "Electricity prices for businesses (half-yearly)",
+        "energy", [0], update_freq=HALF_YEARLY, time_unit="half-year",
+        notes="What industry and other non-household consumers pay per kWh. "
+              "nrg_cons MWH500-1999 a middle band, MWH_GE150000 the largest, "
+              "TOT_KWH all; tax I_TAX, X_VAT, X_TAX; currency EUR, NAC, PPS."),
+    _ds("nrg_bal_peh", "Electricity production × fuel",
+        "energy", [0],
+        notes="How electricity is made: coal, gas, nuclear, wind, solar. "
+              "nrg_bal GEP gross electricity production; siec TOTAL, "
+              "C0000X0350-0370 solid fossil fuels (coal), G3000 natural gas, "
+              "N900H nuclear, RA100 hydro, RA300 wind, RA410 / RA420 solar, "
+              "O4000XBIO oil, ...; unit GWH, KTOE, TJ."),
+    _ds("migr_asytpspop", "Temporary protection: beneficiaries per thousand people (monthly)",
+        "migration", [0], update_freq=MONTHLY, time_unit="month",
+        notes="People from Ukraine (and others) under temporary protection at "
+              "the end of the month, per thousand inhabitants of the host "
+              "country (multiply by its population for a count). citizen UA "
+              "Ukraine, EXT_EU27_2020 non-EU, TOTAL."),
+    _ds("migr_eiord", "Ordered to leave the EU × citizenship",
+        "migration", [0],
+        notes="Non-EU nationals found to be staying illegally and ordered to "
+              "leave, persons a year (PER). citizen ISO-2 or TOTAL; age; sex. "
+              "With migr_eirtn it gives the return rate."),
+    _ds("migr_eirtn", "Returned after an order to leave × citizenship",
+        "migration", [0],
+        notes="Non-EU nationals who actually left after an order, persons a "
+              "year (PER). c_dest THRD returned to a non-EU country, TOTAL; "
+              "citizen; age; sex. Returned / ordered (migr_eiord) is the "
+              "return rate."),
+    _ds("proj_23ndbi", "Population projections to 2100",
+        "population", [0], update_freq="3 years",
+        notes="Eurostat's projections (EUROPOP2023). projection BSL baseline, "
+              "LFRT/LMRT/LMIGR/NMIGR/HMIGR variants; indic_de JAN population, "
+              "PC_Y65_MAX / PC_Y80_MAX share aged 65+ / 80+, OLDDEP1 old-age "
+              "dependency, MEDAGEPOP median age, LBIRTH births, DEATH deaths, "
+              "NMIGRAT net migration."),
+    _ds("aact_eaa06", "Farm income (agricultural income indicators)",
+        "agriculture", [0],
+        notes="Farmers' income: indic_agr IND_A real factor income per annual "
+              "work unit (indicator A, the one usually quoted), IND_B, IND_C; "
+              "unit I15 / I20 index, CLV15_EUR_AWU / CLV20_EUR_AWU euros per "
+              "annual work unit at constant prices."),
+    _ds("aact_eaa01", "Agriculture: farm output, subsidies and costs",
+        "agriculture", [0],
+        notes="Economic accounts for agriculture at current prices. "
+              "indic_agr PRD_BP production at basic prices, PRD_PP at "
+              "producer prices, SUB subsidies on products, TAX taxes on "
+              "products; am_item each crop, animal, input, subsidy and income "
+              "item; unit MIO_EUR, MIO_NAC, MIO_PPS."),
+    _ds("hlth_ehis_cd1e", "Chronic diseases: share of people reporting one",
+        "health", [0], update_freq="6 years",
+        notes="European Health Interview Survey, 2014 and 2019 waves. hlth_pb "
+              "DIAB diabetes, HBLPR high blood pressure, ASTHMA, DPR_CHR "
+              "depression, HRT_CHR_ATK heart attack, STRK_CHR stroke, ...; "
+              "unit PC %; age; sex; isced11 education."),
+    _ds("tour_occ_nim", "Nights spent at tourist accommodation (monthly)",
+        "tourism", [0], update_freq=MONTHLY, time_unit="month",
+        notes="Tourism month by month. c_resid DOM residents, FOR "
+              "non-residents, TOTAL; nace_r2 I551 hotels, I551-I553 all "
+              "accommodation; unit NR nights, PCH_SM change on the same month "
+              "a year before, PCH_SM_19 on the same month of 2019."),
 
     # ── Tax revenue (NUTS-0, OECD) ──────────────────────────────
     # Which countries collect a wealth tax and how much it raises, and the
