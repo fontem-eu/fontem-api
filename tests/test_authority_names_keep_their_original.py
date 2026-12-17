@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from src.api import graph_schema
+from src.api.listed_companies import ListedCompanies
 from src.data.graph.graph_contract_source import GraphContractSource
+from src.search.service import Answer
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
 PUBLISHED = "Ředitelství silnic a dálnic"
@@ -87,20 +88,25 @@ def test_the_contract_page_names_its_buyer_as_published_too():
     assert src.get_contract_detail("n1", lang="fr")["authority"]["name_original"] is None
 
 
-def test_authorities_found_from_the_header_search_keep_their_published_name():
-    session = MagicMock()
-    session.run.return_value.data.side_effect = lambda: []
-    neo4j = MagicMock()
-    neo4j.session.return_value.__enter__.return_value = session
+def _loaded_directory() -> ListedCompanies:
+    """A listed-company directory that has loaded, and holds nobody."""
+    graph = MagicMock()
+    graph.session.return_value.__enter__.return_value.run.return_value.data.return_value = []
+    directory = ListedCompanies()
+    directory.refresh(graph)
+    return directory
 
-    def run(query, **_params):
-        result = MagicMock()
-        result.data.return_value = (
-            [{"authority_id": "auth-rsd", "name": GERMAN, "published": PUBLISHED,
-              "country": "CZE"}] if graph_schema.AUTHORITY_NAME_FULLTEXT in query else [])
-        return result
-    session.run.side_effect = run
-    client = make_test_client(neo4j_client=neo4j)
+
+def test_authorities_found_from_the_header_search_keep_their_published_name():
+    class Search:
+        def search(self, asked):
+            assert asked.lang == "de"
+            return Answer(results=[{"type": "authority", "id": "auth-rsd", "title": GERMAN,
+                                    "title_original": PUBLISHED, "country": "CZE"}],
+                          counts={}, partial=[], timing_ms={})
+
+    client = make_test_client(neo4j_client=MagicMock(), search=Search(),
+                              listed_companies=_loaded_directory())
     (found,) = _get(client, "/search", q="silnic", lang="de")["authorities"]
     assert found["name"] == GERMAN and found["name_original"] == PUBLISHED
 
