@@ -1,6 +1,6 @@
 """Graph indexes the API depends on, declared rather than assumed.
 
-`/search` generates candidates from a full-text index on Company.name. That
+`/search` generated candidates from a full-text index on Company.name. That
 index existed in production and in no other environment — created by hand at
 some point and guaranteed by nothing. The first deploy that used it returned
 zero results in testing while looking perfectly healthy, because a missing
@@ -19,9 +19,11 @@ from loguru import logger
 
 from src.search.graph import index_statements
 
-#: The index /search reads. Neo4j populates it in the background, so a fresh
-#: environment answers with partial results for a short while rather than
-#: blocking startup.
+#: Company names, for the consolidator's candidate retrieval (which creates it
+#: too) and the data-quality checks. The header search read it until
+#: 2026-12-17; it reads the search page's indexes now (src/search/graph.py).
+#: Neo4j populates it in the background, so a fresh environment answers with
+#: partial results for a short while rather than blocking startup.
 COMPANY_NAME_FULLTEXT = "company_name_ft"
 
 #: The two indexes a feed query over procurement needs.
@@ -66,23 +68,13 @@ LOBBYIST_DISCLOSURE_ID = "lobbyist_disclosure_id"
 #: them the label scan this index removes.
 AUTHORITY_ID = "authority_authority_id"
 
-#: The name indexes the header search (GET /search) reads for authorities and
-#: lobbyists (2026-10-11).
-#:
-#: It answered "which authorities / lobbyists are called this?" with
-#: `toLower(x.name) CONTAINS $q` over every node of the label — 67,016
-#: authorities and 17,663 lobbyists on each keystroke, beside 120,877
-#: listings for the listed companies (now an in-memory directory, see
-#: src/api/listed_companies.py). That is ~0.3 s on a warm page cache and
-#: ~10 s on the shared graph once its 6G cache has turned over the 41G store
-#: on NFS, which is what SEARCH-04's first attempt kept meeting in the
-#: promote gate. The lobbyist half never matched anything either: it read
-#: `name` and `acronym`, which no lobbyist has.
-#:
-#: Same analyzer as company_name_ft, so the same query string
-#: (contracts._fulltext_query) serves all three.
+#: Authority names, for the consolidator's authority rules and resolver, which
+#: do not create it. The header search read it, and lobbyist_name_ft, from
+#: 2026-10-11 to 2026-12-17, in place of a CONTAINS over every node of the
+#: label on each keystroke; it reads the search page's indexes now.
 AUTHORITY_NAME_FULLTEXT = "authority_name_ft"
-LOBBYIST_NAME_FULLTEXT = "lobbyist_name_ft"
+#: Nothing reads it since the header search moved (2026-12-17): dropped.
+RETIRED_LOBBYIST_NAME_FULLTEXT = "lobbyist_name_ft"
 
 #: Indexes the data-quality assertions seek on (2026-09-29).
 #:
@@ -121,8 +113,7 @@ _STATEMENTS = (
     *(f"CREATE INDEX {name} IF NOT EXISTS FOR {target}" for name, target in DQ_INDEXES),
     f"CREATE FULLTEXT INDEX {AUTHORITY_NAME_FULLTEXT} IF NOT EXISTS "
     "FOR (a:Authority) ON EACH [a.name]",
-    f"CREATE FULLTEXT INDEX {LOBBYIST_NAME_FULLTEXT} IF NOT EXISTS "
-    "FOR (l:Lobbyist) ON EACH [l.detail_name, l.detail_acronym]",
+    f"DROP INDEX {RETIRED_LOBBYIST_NAME_FULLTEXT} IF EXISTS",
 )
 
 

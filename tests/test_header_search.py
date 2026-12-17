@@ -1,33 +1,59 @@
-"""The header search box's suggestions (GET /search) come back quickly.
+"""The header search box's suggestions (GET /search).
 
-The box asks on every pause in typing. Its graph branches used to run one
-after another in one session; they run side by side now, and an answer is
+Listed companies come first, from an in-memory directory. Everything else
+comes from the search page's indexes (src/search), asked with the last word
+still being typed. The box asks on every pause in typing, so an answer is
 reused for a few minutes (and by the browser for one).
+
+The five graph branches this replaced included a scan of every :Person on
+each keystroke that never matched anyone: it read ``first_name + ' ' +
+name`` where ``name`` already is the whole name, and returned a
+``person_id`` that no person has.
 """
-# pylint: disable=missing-function-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,redefined-outer-name,too-few-public-methods
 from __future__ import annotations
 
-import threading
 from unittest.mock import MagicMock
 
 import pytest
 
+from src.api.listed_companies import ListedCompanies
 from src.api.routers import contracts
+from src.search.service import Answer
 from tests.dishka_fixtures import cleanup_dishka, make_test_client
 
+LISTED_SCAN = "MATCH (c:Company)-[:LISTED_AS]->(l:Listing) WHERE"
+APPLE = {"gmr_id": "g-aapl", "name": "Apple Inc.", "country": "US", "ticker": "AAPL",
+         "exchange": "US", "currency": "USD"}
 
-def _company(gid: str) -> dict:
-    return {"gmr_id": gid, "name": f"NVIDIA {gid}", "country": "USA", "ticker": None,
-            "exchange": None, "currency": None, "is_active": None, "rank": 2}
+
+def _card(kind: str, ident: str, title: str, **extra) -> dict:
+    return {"type": kind, "id": ident, "title": title, "subtitle": "", "context": "",
+            "country": extra.pop("country", None), "date": None, "score": 1.0,
+            "meta": extra.pop("meta", {}), **extra}
+
+
+class _Search:
+    """The search page's service: answers with the cards it was given and
+    remembers what it was asked."""
+
+    def __init__(self, cards=(), partial=()):
+        self.cards = list(cards)
+        self.partial = list(partial)
+        self.asked = []
+
+    def search(self, asked):
+        self.asked.append(asked)
+        return Answer(results=self.cards, counts={}, partial=self.partial, timing_ms={})
 
 
 class _Graph:
-    """A Neo4jClient whose sessions answer by query; it counts the queries."""
+    """A Neo4j stand-in that answers each statement on its own merits and
+    remembers what it was asked."""
 
-    def __init__(self, answer) -> None:
-        self.answer = answer
-        self.queries = 0
-        self._lock = threading.Lock()
+    def __init__(self, answer=lambda statement, params: []):
+        self.calls: list[tuple[str, dict]] = []
+        self._answer = answer
 
     def session(self, **_config):
         graph = self
@@ -36,70 +62,147 @@ class _Graph:
             def __enter__(self):
                 return self
 
-            def __exit__(self, *_exc):
+            def __exit__(self, *exc):
                 return False
 
-            def run(self, cypher, **params):
-                with graph._lock:  # pylint: disable=protected-access
-                    graph.queries += 1
+            def run(self, statement, **params):
+                graph.calls.append((statement, params))
                 result = MagicMock()
-                result.data.return_value = graph.answer(cypher, params)
+                result.data.return_value = graph._answer(statement, params)  # pylint: disable=protected-access
                 return result
+
         return _Session()
 
 
-def _answer(cypher, params):
-    """Companies with contracts a, b; cohesion beneficiaries b, c, d. As the
-    queries do, leave out `seen` and stop at `remaining`."""
-    found = []
-    if "AWARDED_TO" in cypher:
-        found = [_company("a"), _company("b")]
-    elif "eu-cohesion" in cypher:
-        found = [_company("b"), _company("c"), _company("d")]
-    return [c for c in found if c["gmr_id"] not in params.get("seen", [])][
-        :params.get("remaining", len(found))]
+def _directory(rows=(APPLE,)):
+    directory = ListedCompanies()
+    directory.refresh(_Graph(lambda statement, params: list(rows)))
+    return directory
 
 
 @pytest.fixture()
-def search():
-    def _client(graph):
-        return make_test_client(contract_source=MagicMock(), neo4j_client=graph)
-    yield _client
+def header():
+    """GET /search with a fake search service, graph and directory."""
+    def ask(q, search=None, graph=None, directory=None, **params):
+        client = make_test_client(
+            neo4j_client=graph or _Graph(), contract_source=MagicMock(),
+            listed_companies=directory or _directory(), search=search or _Search())
+        response = client.get("/search", params={"q": q, **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+    yield ask
     cleanup_dishka()
     contracts._SEARCH_CACHE.clear()  # pylint: disable=protected-access
 
 
-def test_an_answer_is_reused_for_the_same_query_in_any_case_or_spacing(search, monkeypatch):
-    monkeypatch.setenv("SEARCH_CACHE_SECONDS", "300")
-    graph = _Graph(_answer)
-    client = search(graph)
-    first = client.get("/search?q=Nvidia")
-    asked = graph.queries
-    again = client.get("/search?q=%20nvidia%20")
-    assert asked > 0
-    assert graph.queries == asked
-    assert (first.json()["cached"], again.json()["cached"]) == (False, True)
-    assert again.json()["companies"] == first.json()["companies"]
-    assert again.json()["query"] == " nvidia "
-    assert again.headers["cache-control"] == "public, max-age=60"
+# ── what the search page's indexes are asked ────────────────────
+def test_the_suggestions_are_asked_of_the_search_page_with_the_last_word_being_typed(header):
+    search = _Search()
+    header("siemens mob", search=search, lang="de", limit=7)
+    assert len(search.asked) == 1
+    asked = search.asked[0]
+    assert asked.typing is True
+    assert asked.query == "siemens mob" and asked.lang == "de" and asked.limit == 7
+    assert set(asked.types) == {"company", "authority", "person", "politician", "eu_lobbying"}
 
 
-def test_the_graph_branches_run_side_by_side(search):
-    """The authority and lobbyist branches each wait for the other: one
-    after the other, the first would wait forever (and fail)."""
-    both = threading.Barrier(2, timeout=5)
-
-    def answer(cypher, params):
-        if "authority_name_ft" in cypher or "lobbyist_name_ft" in cypher:
-            both.wait()
-        return _answer(cypher, params)
-    resp = search(_Graph(answer)).get("/search?q=nvidia")
-    assert resp.status_code == 200
-    assert resp.json()["timing_ms"]["total"] >= 0
+def test_the_graph_is_not_read_once_the_directory_has_loaded(header):
+    graph = _Graph()
+    header("Apple", graph=graph)
+    assert not graph.calls
 
 
-def test_cohesion_fills_what_procurement_leaves_without_repeating_it(search):
-    """In parallel the cohesion branch can't exclude procurement's companies
-    in its query; the answer must still be the one it was in sequence."""
-    resp = search(_Graph(_answer)).get("/search?q=nvidia&limit=3")
-    assert [c["gmr_id"] for c in resp.json()["companies"]] == ["a", "b", "c"]
+def test_until_the_directory_has_loaded_the_graph_answers(header):
+    """A process seconds old has no directory yet. It must still answer, and
+    correctly: slowly is the price, not "no listed company is called that"."""
+    def answer(statement, params):
+        del params
+        return [{**APPLE, "is_active": True, "rank": 2}] if LISTED_SCAN in statement else []
+
+    graph = _Graph(answer)
+    (found,) = header("Apple", graph=graph, directory=ListedCompanies())["companies"]
+    assert found["ticker"] == "AAPL" and "rank" not in found
+    assert [s for s, _ in graph.calls if LISTED_SCAN in s]
+
+
+# ── what the reader is offered ─────────────────────────────────
+def test_listed_companies_come_first_and_are_not_offered_twice(header):
+    search = _Search([_card("company", "g-aapl", "Apple Inc."),
+                      _card("company", "g-hosp", "Apple Hospitality REIT", country="USA")])
+    companies = header("Apple", search=search)["companies"]
+    assert [c["gmr_id"] for c in companies] == ["g-aapl", "g-hosp"]
+    assert companies[0]["ticker"] == "AAPL" and companies[1]["ticker"] is None
+
+
+def test_companies_stop_at_the_limit_listed_ones_included(header):
+    search = _Search([_card("company", f"g-{i}", f"Apple {i}") for i in range(5)])
+    companies = header("Apple", search=search, limit=3)["companies"]
+    assert [c["gmr_id"] for c in companies] == ["g-aapl", "g-0", "g-1"]
+
+
+def test_a_person_is_named_once_and_found_by_the_id_the_graph_takes(header):
+    search = _Search([_card("person", "gmr-p1", "Modris Daugste", country="LVA")])
+    (person,) = header("modris", search=search)["persons"]
+    assert person == {"person_id": "gmr-p1", "name": "Modris Daugste", "country": "LVA"}
+
+
+def test_members_of_parliament_and_lobbyists_are_offered_too(header):
+    search = _Search([
+        _card("politician", "124813", "Kinga Gál", country="HUN",
+              meta={"in_office": True, "party": "Fidesz"}),
+        _card("eu_lobbying", "854718349128-48", "Arnika, z.s.", country="CZ")])
+    found = header("gal", search=search)
+    (politician,) = found["politicians"]
+    assert politician["person_id"] == "124813" and politician["in_office"] is True
+    (lobbyist,) = found["lobbyists"]
+    assert lobbyist == {"disclosure_id": "854718349128-48", "name": "Arnika, z.s.",
+                        "country": "CZ"}
+
+
+def test_a_public_body_shows_its_translation_beside_the_published_name(header):
+    search = _Search([_card("authority", "auth-rsd", "Straßen- und Autobahndirektion",
+                            title_original="Ředitelství silnic a dálnic", country="CZE"),
+                      _card("authority", "auth-x", "Ministère de la justice", country="FRA")])
+    first, second = header("silnic", search=search, lang="de")["authorities"]
+    assert first["name"] == "Straßen- und Autobahndirektion"
+    assert first["name_original"] == "Ředitelství silnic a dálnic"
+    assert second["name_original"] is None
+
+
+def test_a_kind_that_did_not_answer_is_said(header):
+    assert header("a", search=_Search(partial=["person"]))["partial"] == ["person"]
+
+
+@pytest.mark.parametrize("term", ["***", "&&&", "()", ") OR (1=1"])
+def test_punctuation_and_query_syntax_are_answered_not_refused(header, term):
+    found = header(term)
+    assert found["authorities"] == [] and found["persons"] == []
+
+
+# ── how often it asks ──────────────────────────────────────────
+def test_an_answer_is_reused_for_the_same_query_in_any_case_or_spacing(header, monkeypatch):
+    monkeypatch.setenv(contracts.SEARCH_CACHE_SECONDS_ENV, "300")
+    search = _Search([_card("company", "g-n", "NVIDIA")])
+    first = header("Nvidia", search=search)
+    again = header(" nvidia ", search=search)
+    assert len(search.asked) == 1
+    assert first["cached"] is False and again["cached"] is True
+
+
+def test_the_browser_may_reuse_an_answer_for_a_minute():
+    client = make_test_client(neo4j_client=_Graph(), contract_source=MagicMock(),
+                              listed_companies=_directory(), search=_Search())
+    try:
+        response = client.get("/search", params={"q": "nvidia"})
+        assert response.headers["Cache-Control"] == "public, max-age=60"
+    finally:
+        cleanup_dishka()
+        contracts._SEARCH_CACHE.clear()  # pylint: disable=protected-access
+
+
+def test_an_empty_query_is_refused():
+    client = make_test_client(contract_source=MagicMock(), search=_Search())
+    try:
+        assert client.get("/search", params={"q": ""}).status_code == 422
+    finally:
+        cleanup_dishka()

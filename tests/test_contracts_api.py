@@ -170,124 +170,22 @@ class TestContractDetail:
 
 
 class TestUnifiedSearch:
-    """Tests for GET /search."""
-
-    def test_returns_companies_and_authorities(self):
-        """Search returns both entity types."""
-        mock = _mock_contract_source()
-        # Build a mock Neo4jClient whose session returns scripted query results
-        neo4j_mock = MagicMock()
-        session = MagicMock()
-        call_count = {"n": 0}
-
-        def _run_side(*args, **kwargs):
-            # The branches run side by side: answer by query, not by order.
-            call_count["n"] += 1
-            cypher = args[0]
-            result = MagicMock()
-            if "LISTED_AS" in cypher:
-                result.data.return_value = [
-                    {"gmr_id": "gid-1", "name": "SOCOMEC", "country": "FR",
-                     "ticker": None, "exchange": None, "currency": None,
-                     "is_active": True},
-                ]
-            elif "authority_name_ft" in cypher:
-                result.data.return_value = [
-                    {"authority_id": "aid-1", "name": "DB Netz AG",
-                     "country": "DE"},
-                ]
-            else:
-                result.data.return_value = []
-            return result
-
-        session.run = MagicMock(side_effect=_run_side)
-        neo4j_mock.session.return_value.__enter__ = MagicMock(return_value=session)
-        neo4j_mock.session.return_value.__exit__ = MagicMock(return_value=False)
-
-        client = make_test_client(contract_source=mock, neo4j_client=neo4j_mock)
-        resp = client.get("/search?q=test")
-        cleanup_dishka()
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["companies"]) == 1
-        assert data["companies"][0]["gmr_id"] == "gid-1"
-        assert len(data["authorities"]) == 1
-        assert data["authorities"][0]["authority_id"] == "aid-1"
-
-    def test_empty_query_rejected(self):
-        """Empty query returns 422."""
-        mock = _mock_contract_source()
-        client = make_test_client(contract_source=mock)
-        resp = client.get("/search?q=")
-        cleanup_dishka()
-        assert resp.status_code == 422
+    """GET /search: the rest is in tests/test_header_search.py."""
 
     def test_listed_query_orders_results_by_rank(self):
         """Smoke SEARCH-04 caught that an exact-name match could surface
-        AFTER a CONTAINS-only hit (e.g. searching for "Apple" returned
-        PINEAPPL.L before AAPL because Neo4j had no implicit ordering and
-        both companies' names matched via CONTAINS). Pin the rank tiers
-        and the ORDER BY here so a regression on this query trips a unit
-        test instead of a smoke retry.
+        AFTER a CONTAINS-only hit (searching for "Apple" returned PINEAPPL.L
+        before AAPL, because Neo4j has no implicit order and both names
+        matched via CONTAINS). The query still answers until the in-memory
+        directory has loaded; pin its rank tiers and ORDER BY here, so a
+        regression trips a unit test instead of a smoke retry.
         """
-        # The Cypher must contain the CASE-when rank ladder and an
-        # ORDER BY rank DESC before LIMIT — that's the load-bearing fix.
-        # We assert the query shape rather than rerunning a real graph.
         from src.api.routers import contracts as contracts_router  # pylint: disable=import-outside-toplevel
         import inspect  # pylint: disable=import-outside-toplevel
-        source = inspect.getsource(contracts_router._search_entities)  # pylint: disable=protected-access
+        source = inspect.getsource(contracts_router._listed)  # pylint: disable=protected-access
         assert "CASE" in source
         assert "STARTS WITH toLower($q)" in source
         assert "ORDER BY rank DESC" in source
-
-    def test_cohesion_filter_uses_valid_cypher_negation(self):
-        """Regression: the cohesion branch filtered junk names with
-        `<expr> NOT IN [...]`, but Cypher has no `NOT IN` operator (that's
-        SQL) — it must be `NOT <expr> IN [...]`. The broken form raised
-        CypherSyntaxError, but only when this branch ran (listed+procurement
-        < limit), so it slipped past common queries and 500'd on narrower
-        ones (smoke MOBILE-2, q="Siemens AG"). The mocked Neo4j can't catch
-        invalid Cypher, so guard the query shape here.
-        """
-        from src.api.routers import contracts as contracts_router  # pylint: disable=import-outside-toplevel
-        import inspect  # pylint: disable=import-outside-toplevel
-        source = inspect.getsource(contracts_router._search_entities)  # pylint: disable=protected-access
-        assert ") NOT IN" not in source, "Cypher has no `NOT IN`; use `NOT <expr> IN`"
-        assert "NOT toLower(trim(coalesce(c.name, ''))) IN" in source
-
-    def test_rank_field_not_leaked_to_client(self):
-        """`rank` is internal to the Cypher; clients see ordered rows."""
-        mock = _mock_contract_source()
-        neo4j_mock = MagicMock()
-        session = MagicMock()
-        call_count = {"n": 0}
-
-        def _run_side(*args, **_kwargs):
-            call_count["n"] += 1
-            result = MagicMock()
-            if "LISTED_AS" in args[0]:
-                # Listed companies — Neo4j returns rank=3 for an exact
-                # name match. The response must strip it.
-                result.data.return_value = [
-                    {"gmr_id": "g-1", "name": "Apple Inc.", "country": "USA",
-                     "ticker": "AAPL", "exchange": "US", "currency": "USD",
-                     "is_active": True, "rank": 3},
-                ]
-            else:
-                result.data.return_value = []
-            return result
-
-        session.run = MagicMock(side_effect=_run_side)
-        neo4j_mock.session.return_value.__enter__ = MagicMock(return_value=session)
-        neo4j_mock.session.return_value.__exit__ = MagicMock(return_value=False)
-
-        client = make_test_client(contract_source=mock, neo4j_client=neo4j_mock)
-        resp = client.get("/search?q=Apple")
-        cleanup_dishka()
-        assert resp.status_code == 200
-        company = resp.json()["companies"][0]
-        assert company["ticker"] == "AAPL"
-        assert "rank" not in company
 
 
 class TestDailyFigures:

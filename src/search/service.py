@@ -45,6 +45,9 @@ class Asked:  # pylint: disable=too-many-instance-attributes
     lang: str | None = None
     limit: int = 20
     offset: int = 0
+    #: The last word is still being typed (the header's suggestions): it
+    #: matches as a beginning, however short.
+    typing: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,7 @@ class SearchService:  # pylint: disable=too-few-public-methods
         """Everything that matches, best first."""
         keep = _depth(asked)
         key = (" ".join(asked.query.casefold().split()), asked.types, asked.filters,
-               asked.near_code, asked.lang, keep)
+               asked.near_code, asked.lang, keep, asked.typing)
         return _CACHE.get_or_compute(
             key, CACHE_S, lambda: self._ask(asked, keep), keep=lambda a: not a.partial)
 
@@ -75,7 +78,7 @@ class SearchService:  # pylint: disable=too-few-public-methods
         types = list(asked.types) if asked.types is not None else None
         started = time.perf_counter()
         running = {"datasets": _POOL.submit(self._datasets.search, types, asked.filters)}
-        if terms := lucene_terms(asked.query):
+        if terms := lucene_terms(asked.query, typing=asked.typing):
             running["graph"] = _POOL.submit(
                 self._graph.search, terms, types, asked.filters, keep, asked.near)
         found, timing = _gather(running, started)
