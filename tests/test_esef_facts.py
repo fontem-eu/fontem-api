@@ -121,6 +121,20 @@ def test_a_slice_by_country_or_filer(tmp_path):
     assert not list(load_esef_facts.facts_files(tmp_path, leis=["nobody"]))
 
 
+def test_a_report_from_dila_is_french_and_found_by_its_lei(tmp_path):
+    """A report converted from DILA mirrors DILA's path: it is French, and
+    its LEI is the header's."""
+    dior = "969500WESYQMQ1F2C272"
+    made = write_file(tmp_path, LVMH_FACTS[:1], lei=dior)
+    path = tmp_path / "OPENDATA" / "AMF" / "MKW" / "2026" / "03" / "FCMKW133419.zip.jsonl.gz"
+    path.parent.mkdir(parents=True)
+    made.rename(path)
+    assert list(load_esef_facts.facts_files(tmp_path, ["FR"])) == [path]
+    assert not list(load_esef_facts.facts_files(tmp_path, ["DE"]))
+    assert list(load_esef_facts.facts_files(tmp_path, leis=[dior.lower()])) == [path]
+    assert not list(load_esef_facts.facts_files(tmp_path, leis=[LVMH]))
+
+
 def test_no_facts_directory_fails_the_run(tmp_path, monkeypatch):
     """The fetcher not having written facts is a failure, not an empty success."""
     monkeypatch.setenv("STATS_DATABASE_URL", "postgresql://unused")
