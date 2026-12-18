@@ -1,11 +1,12 @@
-"""EU access gate: is this client IP allowed to browse dargle.eu?
+"""Access gate: is this client IP allowed to browse dargle.eu?
 
 Backs ``GET /geo/eu-gate``, the Traefik forwardAuth target for the
-public dargle.eu ingress. Policy (owner decision 2026-07-25): the
-European statistical space — EU-27, EEA/EFTA, the enlargement
-countries on Eurostat's coverage (incl. Kosovo), the European
-micro-states, and the UK (config toggle; drop ``GB`` from
-``EU_GATE_COUNTRIES`` to exclude).
+public dargle.eu ingress (the name is from when it admitted Europe only).
+
+Policy (owner decision 2026-12-18): open to every country except those in
+``GEO_BLOCKED_COUNTRIES``, Russia alone by default. From 2026-07-25 to
+2026-12-18 it admitted the European statistical space only (EU-27, EEA/EFTA,
+the enlargement countries, the micro-states and the UK).
 
 Verified crawlers are exempt so the platform stays visible to search
 engines and to the LLMs that read the web for people (owner decision
@@ -21,12 +22,13 @@ User-Agent alone, which anyone can type:
   User-Agent only decides whether that lookup is worth making.
 
 Link-preview fetchers are the one thing let in on a User-Agent alone, and
-only for a card (owner decision 2026-11-04: a link shared from Europe to
-Europeans has to show what it is). LinkedIn, X, Slack, Discord and the rest
-fetch from outside the gate and publish no list to verify against. So the
-request is marked, and fontem-web answers a marked request with the page's
-title, description and image and nothing else: typing one of those
-User-Agents gets a person a card, not the site. See ``is_link_preview``.
+only for a card (owner decision 2026-11-04: a shared link has to show what it
+is). Since the gate refuses only a few countries, that matters only for a
+fetcher calling from one of them: LinkedIn, X, Slack, Discord and the rest
+publish no list to verify against. So the request is marked, and fontem-web
+answers a marked request with the page's title, description and image and
+nothing else: typing one of those User-Agents gets a person a card, not the
+site. See ``is_link_preview``.
 
 Fail-open by design: unknown IP, missing header or an unreadable
 GeoIP database admits the request — an mmdb hiccup must degrade to
@@ -53,16 +55,8 @@ log = logging.getLogger(__name__)
 _RANGES_DIR = os.environ.get(
     "CRAWLER_RANGES_DIR", os.path.join("vendor", "crawler_ranges"))
 
-# EU-27
-_EU27 = (
-    "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL "
-    "PL PT RO SK SI ES SE")
-# EEA/EFTA + European micro-states
-_EFTA_MICRO = "IS LI NO CH AD MC SM VA"
-# Enlargement space (Eurostat coverage), incl. Kosovo (XK)
-_CANDIDATES = "AL BA GE MD ME MK RS TR UA XK"
-# UK: deliberate inclusion (owner-flagged toggle)
-_DEFAULT_COUNTRIES = f"{_EU27} {_EFTA_MICRO} {_CANDIDATES} GB"
+#: Countries refused, as ISO 3166-1 alpha-2 codes (owner decision 2026-12-18).
+_DEFAULT_BLOCKED = "RU"
 
 _GOOGLE = "https://developers.google.com/static/search/apis/ipranges"
 
@@ -104,8 +98,9 @@ _RDNS_TTL_S = 86400.0
 _RDNS_CACHE_MAX = 10_000
 
 
-def allowed_countries() -> frozenset[str]:
-    raw = os.environ.get("EU_GATE_COUNTRIES", _DEFAULT_COUNTRIES)
+def blocked_countries() -> frozenset[str]:
+    """The countries refused: ``GEO_BLOCKED_COUNTRIES``, Russia alone if unset."""
+    raw = os.environ.get("GEO_BLOCKED_COUNTRIES", _DEFAULT_BLOCKED)
     return frozenset(c.strip().upper() for c in raw.replace(",", " ").split())
 
 
@@ -272,12 +267,13 @@ def is_link_preview(method: str | None, uri: str | None, user_agent: str | None)
 def is_allowed(ip: str | None, user_agent: str | None = None) -> bool:
     """Gate decision for one client IP. None/unknown fails open.
 
-    Country first: almost every request is European, and the mmdb lookup
-    is one read where the crawler lists are a few thousand prefixes.
+    Country first: almost every request comes from a country that is not
+    refused, and the mmdb lookup is one read where the crawler lists are a
+    few thousand prefixes.
     """
     if not ip:
         return True
     country = geo_ip.country_for(ip)
-    if country is None or country in allowed_countries():
+    if country is None or country not in blocked_countries():
         return True
     return is_verified_crawler(ip) or is_rdns_verified_crawler(ip, user_agent)

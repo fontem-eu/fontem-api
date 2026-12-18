@@ -1,4 +1,10 @@
-"""EU access gate decision logic (src/data/eu_gate.py)."""
+"""Access gate decision logic (src/data/eu_gate.py).
+
+Open to every country except those in GEO_BLOCKED_COUNTRIES, Russia alone
+by default (owner decision 2026-12-18; Europe only before). The crawler and
+link-preview exemptions matter only for a blocked country, so they are
+tested from one.
+"""
 from __future__ import annotations
 
 import json
@@ -16,16 +22,15 @@ def test_eu_country_allowed(monkeypatch):
     assert eu_gate.is_allowed("198.51.100.10")
 
 
-def test_candidate_and_uk_allowed(monkeypatch):
-    for cc in ("UA", "RS", "TR", "GB", "XK", "NO", "CH"):
+def test_every_country_but_the_blocked_is_admitted(monkeypatch):
+    for cc in ("UA", "GB", "US", "CN", "BR", "IN", "BY", "KZ"):
         monkeypatch.setattr(geo_ip, "country_for", lambda ip, cc=cc: cc)
         assert eu_gate.is_allowed("198.51.100.10"), cc
 
 
-def test_non_european_denied(monkeypatch):
-    for cc in ("US", "CN", "BR", "RU"):
-        monkeypatch.setattr(geo_ip, "country_for", lambda ip, cc=cc: cc)
-        assert not eu_gate.is_allowed("198.51.100.10"), cc
+def test_russia_is_refused(monkeypatch):
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
+    assert not eu_gate.is_allowed("198.51.100.10")
 
 
 def test_unknown_country_fails_open(monkeypatch):
@@ -40,8 +45,8 @@ def test_missing_ip_fails_open():
 
 def test_verified_crawler_bypasses_geo(monkeypatch):
     # First IP of the first vendored googlebot range: exempt even when
-    # the GeoIP verdict is non-European.
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    # the GeoIP verdict is a blocked country.
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
     path = os.path.join(eu_gate._RANGES_DIR, "googlebot.json")  # pylint: disable=protected-access
     with open(path, encoding="utf-8") as fh:
         prefix = json.load(fh)["prefixes"][0]
@@ -54,22 +59,32 @@ def test_verified_crawler_bypasses_geo(monkeypatch):
 def test_spoofed_crawler_ua_is_not_enough(monkeypatch):
     # Verification is IP-based: a non-range IP is geo-gated regardless
     # of what User-Agent it claims (the endpoint never reads the UA).
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
+    assert not eu_gate.is_allowed("198.51.100.10")
+
+
+def test_the_blocked_countries_are_configurable(monkeypatch):
+    monkeypatch.setenv("GEO_BLOCKED_COUNTRIES", "ru, BY")
+    assert eu_gate.blocked_countries() == frozenset({"RU", "BY"})
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "BY")
+    assert not eu_gate.is_allowed("198.51.100.10")
     monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
-    assert not eu_gate.is_allowed("198.51.100.10")
+    assert eu_gate.is_allowed("198.51.100.10")
 
 
-def test_countries_env_override(monkeypatch):
+def test_the_old_european_allowlist_is_no_longer_read(monkeypatch):
     monkeypatch.setenv("EU_GATE_COUNTRIES", "FR, DE")
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "GB")
-    assert not eu_gate.is_allowed("198.51.100.10")
-    assert eu_gate.allowed_countries() == frozenset({"FR", "DE"})
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    assert eu_gate.is_allowed("198.51.100.10")
 
 
-def test_real_mmdb_us_ip_denied():
-    # Offline lookup against the vendored DB: 8.8.8.8 is US.
-    if geo_ip.country_for("8.8.8.8") != "US":  # pragma: no cover
+def test_real_mmdb_us_ip_admitted_and_russian_ip_refused():
+    # Offline lookups against the vendored DB: 8.8.8.8 is US, 77.88.8.8 RU.
+    known = (geo_ip.country_for("8.8.8.8"), geo_ip.country_for("77.88.8.8"))
+    if known != ("US", "RU"):  # pragma: no cover
         pytest.skip("vendored GeoIP DB unavailable in this environment")
-    assert not eu_gate.is_allowed("8.8.8.8")
+    assert eu_gate.is_allowed("8.8.8.8")
+    assert not eu_gate.is_allowed("77.88.8.8")
 
 
 def _first_ip(name):
@@ -85,24 +100,24 @@ def test_every_published_crawler_list_is_vendored_and_admitted(monkeypatch, name
     # Each operator's list ships with the image, so a pod that cannot reach
     # the operator still admits its crawler: the LLM fetchers (ChatGPT,
     # Perplexity, Claude) and the AI crawlers as well as the search engines.
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
     assert eu_gate.is_allowed(_first_ip(name))
 
 
-def test_european_request_never_reads_the_crawler_lists(monkeypatch):
+def test_an_admitted_country_never_reads_the_crawler_lists(monkeypatch):
     # Country first: the common case must not pay for a few thousand
     # prefix checks.
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "DE")
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
 
     def boom():
-        raise AssertionError("crawler lists consulted for a European visitor")
+        raise AssertionError("crawler lists consulted for an admitted visitor")
 
     monkeypatch.setattr(eu_gate, "_crawler_networks", boom)
     assert eu_gate.is_allowed("198.51.100.10")
 
 
 def test_ccbot_is_admitted_by_forward_confirmed_rdns(monkeypatch):
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
     monkeypatch.setattr(eu_gate, "_rdns_cache", {})
     monkeypatch.setattr(eu_gate.socket, "gethostbyaddr",
                         lambda ip: ("18-97-14-84.crawl.commoncrawl.org", [], [ip]))
@@ -114,7 +129,7 @@ def test_ccbot_is_admitted_by_forward_confirmed_rdns(monkeypatch):
 def test_ccbot_user_agent_from_a_foreign_ptr_is_denied(monkeypatch):
     # The PTR is whatever the address owner says it is; it has to be under
     # Common Crawl's domain AND resolve back to the same address.
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
     monkeypatch.setattr(eu_gate, "_rdns_cache", {})
     monkeypatch.setattr(eu_gate.socket, "gethostbyaddr",
                         lambda ip: ("crawl.commoncrawl.org.evil.example", [], [ip]))
@@ -129,7 +144,7 @@ def test_ccbot_user_agent_from_a_foreign_ptr_is_denied(monkeypatch):
 
 
 def test_rdns_is_only_tried_for_a_crawler_user_agent(monkeypatch):
-    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "US")
+    monkeypatch.setattr(geo_ip, "country_for", lambda ip: "RU")
 
     def boom(ip):
         raise AssertionError("reverse lookup for an ordinary visitor")
@@ -217,7 +232,7 @@ def test_a_preview_fetcher_only_reads(method):
     assert not eu_gate.is_link_preview(method, "/about", "Twitterbot/1.0")
 
 
-def _gate(monkeypatch, country="US", **headers):
+def _gate(monkeypatch, country="RU", **headers):
     """The gate's decision for a visitor at a public address in ``country``."""
     monkeypatch.setattr(geo_ip, "country_for", lambda ip: country)
     monkeypatch.setattr(eu_gate, "is_verified_crawler", lambda ip: False)
@@ -235,16 +250,26 @@ def test_gate_marks_a_preview_so_the_web_can_reduce_it(monkeypatch):
     assert response.headers["x-dargle-preview"] == "1"
 
 
-def test_gate_still_refuses_a_person_outside_europe(monkeypatch):
+def test_gate_still_refuses_a_person_in_a_blocked_country(monkeypatch):
     response = _gate(monkeypatch, user_agent="Mozilla/5.0 Firefox/140.0",
                      x_forwarded_method="GET", x_forwarded_uri="/company/abc")
     assert response.status_code == 403
     assert "x-dargle-preview" not in response.headers
-    assert b"open to visitors in Europe" in response.body
+    assert b"Dargle is not available here" in response.body
+    assert b"Europe</h1>" not in response.body
+
+
+@pytest.mark.parametrize("country", ("US", "CN", "BR"))
+def test_gate_admits_a_person_from_outside_europe(monkeypatch, country):
+    response = _gate(monkeypatch, country=country, user_agent="Mozilla/5.0 Firefox/140.0",
+                     x_forwarded_method="GET", x_forwarded_uri="/company/abc")
+    assert response.status_code == 204
+    assert "x-dargle-preview" not in response.headers
 
 
 def test_gate_does_not_mark_someone_it_admits_anyway(monkeypatch):
-    # A European fetcher is admitted on its address, and gets the page.
+    # A fetcher from an admitted country is admitted on its address, and
+    # gets the page.
     response = _gate(monkeypatch, country="FR", user_agent="Twitterbot/1.0",
                      x_forwarded_method="GET", x_forwarded_uri="/about")
     assert response.status_code == 204
