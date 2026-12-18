@@ -17,6 +17,11 @@ Only labels the file does not have are sent, so a rerun after a new data set
 costs that data set. Data sets nobody has translated yet are still found in
 English.
 
+The file is written after each batch, and the run stops when the service
+refuses more work (429: its daily or monthly limit), keeping what came before.
+A rerun the next day sends what is still missing; what the service already
+translated comes back from its cache at no cost.
+
     STATS_DATABASE_URL=… LINGUISTICS_URL=… python -m src.etl.build_dataset_terms
 """
 from __future__ import annotations
@@ -79,14 +84,18 @@ def _batches(items: list) -> Iterator[list]:
         yield items[i:i + BATCH]
 
 
-def translate(client: httpx.Client, texts: dict[str, str]) -> tuple[dict[str, dict], float]:
-    """Label -> language -> translation, and what it cost in dollars."""
-    out: dict[str, dict] = {}
-    cost = 0.0
+def translate(client: httpx.Client,
+              texts: dict[str, str]) -> Iterator[tuple[dict[str, dict], float]]:
+    """Batch by batch: label -> language -> translation, and what it cost in
+    dollars. Stops when the service refuses more work."""
     for batch in _batches(list(texts.items())):
         job = client.post("/translate/jobs", json={"mode": "realtime", "items": [
             {"id": str(i), "text": text, "source_lang": "en", "targets": _TARGETS}
             for i, (_, text) in enumerate(batch)]})
+        if job.status_code == 429:
+            logger.warning("the service takes no more work today (%s): a rerun sends the rest",
+                           job.text[:200])
+            return
         job.raise_for_status()
         state, deadline = job.json(), time.monotonic() + PATIENCE_S
         while state["status"] not in ("completed", "failed"):
@@ -94,7 +103,7 @@ def translate(client: httpx.Client, texts: dict[str, str]) -> tuple[dict[str, di
                 raise SystemExit(f"job {state['job_id']} did not finish in time")
             time.sleep(POLL_S)
             state = client.get(f"/translate/jobs/{state['job_id']}").raise_for_status().json()
-        cost += state.get("cost_usd") or 0.0
+        out: dict[str, dict] = {}
         for result in state.get("results") or []:
             label, text = batch[int(result["id"])]
             found = {lang: kept for lang, answer in (result.get("translations") or {}).items()
@@ -103,8 +112,13 @@ def translate(client: httpx.Client, texts: dict[str, str]) -> tuple[dict[str, di
                 out[label] = dict(sorted(found.items()))
             else:
                 logger.warning("no translation for %r: %s", label, result.get("error"))
-        logger.info("%d of %d labels translated, $%.3f", len(out), len(texts), cost)
-    return out, cost
+        yield out, state.get("cost_usd") or 0.0
+
+
+def write(terms: dict[str, dict]) -> None:
+    """The file, sorted, as committed."""
+    TERMS.write_text(json.dumps(dict(sorted(terms.items())), ensure_ascii=False, indent=0) + "\n",
+                     "utf-8")
 
 
 def main() -> None:
@@ -123,11 +137,15 @@ def main() -> None:
                 len(rows), len(known), len(texts), sum(map(len, texts.values())))
     if args.dry_run or not texts:
         return
+    terms, cost = dict(known), 0.0
     with httpx.Client(base_url=os.environ["LINGUISTICS_URL"], timeout=60) as client:
-        fresh, cost = translate(client, texts)
-    TERMS.write_text(json.dumps(dict(sorted({**known, **fresh}.items())), ensure_ascii=False,
-                                indent=0) + "\n", "utf-8")
-    logger.info("wrote %d labels to %s for $%.3f", len(known) + len(fresh), TERMS.name, cost)
+        for fresh, spent in translate(client, texts):
+            terms.update(fresh)
+            cost += spent
+            write(terms)
+            logger.info("%d of %d labels translated, $%.3f", len(terms) - len(known),
+                        len(texts), cost)
+    logger.info("%s holds %d labels; this run cost $%.3f", TERMS.name, len(terms), cost)
 
 
 if __name__ == "__main__":
