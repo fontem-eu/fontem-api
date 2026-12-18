@@ -168,3 +168,80 @@ def politician_view(person: dict[str, Any], lang: str | None) -> dict[str, Any]:
         "source_url": MEMBER_PAGE.format(lang=lang or "en", person_id=person["person_id"])
         if member else None,
     }
+
+
+# ── The Parliament as a whole ─────────────────────────────────────────
+
+
+def in_office(person: dict[str, Any]) -> bool:
+    """A member sitting today: their newest mandate has not ended."""
+    return bool(person.get("is_member")) and (person.get("mandate_ends") or [None])[-1] == ""
+
+
+def current_term(members: list[dict]) -> dict[str, Any]:
+    """The newest term the members' mandates name, and the day it began."""
+    terms = [(term, start) for person in members
+             for term, start in zip(person.get("mandate_terms") or [],
+                                    person.get("mandate_starts") or [])]
+    if not terms:
+        return {"number": None, "since": None}
+    number = max(term for term, _ in terms)
+    return {"number": number, "since": min(start for term, start in terms if term == number)}
+
+
+def member_view(person: dict[str, Any]) -> dict[str, Any]:
+    """A member in a list: who, where from, which group and party, and since when."""
+    starts = person.get("mandate_starts") or []
+    ends = person.get("mandate_ends") or []
+    return {
+        "person_id": person["person_id"], "name": person.get("name"), "is_member": True,
+        "in_office": in_office(person), "country": person.get("country"),
+        "group": person.get("group"), "group_name": person.get("group_name"),
+        "party": person.get("party"), "party_name": person.get("party_name"),
+        "terms": sorted(set(person.get("mandate_terms") or [])),
+        "since": starts[0] if starts else None,
+        "until": (ends[-1] or None) if ends else None,
+    }
+
+
+def seats(members: list[dict]) -> dict[str, Any]:
+    """The seats as they are today: by political group, most first, each with
+    its countries and its largest national parties, and by country."""
+    sitting = [person for person in members if in_office(person)]
+    groups: dict[str, dict] = {}
+    for person in sitting:
+        code = person.get("group") or ""
+        group = groups.setdefault(code, {"code": code or None, "name": person.get("group_name"),
+                                         "seats": 0, "countries": set(), "parties": Counter()})
+        group["seats"] += 1
+        group["countries"].add(person.get("country"))
+        group["parties"][(person.get("party") or "", person.get("party_name") or "")] += 1
+    total = len(sitting)
+    by_group = [{
+        "code": g["code"], "name": g["name"], "seats": g["seats"],
+        "share": round(g["seats"] / total, 4) if total else 0,
+        "countries": len(g["countries"] - {None}),
+        "parties": [{"code": code or None, "name": name or None, "seats": n}
+                    for (code, name), n in g["parties"].most_common(5)],
+    } for g in sorted(groups.values(), key=lambda g: (-g["seats"], g["code"] or ""))]
+    countries = Counter(person.get("country") for person in sitting if person.get("country"))
+    return {"total": total, "groups": by_group,
+            "countries": [{"country": c, "seats": n} for c, n in countries.most_common()]}
+
+
+def vote_groups(vote: dict[str, Any], members: dict[str, dict]) -> list[dict]:
+    """How each political group voted in a roll call: its members' votes for,
+    against and abstaining, by the group they sat in that day; groups with the
+    most votes first, those of members in no group last."""
+    day = vote.get("sitting_date") or ""
+    tally: dict[str | None, Counter] = {}
+    for side in ("for", "against", "abstention"):
+        for person_id in vote.get(f"voters_{side}") or []:
+            person = members.get(person_id)
+            code = _membership_on(person, "group", day).get("code") if person else None
+            tally.setdefault(code, Counter())[side] += 1
+    rows = [{"group": code, "for": c["for"], "against": c["against"],
+             "abstention": c["abstention"]} for code, c in tally.items()]
+    return sorted(rows, key=lambda r: (r["group"] is None,
+                                       -(r["for"] + r["against"] + r["abstention"]),
+                                       r["group"] or ""))

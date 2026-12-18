@@ -8,6 +8,7 @@ speeches nor in a debate's counts.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 from .neo4j_client import Neo4jClient
@@ -135,6 +136,53 @@ RETURN v {.*, voters_for: null, voters_against: null, voters_abstention: null} A
 """
 
 
+#: Every member, with the histories the Parliament pages are drawn from: their
+#: mandates (term, start, end), groups and national parties. About 1,200 rows.
+_MEMBERS = """
+MATCH (p:Politician) WHERE p.is_member AND p._stub IS NULL AND p.name IS NOT NULL
+RETURN p {.person_id, .name, .country, .group, .group_name, .party, .party_name,
+          .group_codes, .group_names, .group_starts, .group_ends,
+          .party_codes, .party_names, .party_starts, .party_ends,
+          .mandate_terms, .mandate_starts, .mandate_ends, .is_member} AS person
+"""
+#: What the plenary did since a day: sittings, debates, speeches and roll calls.
+_ACTIVITY = """
+MATCH (d:Debate) WHERE d.kind = $debate AND d.sitting_date >= $since
+WITH count(d) AS debates, count(DISTINCT d.sitting_date) AS sittings,
+     max(d.sitting_date) AS last_sitting
+CALL { MATCH (s:Speech) WHERE s.sitting_date >= $since AND s.kind <> 'chair'
+       RETURN count(s) AS speeches }
+CALL { MATCH (v:ParliamentVote) WHERE v.sitting_date >= $since
+       RETURN count(v) AS votes, sum(CASE WHEN v.final THEN 1 ELSE 0 END) AS final_votes,
+              sum(CASE WHEN v.final AND v.outcome = 'adopted' THEN 1 ELSE 0 END) AS adopted }
+RETURN debates, sittings, last_sitting, speeches, votes, final_votes, adopted
+"""
+#: Roll calls on whole texts, newest first, with who voted how.
+_FINAL_VOTES = """
+MATCH (v:ParliamentVote) WHERE v.sitting_date > '' AND v.final
+WITH v ORDER BY v.sitting_date DESC, v.voted_at DESC SKIP $offset LIMIT $limit
+RETURN properties(v) AS vote, """ + _PROCEDURES.format(node="v") + """ AS procedures
+ORDER BY v.sitting_date DESC, v.voted_at DESC
+"""
+_FINAL_VOTES_TOTAL = "MATCH (v:ParliamentVote) WHERE v.final RETURN count(v) AS n"
+
+
+#: Answers that change only when the loader runs: (when, what), by name.
+_CACHE: dict[str, tuple[float, Any]] = {}
+_CACHE_SECONDS = 600
+
+
+def _cached(name: str, compute):
+    """`compute()`'s answer, kept for ten minutes in this process."""
+    now = time.monotonic()
+    hit = _CACHE.get(name)
+    if hit is not None and now - hit[0] < _CACHE_SECONDS:
+        return hit[1]
+    value = compute()
+    _CACHE[name] = (now, value)
+    return value
+
+
 class GraphParliamentSource:
     """Reads the plenary from Neo4j. Rows are the nodes' properties: what a
     reader is shown of them is src/api/parliament_texts.py's business."""
@@ -191,3 +239,21 @@ class GraphParliamentSource:
     def speeches_in(self, debate_id: str, limit: int, offset: int) -> list[dict]:
         """What was said in a debate, in order."""
         return self._rows(_DEBATE_SPEECHES, id=debate_id, limit=limit, offset=offset)
+
+    def members(self) -> list[dict]:
+        """Every member of the Parliament there has been since 2019, with the
+        histories of their mandates, groups and parties. Kept for ten minutes:
+        the loader adds sittings every three hours, and every Parliament page
+        starts from this list."""
+        return _cached("members", lambda: [row["person"] for row in self._rows(_MEMBERS)])
+
+    def activity(self, since: str) -> dict[str, Any]:
+        """What the plenary did since a day (counting every speech since then
+        is the slow part, so kept for ten minutes too)."""
+        return _cached(f"activity:{since}", lambda: self._one(_ACTIVITY, since=since) or {})
+
+    def final_votes(self, limit: int, offset: int) -> tuple[int, list[dict]]:
+        """How many roll calls on whole texts there are, and a page of them,
+        newest first, with their voters and procedures."""
+        total = self._one(_FINAL_VOTES_TOTAL) or {"n": 0}
+        return total["n"], self._rows(_FINAL_VOTES, limit=limit, offset=offset)
