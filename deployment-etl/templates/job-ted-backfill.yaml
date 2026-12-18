@@ -21,7 +21,6 @@ Values:
       - {from: "2019-01", to: "2019-12"}
       - {from: "2024-01", to: "2024-12", rescore: true}
     deadlineSeconds: 172800
-    version: v1234567   # optional: the campaign's image, else `version`
 
 Each Job is named by its range so ranges don't collide; edit or remove
 a range to re-run. The legacy single-month form (year/month/rescore)
@@ -80,11 +79,7 @@ spec:
         - name: regcred
       containers:
         - name: ted-backfill
-          # tedBackfill.version pins a campaign's image: a release moving
-          # `version` under running Jobs cannot patch them (a Job's pod
-          # template is immutable) and left the app in SyncError until the
-          # ranges went (2026-12-09).
-          image: contribute.void42.internal/fontem/fontem-api:{{ $.Values.tedBackfill.version | default $.Values.version }}
+          image: contribute.void42.internal/fontem/fontem-api:{{ $.Values.version }}
           imagePullPolicy: Always
           env:
             {{- with $.Values.tedRaw }}
@@ -138,7 +133,7 @@ spec:
             - name: CRONJOB_NAME
               value: "etl-ted-contracts-backfill-{{ $r.from }}-{{ $r.to }}{{ if $gen }}-{{ $gen }}{{ end }}"
             - name: IMAGE_TAG
-              value: {{ $.Values.tedBackfill.version | default $.Values.version | quote }}
+              value: {{ $.Values.version | quote }}
           resources:
             requests:
               cpu: {{ $.Values.tedBackfill.cpuRequest | default "500m" | quote }}
