@@ -43,6 +43,34 @@ VIRKKUNEN = {
     "group_starts": ["2019-07-02", "2024-07-16"], "group_ends": ["2024-07-15", "2024-11-30"]}
 
 
+#: Members since 2019, as the graph lists them: sitting, left, and a former member.
+ZIJLSTRA = {
+    "person_id": "103246", "name": "Auke Zijlstra", "is_member": True, "country": "NLD",
+    "group": "PfE", "group_name": "Patriots for Europe Group", "party": "PVV",
+    "party_name": "Partij voor de Vrijheid",
+    "group_codes": ["NI", "ENF", "PfE"], "group_names": ["", "", "Patriots for Europe Group"],
+    "group_starts": ["2015-09-01", "2015-09-08", "2024-07-16"],
+    "group_ends": ["2015-09-07", "2019-07-01", ""],
+    "mandate_terms": [8, 10], "mandate_starts": ["2015-09-01", "2024-07-16"],
+    "mandate_ends": ["2019-07-01", ""]}
+PEREZ = {
+    "person_id": "1", "name": "Ana Pérez", "is_member": True, "country": "ESP",
+    "group": "PfE", "group_name": "Patriots for Europe Group", "party": "VOX",
+    "party_name": "VOX", "group_codes": ["ECR", "PfE"], "group_names": ["", ""],
+    "group_starts": ["2024-07-16", "2025-03-01"], "group_ends": ["2025-02-28", ""],
+    "mandate_terms": [10], "mandate_starts": ["2024-07-16"], "mandate_ends": [""]}
+KELLER_TERMS = {**KELLER, "mandate_terms": [9, 10], "mandate_starts": ["2019-07-02", "2024-07-16"]}
+GONE = {**VIRKKUNEN, "group": "PPE", "group_name": "EPP", "mandate_terms": [9, 10],
+        "mandate_starts": ["2019-07-02", "2024-07-16"],
+        "mandate_ends": ["2024-07-15", "2024-11-30"]}
+MEMBERS = [ZIJLSTRA, PEREZ, KELLER_TERMS, GONE]
+#: A roll call of 2025-01-15: Ana Pérez sat with ECR then, with PfE since; and a
+#: voter the graph does not know.
+SPLIT_VOTE = {**VOTE, "vote_id": "MTG-PL-2025-01-15-DEC-1", "sitting_date": "2025-01-15",
+              "voters_for": ["22858", "1"], "voters_against": ["103246"],
+              "voters_abstention": ["999"]}
+
+
 class _Source:
     """The graph's answers; every list has one row more than a page of one."""
 
@@ -80,6 +108,17 @@ class _Source:
 
     def speeches_in(self, *_args):
         return [{"speech": SPEECH, "speaker": KELLER}]
+
+    def members(self):
+        return MEMBERS
+
+    def activity(self, since):
+        self.asked.append(("activity", since))
+        return {"sittings": 101, "debates": 870, "last_sitting": "2026-12-17"}
+
+    def final_votes(self, limit, offset):
+        self.asked.append(("final_votes", limit, offset))
+        return 2124, [{"vote": SPLIT_VOTE, "procedures": [VAW]}]
 
 
 @pytest.fixture
@@ -262,3 +301,55 @@ def test_a_title_in_another_language_is_cut_where_the_english_is():
     assert title_of(node, "de") == "Lebenshaltung"
     assert title_of(node, "fr") == "Cost of living"
     assert title_of({}, "fr") is None and title_of(None, "fr") is None
+
+
+def test_the_parliament_today_has_its_term_seats_and_activity(client):
+    body = client.get("/parliament/overview").json()
+    assert body["term"] == {"number": 10, "since": "2024-07-16"}
+    seats = body["seats"]
+    # Virkkunen left in November 2024: three seats, PfE's two first.
+    assert seats["total"] == 3
+    assert [(g["code"], g["seats"], g["countries"]) for g in seats["groups"]] == [
+        ("PfE", 2, 2), ("Renew", 1, 1)]
+    assert seats["groups"][0]["parties"][0]["seats"] == 1
+    assert {c["country"] for c in seats["countries"]} == {"NLD", "ESP", "FRA"}
+    assert body["activity"]["sittings"] == 101
+    assert ("activity", "2024-07-16") in client.source.asked
+
+
+def test_members_sitting_today_or_before(client):
+    current = client.get("/parliament/members").json()
+    assert current["total"] == 3
+    assert [m["name"] for m in current["results"]] == ["Ana Pérez", "Auke Zijlstra",
+                                                       "Fabienne Keller"]
+    former = client.get("/parliament/members?status=former").json()["results"]
+    assert [(m["name"], m["until"], m["terms"]) for m in former] == [
+        ("Henna Virkkunen", "2024-11-30", [9, 10])]
+    assert client.get("/parliament/members?status=all").json()["total"] == 4
+
+
+def test_members_by_group_country_and_name_accents_aside(client):
+    def names(query):
+        return [m["name"] for m in client.get(f"/parliament/members?{query}").json()["results"]]
+    assert names("group=PfE") == ["Ana Pérez", "Auke Zijlstra"]
+    assert names("country=FRA") == ["Fabienne Keller"]
+    assert names("q=perez") == ["Ana Pérez"]
+    page = client.get("/parliament/members?limit=1&offset=1").json()
+    assert page["total"] == 3 and [m["name"] for m in page["results"]] == ["Auke Zijlstra"]
+    assert client.get("/parliament/members?country=France").status_code == 422
+
+
+def test_a_vote_shows_how_each_group_voted_that_day(client):
+    body = client.get("/parliament/votes?limit=5").json()
+    assert body["total"] == 2124
+    vote = body["results"][0]
+    assert vote["outcome"] == "adopted" and vote["laws"][0]["celex"] == "32024L1385"
+    # Pérez voted with ECR, the group she sat in on 2025-01-15; a voter the
+    # graph does not know is counted apart, last.
+    assert vote["groups"] == [
+        {"group": "ECR", "for": 1, "against": 0, "abstention": 0},
+        {"group": "PfE", "for": 0, "against": 1, "abstention": 0},
+        {"group": "Renew", "for": 1, "against": 0, "abstention": 0},
+        {"group": None, "for": 0, "against": 0, "abstention": 1}]
+    assert "voters_for" not in vote
+    assert ("final_votes", 5, 0) in client.source.asked
