@@ -9,6 +9,10 @@ them (src/esef_facts/store.py): a report already loaded in the same format
 is skipped, so a weekly run only takes the new reports. ``--country`` and
 ``--lei`` load a slice (fontem-shared holds the French filers only).
 
+France's reports converted from DILA's ESEF packages (esef-data-fetcher
+src/dila.py) mirror DILA's URL instead: ``OPENDATA/AMF/<dir>/<year>/<n>/``.
+They are French by where they come from; their LEI is in the header.
+
 The graph keeps the summary (load_eu_listings: FinancialYear); this keeps
 the rest, for SQL (the ``store-filings`` article).
 """
@@ -78,22 +82,31 @@ LAST_SUMMARY: str | None = None
 
 #: More failed files than this share fails the run (one bad file does not).
 MAX_FAILED_SHARE = 0.01
+#: The first folder of the facts converted from DILA's packages: French ones.
+DILA_ROOT = "OPENDATA"
 
 
 def facts_files(root: Path, countries: Iterable[str] = (),
                 leis: Iterable[str] = ()) -> Iterator[Path]:
     """The facts files under ``root``, in a stable order, optionally only
     those filed in ``countries`` (FR, DE...) or by ``leis``. The path is
-    ``<LEI>/<period end>/ESEF/<country>/<n>/<name>.jsonl.gz``."""
+    ``<LEI>/<period end>/ESEF/<country>/<n>/<name>.jsonl.gz``, or for a
+    report from DILA ``OPENDATA/AMF/<dir>/<year>/<n>/<file>.jsonl.gz``."""
     wanted_countries = {c.upper() for c in countries}
     wanted_leis = {lei.upper() for lei in leis}
     for path in sorted(root.glob("*/*/*/*/*/*.jsonl.gz")):
         parts = path.relative_to(root).parts
-        if wanted_leis and parts[0].upper() not in wanted_leis:
+        dila = parts[0] == DILA_ROOT
+        if wanted_countries and ("FR" if dila else parts[3].upper()) not in wanted_countries:
             continue
-        if wanted_countries and parts[3].upper() not in wanted_countries:
+        if wanted_leis and _lei(path, parts, dila).upper() not in wanted_leis:
             continue
         yield path
+
+
+def _lei(path: Path, parts: tuple[str, ...], dila: bool) -> str:
+    """A facts file's LEI: its first folder, or for DILA's its header's."""
+    return store.read_header(path).lei if dila else parts[0]
 
 
 def load(dsn: str, paths: Iterable[Path]) -> Counter:
