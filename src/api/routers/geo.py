@@ -34,7 +34,7 @@ router = APIRouter(prefix="/geo", tags=["geo"])
 
 _EU_GATE_DENY_HTML = """<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dargle is open to visitors in Europe</title>
+<title>Dargle is not available here</title>
 <style>
 :root{--paper:#faf3e6;--ink:#3e2b1f;--muted:#6b5442;--lapis:#1d4e9e;--umber:#7a4a28}
 @media (prefers-color-scheme:dark){:root{--paper:#1f1827;--ink:#efe7da;--muted:#b9ac9c;
@@ -48,11 +48,10 @@ h1{font-size:1.25rem;margin:0 0 .75rem}p{line-height:1.6;margin:0 0 .85rem}
 .n{color:var(--muted);font-size:.85rem;margin-top:1.5rem}
 </style></head><body><main>
 <p class="w" aria-label="Dargle">D<span>ARG</span>LE</p>
-<h1>Dargle is open to visitors in Europe</h1>
-<p>It serves the EU, the EEA and EFTA countries, the EU enlargement countries and the
-UK. Your connection appears to come from somewhere else.</p>
-<p>If you are in one of those places, a VPN or a company network may be routing your
-traffic through another country. Turning the VPN off usually solves it.</p>
+<h1>Dargle is not available here</h1>
+<p>Your connection appears to come from a country Dargle does not serve.</p>
+<p>If you are somewhere else, a VPN or a company network may be routing your traffic
+through that country. Turning the VPN off usually solves it.</p>
 <p class="n">Dargle is an independent citizen initiative, not affiliated with the
 European Union.</p>
 </main></body></html>"""
