@@ -233,6 +233,19 @@ esefFacts:
   # A first load of ~22k reports is ~10M facts; later runs take only new reports.
   deadlineSeconds: 21600
 
+# Edges from the keys entities already carry (src/etl/link_by_keys.py):
+# CPV and place of performance of contracts, cohesion projects' regions,
+# listings' venues and venues' operators, final votes' voters, the acts and
+# procedures lobbyists and sanctions cite. Daily after the morning loads;
+# idempotent, so it runs in every environment. ["--only", "votes,lobby"] for
+# some steps, ["--dry-run"] to count.
+linkByKeys:
+  enabled: true
+  schedule: "20 9 * * *"
+  suspended: false
+  args: []
+  deadlineSeconds: 14400
+
 # AMF threshold-crossing notices (src/etl/load_amf_notices.py, gitops#823):
 # daily, the last 45 days; files kept once under /edgar-data/amf for every
 # environment. A backfill is a one-off Job with --years 2006-2026 (about

@@ -1,0 +1,24 @@
+{{- if .Values.linkByKeys.enabled }}
+{{- /*
+src/etl/link_by_keys.py: edges from the keys entities already carry (a
+contract's CPV and NUTS codes, a listing's MIC, a venue's operator LEI, a
+final vote's voters, the acts a lobbyist and a sanction cite). Daily, after
+the morning loads: a run adds what is missing and removes what a property no
+longer says, so its first run is the backfill. Writes the graph only, every
+edge marked source = 'link_by_keys'.
+*/}}
+{{- include "edgar-gmr-etl.cronjob" (dict
+      "name"             "etl-link-by-keys"
+      "schedule"         .Values.linkByKeys.schedule
+      "suspend"          (.Values.linkByKeys.suspended | default false)
+      "module"           "src.etl.link_by_keys"
+      "args"             .Values.linkByKeys.args
+      "deadlineSeconds"  .Values.linkByKeys.deadlineSeconds
+      "cpuRequest"       "250m"
+      "cpuLimit"         "1"
+      "memRequest"       "1Gi"
+      "memLimit"         "3Gi"
+      "extraEnv"         (list)
+      "Values"           .Values
+      "Release"          .Release) -}}
+{{- end }}

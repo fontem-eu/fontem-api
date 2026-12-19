@@ -3678,6 +3678,74 @@ ASSERTIONS: list[Assertion] = [
         "a release came out and the sync did not take it, or the source "
         "stopped publishing.",
     ),
+
+    # ---- Edges from keys entities carry (link_by_keys; 2026-12-19) -----------
+    # Each counts only nodes whose key names a node the graph holds, so a code
+    # outside the taxonomy is not a miss. The job runs daily: what the loads
+    # brought since its last run is the few percent of slack.
+    Assertion(
+        "coverage.contracts_classified_by_cpv", COVERAGE,
+        "Recent contracts link to their CPV code", WARN, "cypher",
+        "MATCH (c:Contract) WHERE c.publication_date >= toString(date() - duration('P90D')) "
+        "AND c.cpv IS NOT NULL AND EXISTS { MATCH (:Cpv {code: c.cpv}) } "
+        "RETURN count(c) AS total, "
+        "count(CASE WHEN EXISTS { (c)-[:CLASSIFIED_AS]->() } THEN 1 END) AS covered",
+        min_coverage(0.95, "contracts of the last 90 days CLASSIFIED_AS their CPV code"),
+        "99.9% of contract CPV codes are taxonomy codes (prod, 2026-12-19). Far fewer "
+        "linked means etl-link-by-keys stopped running or its cpv step broke.",
+    ),
+    Assertion(
+        "coverage.contracts_performed_in", COVERAGE,
+        "Recent contracts link to their place of performance", WARN, "cypher",
+        "MATCH (c:Contract) WHERE c.publication_date >= toString(date() - duration('P90D')) "
+        "AND c.nuts IS NOT NULL AND EXISTS { MATCH (:NUTSRegion {code: c.nuts}) } "
+        "RETURN count(c) AS total, "
+        "count(CASE WHEN EXISTS { (c)-[:PERFORMED_IN]->() } THEN 1 END) AS covered",
+        min_coverage(0.95, "contracts of the last 90 days PERFORMED_IN their NUTS region"),
+        "94% of contract NUTS codes are :NUTSRegion nodes (the rest are older NUTS "
+        "versions, not counted here).",
+    ),
+    Assertion(
+        "coverage.final_votes_have_voters", COVERAGE,
+        "Final votes of the European Parliament link to the members who voted", WARN,
+        "cypher",
+        "MATCH (v:ParliamentVote) WHERE v.final = true "
+        "AND v.sitting_date >= toString(date() - duration('P365D')) "
+        "RETURN count(v) AS total, "
+        "count(CASE WHEN EXISTS { ()-[:VOTED]->(v) } THEN 1 END) AS covered",
+        min_coverage(0.95, "final votes of the last year with VOTED edges"),
+        "Every final vote is a roll call with named voters, so each should have edges a "
+        "day after it is loaded.",
+    ),
+    Assertion(
+        "coverage.sanctions_designated_by", COVERAGE,
+        "Sanctioned persons and entities link to the act that listed them", WARN, "cypher",
+        "MATCH (s:SanctionedEntity) RETURN count(s) AS total, "
+        "count(CASE WHEN EXISTS { (s)-[:DESIGNATED_BY]->() } THEN 1 END) AS covered",
+        min_coverage(0.95, "sanctioned persons and entities DESIGNATED_BY an act"),
+        "6,422 of 6,443 resolve on prod (2026-12-19); the rest cite a corrigendum or a "
+        "mistyped number. Fewer means the legal-basis format changed or acts are missing "
+        "from the legal mirror.",
+    ),
+    Assertion(
+        "coverage.listings_traded_on_venue", COVERAGE,
+        "Listings with a MIC link to their trading venue", WARN, "cypher",
+        "MATCH (l:Listing) WHERE l.mic IS NOT NULL AND EXISTS { MATCH (:Venue {mic: l.mic}) } "
+        "RETURN count(l) AS total, "
+        "count(CASE WHEN EXISTS { (l)-[:TRADED_ON]->() } THEN 1 END) AS covered",
+        min_coverage(0.97, "listings with a known MIC TRADED_ON their venue"),
+        "Every MIC a listing carries was a :Venue on prod (2026-12-19).",
+    ),
+    Assertion(
+        "coverage.lobbyists_follow_cited_acts", COVERAGE,
+        "Lobbyists citing an EU regulation by number link to acts", WARN, "cypher",
+        "MATCH (l:Lobbyist) WHERE l.detail_eu_legislative_proposals CONTAINS 'Regulation (EU) 20' "
+        "RETURN count(l) AS total, "
+        "count(CASE WHEN EXISTS { (l)-[:FOLLOWS]->(:LegalAct) } THEN 1 END) AS covered",
+        min_coverage(0.9, "lobbyists citing 'Regulation (EU) 20..' that FOLLOW an act"),
+        "2,031 of the 2,037 lobbyists citing an act by number cite one the legal mirror "
+        "holds (prod, 2026-12-19).",
+    ),
 ]
 
 
