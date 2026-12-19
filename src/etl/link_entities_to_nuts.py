@@ -30,8 +30,9 @@ from src.services.location_service import LocationService
 
 logger = logging.getLogger(__name__)
 
-# Labels linked by this ETL. CohesionProject already has its own linking in
-# load_eu_knowledge_graph (via explicit nuts_code field).
+# Labels linked by this ETL. A CohesionProject's NUTS code is linked by
+# link_by_keys (detail_nuts_code -> LOCATED_IN); load_eu_knowledge_graph made
+# no such edge on prod (2026-12-19).
 ENTITY_LABELS = ("Company", "Authority", "Lobbyist")
 
 # Batch size for the postcode pass — small enough that one UNWIND doesn't

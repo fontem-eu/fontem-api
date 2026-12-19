@@ -159,12 +159,13 @@ CONVENTIONS = (
     "English translation, usually a machine's (text_en_origin). Quote the "
     "original and say when you translate.",
     "How members voted is three lists of person_id on the vote: voters_for, "
-    "voters_against, voters_abstention. 'How did X vote on Y': WHERE "
-    "p.person_id IN v.voters_for. `final` = true is the vote on the whole "
-    "text; nine in ten are on amendments, so filter on it unless asked. Only "
-    "roll calls are recorded, so no vote found does not mean absent. "
-    "Never read these lists over all votes: filter on final and sitting_date "
-    "or on the procedure first.",
+    "voters_against, voters_abstention. A final vote (`final` = true, the vote "
+    "on the whole text) is also an edge: (Politician)-[:VOTED {position: "
+    "'for'|'against'|'abstention'}]->(ParliamentVote), so 'how did X vote on "
+    "Y' is a MATCH. Nine in ten votes are on amendments and have no edges: for "
+    "one of those use WHERE p.person_id IN v.voters_for. Only roll calls are "
+    "recorded, so no vote found does not mean absent. Never read the lists "
+    "over all votes: filter on final and sitting_date or on the procedure first.",
 )
 
 #: What a relationship type means, where its name alone would mislead. The
@@ -220,6 +221,36 @@ RELATIONSHIP_NOTES: dict[str, str] = {
         "The law a European Parliament procedure ended in: "
         "(:LegislativeProcedure)-[:PRODUCED]->(:LegalAct). None yet is normal: law is "
         "published months after the vote, and a resolution produces none."),
+    "CLASSIFIED_AS": (
+        "What a contract buys, as its main CPV code: (:Contract)-[:CLASSIFIED_AS]->(:Cpv "
+        "{code, label}); a code's broader code is (:Cpv)-[:CHILD_OF]->(:Cpv)."),
+    "PERFORMED_IN": (
+        "Where a contract is carried out, as its buyer states it: (:Contract)-[:PERFORMED_IN]"
+        "->(:NUTSRegion). Not the buyer's or the winner's address (those are LOCATED_IN); "
+        "a contract naming only a country, or an older NUTS code, has none."),
+    "TRADED_ON": (
+        "The trading venue a listing is on, by MIC: (:Listing)-[:TRADED_ON]->(:Venue)."),
+    "OPERATED_BY": (
+        "The company that operates a trading venue, by the operator's LEI in ISO 10383: "
+        "(:Venue)-[:OPERATED_BY]->(:Company)."),
+    "VOTED": (
+        "How a member voted in a final vote of the European Parliament (on the whole text): "
+        "(:Politician)-[:VOTED {position, corrected_to}]->(:ParliamentVote). corrected_to is "
+        "the side the member asked to be recorded afterwards; the official result stays "
+        "position. Votes on amendments are not edges."),
+    "FOLLOWS": (
+        "An EU act or Parliament procedure a registered lobbyist names, by number, among "
+        "the files it follows (EU Transparency Register): (:Lobbyist)-[:FOLLOWS]->"
+        "(:LegalAct|:LegislativeProcedure). What it declares an interest in, not a meeting "
+        "nor a position; a lobbyist naming a file only in words has no edge."),
+    "DESIGNATED_BY": (
+        "The act that put a person or entity on the EU's sanctions list, from its legal "
+        "basis: (:SanctionedEntity)-[:DESIGNATED_BY]->(:LegalAct)."),
+    "CONCERNS": (
+        "The country a sanctions regime or listing is about: (:SanctionsRegime|"
+        ":SanctionedEntity)-[:CONCERNS]->(:Country). For a listing it is the programme's "
+        "country (UKR, IRN, SYR...), not the person's nationality; thematic programmes "
+        "(terrorism, human rights, cyber) concern none."),
     "REPRESENTATIVE_OF": (
         "A company acts as registered agent or representative of another, per a "
         "national register or leak dataset: (agent)-[:REPRESENTATIVE_OF]->(client). "
