@@ -239,7 +239,7 @@ class Link:
         """Replace this link's earlier edge, if the key moved, then MERGE."""
         return (
             "UNWIND $rows AS row MATCH (n) WHERE elementId(n) = row.eid "
-            f"CALL {{ WITH n, row OPTIONAL MATCH (n)-[old:{self.rel}]->(o) "
+            f"CALL (n, row) {{ OPTIONAL MATCH (n)-[old:{self.rel}]->(o) "
             f"WHERE old.source = $source AND o.{self.target_key} <> row.key DELETE old }} "
             f"WITH n, row MATCH (t:{self.target} {{ {self.target_key}: row.key }}) "
             f"MERGE (n)-[r:{self.rel}]->(t) ON CREATE SET r.source = $source")
@@ -287,9 +287,9 @@ _OPERATOR_READ = (
     "RETURN elementId(v) AS eid, v.operator_lei AS lei, collect(c.gmr_id) AS linked")
 _OPERATOR_WRITE = (
     "UNWIND $rows AS row MATCH (v) WHERE elementId(v) = row.eid "
-    "CALL { WITH v OPTIONAL MATCH (v)-[old:OPERATED_BY]->() WHERE old.source = $source "
+    "CALL (v) { OPTIONAL MATCH (v)-[old:OPERATED_BY]->() WHERE old.source = $source "
     "DELETE old } "
-    "WITH v, row CALL { WITH row MATCH (c:Company {lei: row.lei}) "
+    "WITH v, row CALL (row) { MATCH (c:Company {lei: row.lei}) "
     "RETURN c ORDER BY c.gmr_id = row.gid DESC LIMIT 1 } "
     "MERGE (v)-[r:OPERATED_BY]->(c) ON CREATE SET r.source = $source")
 
