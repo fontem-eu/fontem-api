@@ -127,11 +127,34 @@ def test_a_venue_links_to_the_company_its_operator_lei_derives():
     lei = "969500UIC89GT3UL7L24"
     gid = str(gmr_id.from_lei(lei))
     graph = FakeGraph([("MATCH (v:Venue)", [
-        {"eid": "v1", "lei": lei, "linked": [gid]},
-        {"eid": "v2", "lei": lei, "linked": []},
+        {"eid": "v1", "lei": lei, "linked": [gid], "holders": ["other", gid]},
+        {"eid": "v2", "lei": lei, "linked": [], "holders": ["other", gid]},
     ])])
     assert lbk.link_operators(graph) == Counter(current=1, linked=1)
-    assert graph.writes[0][1] == [{"eid": "v2", "lei": lei, "gid": gid}]
+    assert graph.writes[0][1] == [{"eid": "v2", "lei": lei, "target": gid}]
+
+
+def test_a_venue_whose_operator_no_company_derives_takes_the_first_holder():
+    """Without the derived company a venue links to the first company carrying
+    the LEI, and stays linked there run after run."""
+    lei = "969500UIC89GT3UL7L24"
+    assert lbk.operator_target(lei, ["b", None, "a"]) == "a"
+    graph = FakeGraph([("MATCH (v:Venue)", [
+        {"eid": "v1", "lei": lei, "linked": ["a"], "holders": ["b", "a"]},
+    ])])
+    assert lbk.link_operators(graph) == Counter(current=1)
+    assert not graph.writes
+
+
+def test_a_venue_whose_operator_lei_no_company_carries_is_left_alone():
+    """A venue whose operator's LEI no company carries is counted, not written;
+    one still linked from before loses that edge."""
+    graph = FakeGraph([("MATCH (v:Venue)", [
+        {"eid": "v1", "lei": "X" * 20, "linked": [], "holders": []},
+        {"eid": "v2", "lei": "X" * 20, "linked": ["gone"], "holders": []},
+    ])])
+    assert lbk.link_operators(graph) == Counter(no_company=1, unlinked=1)
+    assert graph.writes[0][1] == [{"eid": "v2", "lei": "X" * 20, "target": None}]
 
 
 def test_a_vote_whose_edges_match_its_lists_is_left_alone_and_another_rebuilt():
@@ -191,7 +214,8 @@ def test_a_sanction_links_to_its_listing_act_and_a_country_programme():
 
 def test_a_dry_run_counts_and_writes_nothing():
     """A dry run counts what it would write and writes nothing."""
-    graph = FakeGraph([("MATCH (v:Venue)", [{"eid": "v1", "lei": "X" * 20, "linked": []}])],
+    graph = FakeGraph([("MATCH (v:Venue)", [{"eid": "v1", "lei": "X" * 20, "linked": [],
+                                             "holders": ["a"]}])],
                       dry_run=True)
     assert lbk.run(graph, ["operator"])["operator"] == {"linked": 1}
     assert not graph.writes

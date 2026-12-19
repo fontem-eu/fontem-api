@@ -280,18 +280,31 @@ def single_links() -> list[Link]:
 
 
 # The venue's operator by LEI: the company the LEI derives (gmr_id.from_lei),
-# else any company carrying it.
+# else the first company carrying it. The read lists the companies that carry
+# it; a row whose target is None only drops the old edge.
 _OPERATOR_READ = (
     "MATCH (v:Venue) WHERE v.operator_lei IS NOT NULL "
     "OPTIONAL MATCH (v)-[r:OPERATED_BY]->(c) WHERE r.source = $source "
-    "RETURN elementId(v) AS eid, v.operator_lei AS lei, collect(c.gmr_id) AS linked")
+    "WITH v, collect(c.gmr_id) AS linked "
+    "RETURN elementId(v) AS eid, v.operator_lei AS lei, linked, "
+    "COLLECT { MATCH (o:Company {lei: v.operator_lei}) RETURN o.gmr_id } AS holders")
 _OPERATOR_WRITE = (
     "UNWIND $rows AS row MATCH (v) WHERE elementId(v) = row.eid "
     "CALL (v) { OPTIONAL MATCH (v)-[old:OPERATED_BY]->() WHERE old.source = $source "
     "DELETE old } "
     "WITH v, row CALL (row) { MATCH (c:Company {lei: row.lei}) "
-    "RETURN c ORDER BY c.gmr_id = row.gid DESC LIMIT 1 } "
+    "WHERE c.gmr_id = row.target RETURN c LIMIT 1 } "
     "MERGE (v)-[r:OPERATED_BY]->(c) ON CREATE SET r.source = $source")
+
+
+def operator_target(lei: str, holders: list) -> str | None:
+    """The company a venue's operator LEI names: the one the LEI derives,
+    else the first that carries it; None when no company carries it."""
+    held = sorted(h for h in holders if h)
+    gid = str(gmr_id.from_lei(lei))
+    if gid in held:
+        return gid
+    return held[0] if held else None
 
 
 def link_operators(graph: Graph) -> Counter:
@@ -299,12 +312,16 @@ def link_operators(graph: Graph) -> Counter:
     counts: Counter = Counter()
     rows = []
     for row in graph.read(_OPERATOR_READ, source=SOURCE):
-        gid = str(gmr_id.from_lei(row["lei"]))
-        if row["linked"] == [gid]:
+        target = operator_target(row["lei"], row["holders"])
+        if target is None and not row["linked"]:
+            counts["no_company"] += 1
+            continue
+        if target is not None and row["linked"] == [target]:
             counts["current"] += 1
             continue
-        rows.append({"eid": row["eid"], "lei": row["lei"], "gid": gid})
-    counts["linked"] = graph.write(_OPERATOR_WRITE, rows)
+        counts["linked" if target else "unlinked"] += 1
+        rows.append({"eid": row["eid"], "lei": row["lei"], "target": target})
+    graph.write(_OPERATOR_WRITE, rows)
     logger.info("operator: %s", dict(counts))
     return counts
 
