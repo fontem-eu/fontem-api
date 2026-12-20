@@ -10,8 +10,9 @@ Three steps, each resumable; a run does them in order:
 2. files: the content file of each unit, fetched once from DILA into the
    object store (src/infofin/cache.py), ESEF annual reports first, then the
    newest; ``--max-files`` bounds a run.
-3. graph: one :Disclosure per unit, FILED_BY its company
-   (src/infofin/graph.py); only what changed is emitted.
+3. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN or
+   the only LEI its issuer gives on other units (src/infofin/graph.py); only
+   what changed is emitted.
 
 ``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
 only, through all three steps.
@@ -194,24 +195,30 @@ def _fetch_files(  # pylint: disable=too-many-arguments
     return counts
 
 
-def _emit(conn, driver, log, units: list[dict], counts: Counter) -> None:
-    """Emit the units of one page whose disclosure changed; note them all."""
-    with driver.session() as session:
-        found = graph.companies(session, units)
+def _send(log, bodies: list[dict]) -> None:
+    """Emit the UpsertDisclosure of each body, in one batch."""
+    with log.batch(uuid.uuid4(), producer=PRODUCER) as emit:
+        for body in bodies:
+            iri = graph.IRI.format(body["disclosure_id"].replace("/", "-"))
+            emit.upsert("UpsertDisclosure", iri=iri, domain="disclosure", payload=body)
+
+
+def _emit(conn, log, units: list[dict], found: dict, counts: Counter) -> None:
+    """Emit the units of one page whose disclosure changed; note them all.
+    ``found``: graph.companies of the page."""
     changed, rows = [], []
     for unit in units:
-        company = found.get((unit["agent"], unit["uin"]))
-        body = graph.payload(unit, company)
+        company, inferred = found.get((unit["agent"], unit["uin"]), (None, None))
+        if inferred:
+            counts["by_issuer_lei"] += 1
+        body = graph.payload(unit, company, inferred)
         dig = graph.digest(body)
         rows.append((unit["agent"], unit["uin"], dig, company))
         if dig != unit["digest"]:
             changed.append(body)
         counts["with_company" if company else "without_company"] += 1
     if changed:
-        with log.batch(uuid.uuid4(), producer=PRODUCER) as emit:
-            for body in changed:
-                iri = graph.IRI.format(body["disclosure_id"].replace("/", "-"))
-                emit.upsert("UpsertDisclosure", iri=iri, domain="disclosure", payload=body)
+        _send(log, changed)
     if not isinstance(log, DryRunEventLog):
         graph.record_emitted(conn, rows)
     counts["emitted"] += len(changed)
@@ -221,11 +228,14 @@ def _emit(conn, driver, log, units: list[dict], counts: Counter) -> None:
 def step_graph(conn, driver, log) -> Counter:
     """Emit the units that changed since they were last emitted."""
     graph.ensure_schema(conn)
+    by_issuer = graph.issuer_leis(conn)
     counts: Counter = Counter()
     after = ("", "")
     while units := graph.pending(conn, after=after, limit=EMIT_BATCH):
         after = (units[-1]["agent"], units[-1]["uin"])
-        _emit(conn, driver, log, units, counts)
+        with driver.session() as session:
+            found = graph.companies(session, units, by_issuer)
+        _emit(conn, log, units, found, counts)
         logger.info("graph: %s", dict(counts))
     return counts
 
