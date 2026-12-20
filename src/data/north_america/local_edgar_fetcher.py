@@ -19,7 +19,10 @@ from collections import Counter
 from pathlib import Path
 
 import pandas as pd
-from edgar import Company, set_identity, use_local_storage
+# edgartools 6 exports these through a module __getattr__, which pylint cannot
+# see; they import fine (prod runs 6.7.0). Found 2026-12-20, when 6.7.0 reached
+# CI and every PR failed on E0611.
+from edgar import Company, set_identity, use_local_storage  # pylint: disable=no-name-in-module
 
 # ---------------------------------------------------------------------------
 # XBRL concept name priority lists (most standard / most common first)

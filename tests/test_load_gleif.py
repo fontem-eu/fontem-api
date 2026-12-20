@@ -362,3 +362,16 @@ def test_parse_countries_reads_alpha2_and_alpha3():
     assert parse_countries(None) == set()
     with pytest.raises(ValueError):
         parse_countries("XX")
+
+
+def test_both_gleif_loads_commit_as_they_go():
+    """One transaction per run held every event consumer for 106 minutes
+    on 2026-12-20, and past their 30-minute wait they passed its seqs:
+    11,424 updates committed at the end were never read."""
+    from src.etl.load_gleif import COMMIT_EVERY  # pylint: disable=import-outside-toplevel
+    from src.etl.load_gleif_relationships import emit_relationships  # pylint: disable=import-outside-toplevel
+    for emit_run in (emit_gleif, emit_relationships):
+        log, _ = _mock_log()
+        emit_run(log, iter([]))
+        assert log.batch.call_args.kwargs["commit_every"] == COMMIT_EVERY
+    assert 1_000 <= COMMIT_EVERY <= 100_000

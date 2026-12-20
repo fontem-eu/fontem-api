@@ -971,3 +971,24 @@ def test_a_registers_contracts_are_keyed_without_a_notice():
     assert catalog.REGISTER_KEY_PREFIXES == repr([f"{s}:" for s in sorted(SOURCE_URLS)])
     q = by_id()["keys.contract_id_present"].query
     assert "c.contract_key STARTS WITH p" in q and "total - have - registered" in q
+
+
+def test_late_commits_read_fails_on_an_unread_late_commit():
+    """fontem-events 0.8.0 records each seq a consumer passed in dead_letter
+    ('gap: ...') and replays it if it commits later. One still there, and
+    committed, after half an hour is a write the graph does not have."""
+    a = by_id()["pipeline.late_commits_read"]
+    assert (a.family, a.severity, a.engine) == (PIPELINE, WARN, "sql")
+    assert "gap: %" in a.query and "events.entity_events" in a.query
+    assert "30 minutes" in a.query
+    assert a.evaluate({"violations": 0, "detail": ""})[0]
+    ok, obs = a.evaluate({"violations": 11424, "detail": "neo4j_sink"})
+    assert not ok and "neo4j_sink" in obs
+
+
+def test_dead_letter_checks_leave_passed_seqs_to_the_late_commit_check():
+    """A passed seq that was rolled back stays in dead_letter for a day;
+    it is not a failed event."""
+    for aid in ("pipeline.neo4j_deadletter", "pipeline.deadletter_total",
+                "pipeline.deadletter_empty"):
+        assert "NOT LIKE 'gap: %'" in by_id()[aid].query, aid

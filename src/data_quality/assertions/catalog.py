@@ -52,6 +52,11 @@ Evaluator = Callable[[Mapping[str, Any]], "tuple[bool, str]"]
 
 #: One "<source>:" per register whose contracts the graph holds (contract_twins.
 #: SOURCE_URLS names the same sources; a test keeps the two in step).
+#: dead_letter rows for seqs a consumer passed while still in flight
+#: (fontem-events 0.8.0, error 'gap: ...'): a record of what it stepped
+#: over, replayed if it commits, not a failed event.
+_NOT_GAP = "error NOT LIKE 'gap: %'"
+
 REGISTER_KEY_PREFIXES = "['base-pt:', 'decp-fr:']"
 
 
@@ -1789,7 +1794,8 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "pipeline.neo4j_deadletter", PIPELINE,
         "neo4j_sink has no dead-lettered events", WARN, "sql",
-        "SELECT count(*) AS violations FROM events.dead_letter WHERE consumer = 'neo4j_sink'",
+        "SELECT count(*) AS violations FROM events.dead_letter WHERE consumer = 'neo4j_sink' "
+        f"AND {_NOT_GAP}",
         zero_violations("neo4j_sink dead-letters"),
         "Dead-lettered events are recorded-but-unapplied graph writes; growth means a live "
         "rendering bug.",
@@ -1797,7 +1803,7 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "pipeline.deadletter_total", PIPELINE,
         "Total dead-letter backlog is small", WARN, "sql",
-        "SELECT count(*) AS dl FROM events.dead_letter",
+        f"SELECT count(*) AS dl FROM events.dead_letter WHERE {_NOT_GAP}",
         le_threshold("dl", 100, "dead-letters"),
         "Total parked events across consumers; the threshold flags a new failure class, the bulk "
         "is triaged history.",
@@ -1805,15 +1811,29 @@ ASSERTIONS: list[Assertion] = [
     Assertion(
         "pipeline.deadletter_empty", PIPELINE,
         "No consumer has any dead-lettered events", WARN, "sql",
-        "SELECT (SELECT count(*) FROM events.dead_letter) AS violations, "
+        f"SELECT (SELECT count(*) FROM events.dead_letter WHERE {_NOT_GAP}) AS violations, "
         "coalesce((SELECT string_agg(consumer || '=' || n::text, ', ' "
         "ORDER BY n DESC) FROM (SELECT consumer, count(*) AS n "
-        "FROM events.dead_letter GROUP BY consumer) s), '') AS detail",
+        f"FROM events.dead_letter WHERE {_NOT_GAP} GROUP BY consumer) s), '') AS detail",
         zero_with_detail("dead-lettered events"),
         "A dead-lettered event is a recorded-but-unapplied write the sink skipped after max "
         "retries. Zero-tolerance: any entry is an unprojected fact or a live rendering bug. Unlike "
         "deadletter_total's triaged-history cap, this holds the queue at empty; detail names the "
         "offending consumer(s) and their backlog.",
+    ),
+    Assertion(
+        "pipeline.late_commits_read", PIPELINE,
+        "No event committed after a consumer passed its seq is left unread", WARN, "sql",
+        "SELECT count(*) AS violations, coalesce(string_agg(DISTINCT d.consumer, ', '), '') "
+        "AS detail FROM events.dead_letter d "
+        f"WHERE NOT ({_NOT_GAP}) AND d.first_failed_at < now() - interval '30 minutes' "
+        "AND EXISTS (SELECT 1 FROM events.entity_events e WHERE e.seq = d.seq)",
+        zero_with_detail("events committed after their seqs were passed and not yet read"),
+        "A consumer waits up to 30 minutes for a seq still in flight, then passes it and records "
+        "it in dead_letter ('gap: ...'); fontem-events 0.8.0 replays the ones that commit later "
+        "every five minutes. One older than half an hour is a write the graph does not have. "
+        "On 2026-12-20 GLEIF's one 106-minute transaction lost 11,424 company updates that way. "
+        "WARN as the family is; Uptime Kuma's 'events: late commits' monitor is the alarm.",
     ),
     Assertion(
         "pipeline.stuck_runs", PIPELINE,
