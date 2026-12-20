@@ -19,7 +19,7 @@ listings and filings the same way.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException, Query
@@ -68,12 +68,12 @@ def _found(value: Any, what: str) -> Any:
 @inject
 def company_filings_endpoint(  # pylint: disable=too-many-arguments
     gmr_id: str,
-    kind: str | None = Query(None, max_length=200,
-                             description="Only filings of this kind (its English name, "
-                                         "as `kinds` lists them)"),
-    lang: str | None = Query(None),
-    limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0, le=100_000),
+    kind: Annotated[str | None, Query(max_length=200,
+                                      description="Only filings of this kind (its English "
+                                                  "name, as `kinds` lists them)")] = None,
+    lang: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
     *,
     neo4j: FromDishka[Neo4jClient],
 ) -> dict[str, Any]:
@@ -161,8 +161,8 @@ def venue_endpoint(mic: str, *, neo4j: FromDishka[Neo4jClient]) -> dict[str, Any
 @inject
 def venue_issuers_endpoint(
     mic: str,
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=100_000),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
     *,
     neo4j: FromDishka[Neo4jClient],
 ) -> dict[str, Any]:
@@ -185,7 +185,7 @@ def venue_issuers_endpoint(
         group="general"),
 )
 @inject
-def legal_act_endpoint(celex: str, lang: str | None = Query(None), *,
+def legal_act_endpoint(celex: str, lang: Annotated[str | None, Query()] = None, *,
                        neo4j: FromDishka[Neo4jClient]) -> dict[str, Any]:
     """An EU legal act by its CELEX number, with the acts it amends, is
     based on, corrects or extends and those that do so to it, the procedure
@@ -210,7 +210,7 @@ def legal_act_endpoint(celex: str, lang: str | None = Query(None), *,
         group="general"),
 )
 @inject
-def sanction_endpoint(entity_id: str, lang: str | None = Query(None), *,
+def sanction_endpoint(entity_id: str, lang: Annotated[str | None, Query()] = None, *,
                       neo4j: FromDishka[Neo4jClient]) -> dict[str, Any]:
     """One entry of the EU sanctions list: names, regime, designation date,
     reasons, the acts that designated it, the regimes those acts belong to,

@@ -384,15 +384,18 @@ ACT_WEIGHT = ("CASE WHEN n.celex CONTAINS '(' THEN 0.0"
               f" WHEN {_LAW} AND NOT {_AMENDS} THEN 8.0"
               " WHEN n.doc_type IN ['Regulation', 'Directive'] THEN 2.0 ELSE 1.1 END")
 
+#: The city a card shows under an organisation's name.
+_CITY = (("city", "n.city"),)
+
 KINDS: tuple[Kind, ...] = (
     Kind("company", "Company", "gmr_id", "search_company", ("name", "aliases"),
          importance=f"{_links('n')} + log(1 + COUNT {{ (n)-[:SAME_AS]-() }})",
-         country_in="country", nuts=_COMPANY_NUTS, extra=(("city", "n.city"),),
+         country_in="country", nuts=_COMPANY_NUTS, extra=_CITY,
          clustered=True, shape=_organisation),
     Kind("authority", "Authority", "authority_id", "search_authority", _in_languages("name"),
          importance=f"{_links('n')} + log(1 + COUNT {{ (n)-[:SAME_AS]-() }})",
          country_in="country", nuts_in="nuts", nuts="n.nuts", sector="n.authority_type",
-         extra=(("city", "n.city"),), clustered=True, shape=_organisation),
+         extra=_CITY, clustered=True, shape=_organisation),
     # People national registers name: a name and a country, never the id
     # number or the birth date the register publishes.
     Kind("person", "Person", "gmr_id", "search_person", ("name", "aliases"),
@@ -469,7 +472,7 @@ KINDS: tuple[Kind, ...] = (
     Kind("fund", "InvestmentFund", "gmr_id", "search_fund", ("name", "aliases"),
          inflects=False,
          importance=_links("n", ("LISTED_AS", "OWNS", "DIRECTOR_OF", "DIRECTS")),
-         country_in="country", extra=(("city", "n.city"),), shape=_fund),
+         country_in="country", extra=_CITY, shape=_fund),
     # A trading venue (ISO 10383), by its name, acronym or MIC; the ones
     # most traded on first.
     Kind("venue", "Venue", "mic", "search_venue", ("name", "acronym", "mic"),

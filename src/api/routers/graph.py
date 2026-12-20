@@ -44,9 +44,13 @@ NODE_CAP = 500
 # (or a merge tool that still re-creates them) must never resurface a
 # cache the API stopped maintaining — the graph view would show totals
 # the contracts list cannot reproduce.
+#
+# TRADED_ON ties a listing to its venue. Listings are not drawn (LISTED_AS
+# is out), and a venue's walk would otherwise read every listing on it:
+# 228k for Boerse Stuttgart's TP4. The venue's page lists who trades there.
 _ALWAYS_EXCLUDED = {
     "REPORTED", "LISTED_AS", "CATEGORIZED_AS", "SAME_AS",
-    "CLIENT_OF", "SUPPLIER_OF",
+    "CLIENT_OF", "SUPPLIER_OF", "TRADED_ON",
 }
 _EXCLUDED = _ALWAYS_EXCLUDED
 _LABEL_ID = (
@@ -60,6 +64,12 @@ _LABEL_ID = (
     # so this lookup could never match one.
     ("Lobbyist", "disclosure_id"),
     ("Politician", "person_id"),
+    # The entities that gained pages of their own (2026-12-20).
+    ("InvestmentFund", "gmr_id"),
+    ("Venue", "mic"),
+    ("LegalAct", "celex"),
+    ("SanctionedEntity", "entity_id"),
+    ("CohesionProject", "disclosure_id"),
 )
 
 
@@ -142,6 +152,12 @@ def _node_id(node) -> str:
         or props.get("ted_notice_id")
         or props.get("contract_key")
         or props.get("tr_id")
+        # A lobbyist's or grant's register id, a sanctions entry's, an
+        # act's CELEX number, a venue's MIC: the ids their pages are at.
+        or props.get("disclosure_id")
+        or props.get("entity_id")
+        or props.get("celex")
+        or props.get("mic")
         or str(node.element_id)
     )
 
