@@ -62,6 +62,9 @@ class _Graph:
             return [{"k": c["k"], "contracts": 12, "value_eur": 8.0} for c in params["clusters"]]
         if "ORDER BY eur DESC" in query:
             return [{"id": "base-pt:9", "eur": 9.0}, {"id": "1-2026", "eur": 4.0}]
+        if "(l:Listing)" in query:
+            return [{"country": "DEU", "id": "c5"}, {"country": "PRT", "id": "c9"},
+                    {"country": "PRT", "id": "c1"}]
         if "RETURN a.authority_id AS id" in query:
             return [{"id": "a1"}] if params["code"] == "PRT" else []
         raise AssertionError(query)
@@ -138,8 +141,12 @@ def test_the_sitemap_lists(ranked):
         ("company", "PRT", "c3"), ("company", "PRT", "c1"),
         ("contract", "PRT", "base-pt:9"), ("contract", "PRT", "1-2026"),
         ("eu_lobbying", "", "l2"), ("eu_lobbying", "", "l1"),
+        # Every listed company, whatever its rank, in the graph's order.
+        ("listed_company", "DEU", "c5"),
+        ("listed_company", "PRT", "c9"), ("listed_company", "PRT", "c1"),
     ]
-    assert counts == {"authority": 1, "company": 3, "contract": 2, "eu_lobbying": 2}
+    assert counts == {"authority": 1, "company": 3, "contract": 2, "eu_lobbying": 2,
+                      "listed_company": 3}
 
 
 def test_the_largest_buyers_and_a_suppliers_records(ranked):

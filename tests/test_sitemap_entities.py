@@ -170,6 +170,31 @@ def test_companies_are_the_listed_ones_then_the_ranked_ones(monkeypatch):
         cleanup_dishka()
 
 
+def test_listed_companies_come_from_the_nightly_list_once_it_exists(monkeypatch):
+    """Read per request, the listed companies took 13 s for France and a cold
+    shard answered 500 at the 30 s bound."""
+    _with_lists(monkeypatch, {("listed_company", "FRA"): ["l1", "l2"],
+                              ("company", "FRA"): ["l2", "r1"]})
+    spy = {}
+    c = _client(["graph-pick"], spy)
+    try:
+        body = c.get("/sitemap-companies-FRA.xml").text
+        locs = [line.split("<loc>")[1].split("</loc>")[0]
+                for line in body.splitlines() if "<loc>" in line]
+        assert locs == ["https://dargle.eu/company/l1", "https://dargle.eu/company/l2",
+                        "https://dargle.eu/company/r1"]
+        assert "parameters" not in spy  # the graph was not asked
+    finally:
+        cleanup_dishka()
+
+
+def test_the_listed_companies_are_read_once_for_every_country():
+    from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
+    q = sitemap_lists._LISTED
+    assert q.index("(l:Listing)") < q.index("(c:Company)")  # from the 26k listings
+    assert "l.active" in q and "$countries" in q
+
+
 def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
     _with_lists(monkeypatch, {("authority", "MLT"): ["m1"]})
     spy = {}
