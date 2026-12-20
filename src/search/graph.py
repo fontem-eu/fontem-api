@@ -271,6 +271,27 @@ def _sanctioned(kind: Kind, row: dict) -> Hit:
     return hit
 
 
+def _fund(kind: Kind, row: dict) -> Hit:
+    """An investment fund: its city, and the names it also goes by."""
+    hit = _hit(kind, row)
+    node = row["node"]
+    hit.subtitle = node.get("city") or ""
+    hit.context = node.get("fund_type") or node.get("legal_form") or ""
+    hit.other_names = [n for n in _flat(node.get("aliases")) if n != hit.title][:3]
+    return hit
+
+
+def _venue(kind: Kind, row: dict) -> Hit:
+    """A trading venue: its MIC, city and kind of market."""
+    hit = _hit(kind, row)
+    node = row["node"]
+    hit.subtitle = ", ".join(p for p in (node.get("city"), node.get("market_category")) if p)
+    hit.context = f"MIC {hit.id}"
+    hit.meta = {k: node.get(k) for k in ("mic", "operating_mic", "market_category", "status")
+                if node.get(k)}
+    return hit
+
+
 def _described(kind: Kind, row: dict) -> Hit:
     """The entity a Wikidata item describes, found by the item's names."""
     labels = [Text(v, ALIAS) for p in kind.names for v in _flat(row["node"].get(p))]
@@ -443,6 +464,17 @@ KINDS: tuple[Kind, ...] = (
     Kind("vote", "ParliamentVote", "vote_id", "search_vote", _languages_of("title"),
          date_in="sitting_date", leads="(n)-[:ABOUT]->(t:LegislativeProcedure)",
          to="procedure", worth=TRANSLATED, shape=_found_by),
+    # An investment fund GLEIF registers (an ETF, a UCITS sub-fund). Listed,
+    # owned and managed ones first: a bare registration matters least.
+    Kind("fund", "InvestmentFund", "gmr_id", "search_fund", ("name", "aliases"),
+         inflects=False,
+         importance=_links("n", ("LISTED_AS", "OWNS", "DIRECTOR_OF", "DIRECTS")),
+         country_in="country", extra=(("city", "n.city"),), shape=_fund),
+    # A trading venue (ISO 10383), by its name, acronym or MIC; the ones
+    # most traded on first.
+    Kind("venue", "Venue", "mic", "search_venue", ("name", "acronym", "mic"),
+         inflects=False, importance="1.0 + log(1 + COUNT { (n)<-[:TRADED_ON]-() })",
+         country_in="country", shape=_venue),
     # What Wikidata calls the entity an item describes: a way to find the
     # entity, not a result of its own.
     Kind(WIKIDATA, "WikidataItem", "qid", "search_wikidata_names",

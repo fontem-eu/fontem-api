@@ -218,3 +218,24 @@ def test_an_unreadable_list_degrades_to_an_empty_shard(monkeypatch):
         assert r.status_code == 200 and r.text.count("<url>") == 0
     finally:
         cleanup_dishka()
+
+
+def test_the_new_page_kinds_each_have_a_shard():
+    """Venues, legal acts and sanctioned entities in one file each, listed
+    funds per country; each URL is the page's route."""
+    c = _client(["X1"])
+    try:
+        for path, url in (("/sitemap-venues.xml", "/venue/X1"),
+                          ("/sitemap-legal-acts.xml", "/act/X1"),
+                          ("/sitemap-sanctions.xml", "/sanction/X1"),
+                          ("/sitemap-funds-IRL.xml", "/fund/X1")):
+            r = c.get(path)
+            assert r.status_code == 200, path
+            assert f"<loc>https://dargle.eu{url}</loc>" in r.text, path
+        assert c.get("/sitemap-funds-ZZZ.xml").status_code == 404
+    finally:
+        cleanup_dishka()
+
+
+def test_sanctioned_people_stay_out_of_the_sitemap():
+    assert "subject_type: 'entity'" in se._SANCTIONED_ENTITIES
