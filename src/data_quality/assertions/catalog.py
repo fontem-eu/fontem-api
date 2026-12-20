@@ -1472,6 +1472,31 @@ ASSERTIONS: list[Assertion] = [
         "it; one left out for two days means the graph step failed.",
     ),
     Assertion(
+        "stats.infofin_issuer_lei_linked", STATS,
+        "Regulated information without an LEI is filed by the company its issuer's LEI names",
+        WARN, "stats",
+        _stats_guarded(_INFOFIN_EMITTED, ("violations", "total"),
+                       "WITH one AS (SELECT issuer, min(lei) AS lei FROM infofin.unit "
+                       "WHERE lei IS NOT NULL AND issuer IS NOT NULL GROUP BY issuer "
+                       "HAVING count(DISTINCT lei) = 1), "
+                       "linked AS (SELECT DISTINCT u.lei FROM infofin.unit u "
+                       "JOIN infofin.emitted e USING (agent, uin) "
+                       "WHERE u.lei IS NOT NULL AND e.company IS NOT NULL) "
+                       "SELECT count(*) FILTER (WHERE e.company IS NULL) AS violations, "
+                       "count(*) AS total FROM infofin.unit u "
+                       "JOIN infofin.emitted e USING (agent, uin) "
+                       "JOIN one o ON o.issuer = u.issuer JOIN linked l ON l.lei = o.lei "
+                       "WHERE u.lei IS NULL AND o.lei <> 'EVK05KS7XY1DEII3R011' "
+                       "AND u.loaded_at < now() - interval '2 days'"),
+        zero_violations("units without an LEI left unfiled though their issuer's only LEI "
+                        "is on the graph", total_key="total"),
+        "DILA's units carry LEIs from February 2019; an issuer's older units give none and "
+        "are filed by the only LEI it gives on its other units (src/infofin/graph.py). "
+        "Measured on prod (2026-12-20): 47,125 units of 381 issuers, Sanofi, TotalEnergies "
+        "and EDF among them. One left unfiled means the issuer look-up broke. The LEI "
+        "excluded is graph.NOT_ISSUERS (an LEI issuer's, given by Solvay Finance).",
+    ),
+    Assertion(
         "coverage.infofin_recent_units_filed_by", COVERAGE,
         "Recent regulated information of French listed companies is filed by a company",
         WARN, "cypher",

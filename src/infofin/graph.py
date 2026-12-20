@@ -6,9 +6,12 @@ DILA names it, LEI, ISIN, ticker, document types with their French and
 English labels, status, the unit it corrects, the distribution list, the
 dates it reached the AMF and the market, the file) and ``FILED_BY`` the
 company: the one carrying the unit's LEI, else the one listed under its
-ISIN. A unit whose issuer the graph does not hold stays without the edge;
-``infofin.emitted`` remembers what was emitted, so only a unit that changed
-is emitted again.
+ISIN, else the one carrying the only LEI its issuer gives on its other units
+(``detail_issuer_lei_inferred``). DILA's units carry LEIs from February
+2019 only; an issuer's older units name it the same way and give none. An
+issuer DILA names with two LEIs gets none. A unit whose issuer the graph does
+not hold stays without the edge; ``infofin.emitted`` remembers what was
+emitted, so only a unit that changed is emitted again.
 """
 from __future__ import annotations
 
@@ -46,6 +49,17 @@ ORDER BY u.agent, u.uin
 LIMIT %(limit)s
 """
 
+#: LEIs a unit gives that are not its issuer's: Business Entity Data B.V., a
+#: Dutch LEI issuer, is the LEI Solvay Finance's units give (prod, 2026-12-20).
+NOT_ISSUERS = frozenset({"EVK05KS7XY1DEII3R011"})
+
+#: Issuers named with exactly one LEI across their units.
+_ISSUER_LEIS = """
+SELECT issuer, min(lei) FROM infofin.unit
+WHERE lei IS NOT NULL AND issuer IS NOT NULL
+GROUP BY issuer HAVING count(DISTINCT lei) = 1
+"""
+
 COMPANIES_BY_LEI = """
 UNWIND $leis AS lei
 MATCH (c:Company {lei: lei})
@@ -77,18 +91,33 @@ def pending(conn: psycopg.Connection, *, after: tuple[str, str] = ("", ""),
     return [dict(zip((*COLUMNS, "digest"), r)) for r in rows]
 
 
-def companies(session, units: list[dict]) -> dict[tuple[str, str], str]:
-    """{(agent, uin): gmr_id} for the units whose issuer the graph holds:
-    by LEI, else by an ISIN listed for one company only."""
-    leis = sorted({u["lei"] for u in units if u["lei"]})
+def issuer_leis(conn: psycopg.Connection) -> dict[str, str]:
+    """{issuer: lei} for the issuers DILA names with exactly one LEI (0.4 s on
+    prod's 542k units)."""
+    return {issuer: lei for issuer, lei in conn.execute(_ISSUER_LEIS)
+            if lei not in NOT_ISSUERS}
+
+
+def companies(session, units: list[dict], by_issuer: dict[str, str] | None = None
+              ) -> dict[tuple[str, str], tuple[str, str | None]]:
+    """{(agent, uin): (gmr_id, inferred LEI)} for the units whose issuer the
+    graph holds: by the unit's LEI, else by an ISIN listed for one company
+    only, else by the only LEI its issuer gives (``by_issuer``), which comes
+    back as the inferred LEI."""
+    by_issuer = {k: v for k, v in (by_issuer or {}).items() if v not in NOT_ISSUERS}
+    own = {u["lei"] for u in units if u["lei"] and u["lei"] not in NOT_ISSUERS}
+    inferred = {by_issuer[u["issuer"]] for u in units if not u["lei"] and u["issuer"] in by_issuer}
     isins = sorted({u["isin"] for u in units if u["isin"]})
-    by_lei = {r["lei"]: r["gmr_id"] for r in session.run(COMPANIES_BY_LEI, leis=leis)}
+    by_lei = {r["lei"]: r["gmr_id"]
+              for r in session.run(COMPANIES_BY_LEI, leis=sorted(own | inferred))}
     by_isin = {r["isin"]: r["gmr_id"] for r in session.run(COMPANIES_BY_ISIN, isins=isins)}
     out = {}
     for u in units:
-        gid = by_lei.get(u["lei"]) or by_isin.get(u["isin"])
-        if gid:
-            out[(u["agent"], u["uin"])] = gid
+        key = (u["agent"], u["uin"])
+        if gid := (u["lei"] not in NOT_ISSUERS and by_lei.get(u["lei"])) or by_isin.get(u["isin"]):
+            out[key] = (gid, None)
+        elif not u["lei"] and (lei := by_issuer.get(u["issuer"])) and lei in by_lei:
+            out[key] = (by_lei[lei], lei)
     return out
 
 
@@ -109,8 +138,10 @@ def _joined(items: list[str] | None, sep: str) -> str | None:
     return sep.join(items) if items else None
 
 
-def payload(unit: dict, company: str | None) -> dict:
-    """The UpsertDisclosure of a unit."""
+def payload(unit: dict, company: str | None, inferred_lei: str | None = None) -> dict:
+    """The UpsertDisclosure of a unit; ``inferred_lei``: the issuer's LEI it
+    was filed by when the unit gives none (absent otherwise, so the digest of
+    every other unit stays as it was)."""
     day = next(filter(None, map(_day, (unit["sent_to_market"], unit["sent_to_amf"],
                                        unit["transmitted"]))), None)
     details = {
@@ -127,6 +158,7 @@ def payload(unit: dict, company: str | None) -> dict:
         "sent_to_amf": _iso(unit["sent_to_amf"]), "sent_to_market": _iso(unit["sent_to_market"]),
         "transmitted": _iso(unit["transmitted"]),
         "file": unit["file"], "format": unit["format"], "cac40": unit["cac40"],
+        "issuer_lei_inferred": inferred_lei,
     }
     return builders.upsert_disclosure(
         system=SYSTEM, disclosure_id=f"{unit['agent']}/{unit['uin']}", company_gmr_id=company,

@@ -16,6 +16,7 @@ import psycopg
 import pytest
 from fontem_event_schemas import validate
 
+from src.data_quality.assertions.catalog import ASSERTIONS
 from src.etl import load_info_financiere as job
 from src.etl.dry_run_log import DryRunEventLog
 from src.infofin import cache, graph, index
@@ -154,7 +155,44 @@ def test_a_company_is_found_by_lei_else_by_isin():
     units = [unit("esef"), unit("nolei"), unit("old")]
     found = graph.companies(_Graph({"969500WESYQMQ1F2C272": DIOR},
                                    {units[1]["isin"]: "c-isin"}), units)
-    assert found == {("MKW", units[0]["uin"]): DIOR, ("MKW", units[1]["uin"]): "c-isin"}
+    assert found == {("MKW", units[0]["uin"]): (DIOR, None),
+                     ("MKW", units[1]["uin"]): ("c-isin", None)}
+
+
+IPSOGEN_LEI = "969500IPSOGEN0000L01"
+
+
+def test_an_older_unit_is_filed_by_the_only_lei_its_issuer_gives():
+    old = unit("old")  # IPSOGEN, 2012: no LEI, an ISIN the graph does not list
+    key = (old["agent"], old["uin"])
+    by_issuer = {"IPSOGEN": IPSOGEN_LEI}
+    assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old], by_issuer) == {
+        key: ("c-ipso", IPSOGEN_LEI)}
+    # a listed ISIN still comes first, and an LEI the graph does not hold files nothing
+    assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}, {old["isin"]: "c-isin"}),
+                           [old], by_issuer) == {key: ("c-isin", None)}
+    assert not graph.companies(_Graph(), [old], by_issuer)
+    assert not graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old])
+
+
+def test_an_lei_issuers_lei_files_nothing():
+    solvay = {**unit("nolei"), "issuer": "SOLVAY FINANCE SA", "lei": "EVK05KS7XY1DEII3R011"}
+    bed = _Graph({"EVK05KS7XY1DEII3R011": "business-entity-data"})
+    assert not graph.companies(bed, [solvay])
+    older = {**solvay, "lei": None}
+    assert not graph.companies(bed, [older], {"SOLVAY FINANCE SA": "EVK05KS7XY1DEII3R011"})
+
+
+def test_the_inferred_lei_is_said_only_where_it_filed_the_unit():
+    body = graph.payload(unit("old"), "c-ipso", IPSOGEN_LEI)
+    validate("UpsertDisclosure", 1, body)
+    assert body["details"]["issuer_lei_inferred"] == IPSOGEN_LEI
+    assert "issuer_lei_inferred" not in graph.payload(unit("old"), None)["details"]
+
+
+def test_the_dq_check_skips_the_leis_that_are_not_issuers():
+    check = next(a for a in ASSERTIONS if a.id == "stats.infofin_issuer_lei_linked")
+    assert all(f"'{lei}'" in check.query for lei in graph.NOT_ISSUERS)
 
 
 class _Answers:
@@ -251,6 +289,24 @@ class _Log:
             def upsert(self, event_type, iri, domain, payload):  # pylint: disable=unused-argument
                 log.events.append(payload)
         return _Batch()
+
+
+@needs_db
+def test_older_units_take_their_issuers_only_lei_and_none_of_two(conn):
+    ipsogen = {**record("press"), "uin_idt_uin": "900001_20200101",
+               "identificationsociete_iso_nom_soc": "IPSOGEN",
+               "identificationsociete_iso_cd_lei": IPSOGEN_LEI}
+    index.write(conn, [record(n) for n in ALL] + [ipsogen])
+    assert graph.issuer_leis(conn)["IPSOGEN"] == IPSOGEN_LEI
+    log = _Log()
+    counts = job.step_graph(conn, _Graph({IPSOGEN_LEI: "c-ipso"}), log)
+    assert counts["by_issuer_lei"] == 1
+    filed = [e for e in log.events if e.get("company_gmr_id") == "c-ipso"]
+    assert {e["details"].get("issuer_lei_inferred") for e in filed} == {None, IPSOGEN_LEI}
+    other = {**ipsogen, "uin_idt_uin": "900002_20210101",
+             "identificationsociete_iso_cd_lei": "969500IPSOGEN0000L02"}
+    index.write(conn, [other])
+    assert "IPSOGEN" not in graph.issuer_leis(conn)
 
 
 @needs_db
