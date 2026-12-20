@@ -10,6 +10,8 @@ relationships, summed over a SAME_AS cluster) for companies, public bodies
 and cohesion grants, one record per cluster; value for contracts, which the
 graph cannot rank (two edges each), read from the graph a page of the
 country's buyers at a time. Lobbyists are listed whole, under one file.
+Every actively listed company is kept too, whatever its rank: the company
+shards name those first.
 """
 from __future__ import annotations
 
@@ -98,6 +100,32 @@ RETURN id, eur ORDER BY eur DESC, id LIMIT $limit
 _BUYERS_PAGE = 300
 
 
+#: The entity type the listed companies are kept under.
+LISTED = "listed_company"
+
+#: Every actively listed company in the covered countries, in one read that
+#: starts from the listings (26k; 5.5 s on prod, 2026-12-20). The company
+#: shard used to ask per country on every request: 13 s for France, and a
+#: cold one answered 500 at its 30 s bound, which is what a crawler got.
+_LISTED = """
+MATCH (l:Listing) WHERE l.active
+WITH l
+MATCH (c:Company)-[:LISTED_AS]->(l)
+WHERE c.gmr_id IS NOT NULL AND c.country IN $countries
+RETURN DISTINCT c.country AS country, c.gmr_id AS id
+ORDER BY country, id
+"""
+
+
+def listed_companies(driver) -> dict[str, list[str]]:
+    """The actively listed companies' ids, by country."""
+    out: dict[str, list[str]] = {}
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        for r in session.run(_LISTED, countries=list(COUNTRIES)):
+            out.setdefault(r["country"], []).append(r["id"])
+    return out
+
+
 def largest_contracts(driver, code: str, limit: int) -> list[str]:
     """The ids of the ``limit`` most valuable contracts ``code``'s buyers awarded."""
     with driver.session(default_access_mode=READ_ACCESS) as session:
@@ -122,13 +150,17 @@ def dsn() -> str | None:
 def rebuild(conn: psycopg.Connection, driver) -> dict[str, int]:
     """Replace the lists in one transaction; returns rows per entity type.
 
-    The contracts are read from the graph first, so the transaction is short.
+    The contracts and the listed companies are read from the graph first, so
+    the transaction is short.
     DELETE rather than TRUNCATE: a shard read meanwhile sees yesterday's list
     instead of waiting on an exclusive lock.
     """
     contracts = [("contract", code, pos, entity_id) for code in COUNTRIES
                  for pos, entity_id in enumerate(
                      largest_contracts(driver, code, PER_COUNTRY["contract"]), 1)]
+    listed = [(LISTED, code, pos, entity_id)
+              for code, ids in sorted(listed_companies(driver).items())
+              for pos, entity_id in enumerate(ids, 1)]
     with conn.cursor() as cur:
         cur.execute(DDL)
         cur.execute("DELETE FROM search.sitemap_entry")
@@ -139,7 +171,7 @@ def rebuild(conn: psycopg.Connection, driver) -> dict[str, int]:
         })
         with cur.copy("COPY search.sitemap_entry (entity_type, country, pos, entity_id)"
                       " FROM STDIN") as copy:
-            for row in contracts:
+            for row in contracts + listed:
                 copy.write_row(row)
         cur.execute("SELECT entity_type, count(*) FROM search.sitemap_entry GROUP BY 1")
         return dict(cur.fetchall())

@@ -16,10 +16,10 @@ WHAT EACH SHARD LISTS
 The most important pages of each kind in that country, picked nightly by
 the rank job into ``search.sitemap_entry`` (src/data/sitemap_lists.py
 says how and why). Companies also always include every actively listed
-company, read from the graph as before. Until the first nightly run after
-a deploy has built the lists, authorities fall back to the graph's top
-500 by contract value and the newer kinds publish an empty set — the
-pages exist either way; only the advertising waits.
+company, kept in the same table. Until the first nightly run after a
+deploy has built the lists, the listed companies and authorities are read
+from the graph and the newer kinds publish an empty set — the pages exist
+either way; only the advertising waits.
 
 ALPHA-3 ONLY
 ------------
@@ -190,7 +190,10 @@ def sitemap_authorities(country: str, neo4j: FromDishka[Neo4jClient]) -> Respons
 @inject
 def sitemap_companies(country: str, neo4j: FromDishka[Neo4jClient]) -> Response:
     code = _country_or_404(country)
-    listed = _read(neo4j, _LISTED_COMPANIES, country=code)
+    # The nightly list. The graph only until a build has carried listings: a
+    # country with none reads the same, and costs about a second there.
+    listed = (_picked(sitemap_lists.LISTED, code)
+              or _read(neo4j, _LISTED_COMPANIES, country=code))
     # Listed first, then the ranked ones not already named.
     ids = list(dict.fromkeys(listed + (_picked("company", code) or [])))
     return _xml(_urlset([_path("/company", i) for i in ids], "weekly"))
