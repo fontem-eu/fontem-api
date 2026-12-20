@@ -129,6 +129,49 @@ def test_pipeline_metrics_reads_events_db():
     assert m["by_cronjob"]["etl-gleif"]["last_run_summary"] == "ok"
 
 
+def _counting_source(rows):
+    """A source over a mocked connection whose cursor answers ``rows()`` to
+    every fetch; the cursor's execute mock counts the queries run."""
+    cur = MagicMock()
+    cur.fetchall.side_effect = rows
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+
+    @contextmanager
+    def fake_connect(_self):
+        yield conn
+
+    return EtlRunsSource("postgresql://t:t@h/events"), fake_connect, cur
+
+
+def test_pipeline_metrics_are_read_once_in_ten_minutes(monkeypatch):
+    """Every data-quality page asks; the full scan behind it runs once per
+    CACHE_SECONDS, not once per request."""
+    clock = [1000.0]
+    monkeypatch.setattr("src.atlas_api.sources.etl_runs.time.monotonic", lambda: clock[0])
+    src, fake_connect, cur = _counting_source(lambda: [])
+    with patch.object(EtlRunsSource, "_connect", fake_connect):
+        first = src.pipeline_metrics()
+        read = cur.execute.call_count
+        clock[0] += 599
+        assert src.pipeline_metrics() == first
+        assert cur.execute.call_count == read
+        clock[0] += 2
+        src.pipeline_metrics()
+    assert read == 3 and cur.execute.call_count == 6
+
+
+def test_a_timeline_is_kept_per_producer_and_window(monkeypatch):
+    monkeypatch.setattr("src.atlas_api.sources.etl_runs.time.monotonic", lambda: 1000.0)
+    src, fake_connect, cur = _counting_source(lambda: [])
+    with patch.object(EtlRunsSource, "_connect", fake_connect):
+        for producer, days in [("load_gleif", 90), ("load_gleif", 90), ("load_ted", 90),
+                               ("load_gleif", 30)]:
+            src.events_timeline(producer, days=days)
+    assert [c.args[1] for c in cur.execute.call_args_list] == [
+        ("load_gleif", 90), ("load_ted", 90), ("load_gleif", 30)]
+
+
 def test_pipeline_metrics_empty_when_tables_missing():
     cur = MagicMock()
     cur.execute.side_effect = psycopg.errors.UndefinedTable("no events table")

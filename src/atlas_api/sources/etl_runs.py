@@ -14,13 +14,25 @@ this directory only.
 # pylint: disable=no-member
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, TypeVar
 
 import psycopg
 
 from src.atlas_api.schemas import SourceHealth
+
+_T = TypeVar("_T")
+
+#: How long a pipeline_metrics or events_timeline answer is kept. Both read
+#: the whole of events.entity_events: no index covers producer or ts (10.9M
+#: rows in the shared store, 217M in prod), and every data-quality page asks
+#: for them, a source's badge as often as the hub. On 2026-12-19 that was
+#: 2,531 full scans of the shared store in 32 hours, the largest reader of
+#: the disk it shares with etcd.
+CACHE_SECONDS = 600.0
 
 
 class EtlRunsSource:
@@ -44,10 +56,24 @@ class EtlRunsSource:
         else:
             self._dsn = normalised
             self._unsubstituted = False
+        # Answers kept by key, with when they were read; one read at a time,
+        # so a page's many badges asking at once cost one scan.
+        self._kept: dict[tuple, tuple[float, Any]] = {}
+        self._reading = threading.Lock()
 
     @property
     def configured(self) -> bool:
         return self._dsn is not None
+
+    def _cached(self, key: tuple, read: Callable[[], _T]) -> _T:
+        """``read()``'s answer, kept for CACHE_SECONDS."""
+        with self._reading:
+            kept = self._kept.get(key)
+            if kept is not None and time.monotonic() - kept[0] < CACHE_SECONDS:
+                return kept[1]
+            answer = read()
+            self._kept[key] = (time.monotonic(), answer)
+            return answer
 
     @contextmanager
     def _connect(self):
@@ -217,10 +243,14 @@ class EtlRunsSource:
         Returns ``{"by_producer": {producer: {...}}, "by_cronjob":
         {cronjob: {...}}}``. The caller joins these against the
         DataSource registry (producer ⇄ cronjob ⇄ dashboard) and derives
-        dead-letter % / staleness. Three small aggregate queries, all
-        index-backed; missing tables → empty dicts so a pre-bootstrap
-        cluster renders "no data yet" rather than 500-ing.
+        dead-letter % / staleness. Missing tables → empty dicts so a
+        pre-bootstrap cluster renders "no data yet" rather than 500-ing.
+        The first query counts every event by producer, a full scan, so
+        the answer is kept for CACHE_SECONDS.
         """
+        return self._cached(("pipeline",), self._read_pipeline_metrics)
+
+    def _read_pipeline_metrics(self) -> dict[str, dict]:
         by_producer: dict[str, dict] = {}
         by_cronjob: dict[str, dict] = {}
         try:
@@ -286,9 +316,13 @@ class EtlRunsSource:
 
         Powers the per-dashboard "volume over time" panel. Returns
         ``[{"day": date, "events": n}, ...]`` oldest-first; an empty list
-        when the table is missing. Bounded by the day window + the
-        producer index, so it stays cheap on the 14M-row event log.
+        when the table is missing. No index covers producer or ts, so this
+        reads the whole event log: the answer is kept for CACHE_SECONDS.
         """
+        return self._cached(("timeline", producer, days),
+                            lambda: self._read_events_timeline(producer, days))
+
+    def _read_events_timeline(self, producer: str, days: int) -> list[dict[str, Any]]:
         try:
             with self._connect() as conn, conn.cursor() as cur:
                 cur.execute(
