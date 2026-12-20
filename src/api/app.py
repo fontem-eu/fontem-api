@@ -63,6 +63,7 @@ from src.api.routers.country_finance import router as country_finance_router
 from src.api.routers.country_contracts import router as country_contracts_router
 from src.api.routers.country_ownership import router as country_ownership_router
 from src.api.routers.company_ownership import router as company_ownership_router
+from src.api.routers.entity_pages import router as entity_pages_router
 from src.api.routers.country_rrf import router as country_rrf_router
 from src.api.routers.country_indicators import router as country_indicators_router
 from src.api.routers.country_wealth import router as country_wealth_router
@@ -206,6 +207,7 @@ app.include_router(country_rrf_router)
 app.include_router(country_ownership_router)
 app.include_router(country_contracts_router)
 app.include_router(company_ownership_router)
+app.include_router(entity_pages_router)
 
 # Atlas API — mounted under /atlas as a self-contained module.
 # `attach_atlas_state` stashes per-source connection state on `app.state`

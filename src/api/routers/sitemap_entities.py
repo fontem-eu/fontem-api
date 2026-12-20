@@ -118,6 +118,40 @@ def _country_or_404(country: str) -> str:
         raise HTTPException(status_code=404, detail=f"unknown country {country!r}")
     return code
 
+#: Funds that trade somewhere: an ETF or a listed fund is something people
+#: look up; one of 258k bare registrations is not.
+_LISTED_FUNDS = """
+MATCH (f:InvestmentFund)-[:LISTED_AS]->(l:Listing)
+WHERE l.active AND f.country = $country AND f.gmr_id IS NOT NULL
+RETURN DISTINCT f.gmr_id AS id
+LIMIT 50000
+"""
+
+#: Venues something trades on or someone operates.
+_VENUES = """
+MATCH (v:Venue)
+WHERE EXISTS { (v)<-[:TRADED_ON]-() } OR EXISTS { (v)-[:OPERATED_BY]->() }
+RETURN v.mic AS id ORDER BY id
+"""
+
+#: Acts the graph ties to something besides other acts: a procedure that
+#: produced them, lobbyists who follow them, sanctions or regimes under them,
+#: citizens' initiatives they decided. 232k acts are mostly amendments of
+#: amendments; these are the ones a page says something about.
+_LEGAL_ACTS = """
+MATCH (a:LegalAct)
+WHERE EXISTS { (a)<-[:PRODUCED|FOLLOWS|DESIGNATED_BY|ESTABLISHED_BY|REGISTERED_BY|ANSWERED_BY]-() }
+RETURN a.celex AS id ORDER BY id
+LIMIT 50000
+"""
+
+#: Entities on the sanctions list. People are left out: their pages are
+#: kept out of search engines, as every person's page is.
+_SANCTIONED_ENTITIES = """
+MATCH (s:SanctionedEntity {subject_type: 'entity'})
+RETURN s.entity_id AS id ORDER BY id
+"""
+
 
 def _read(neo4j: Neo4jClient, query: str, **params) -> list[str]:
     with neo4j.session(default_access_mode=READ_ACCESS) as session:
@@ -196,3 +230,34 @@ def sitemap_politicians(source: FromDishka[GraphParliamentSource]) -> Response:
     """Members of the European Parliament and the office holders who spoke
     there. Guests are left out, as their pages are out of search engines."""
     return _xml(_urlset([_path("/politician", i) for i in source.office_holders()], "weekly"))
+
+
+@router.get(
+    "/sitemap-funds-{country}.xml",
+    include_in_schema=False,
+    responses={404: {"description": "country not covered by the platform"}},
+)
+@inject
+def sitemap_funds(country: str, neo4j: FromDishka[Neo4jClient]) -> Response:
+    code = _country_or_404(country)
+    return _xml(_urlset([_path("/fund", i) for i in _read(neo4j, _LISTED_FUNDS, country=code)],
+                        "monthly"))
+
+
+@router.get("/sitemap-venues.xml", include_in_schema=False)
+@inject
+def sitemap_venues(neo4j: FromDishka[Neo4jClient]) -> Response:
+    return _xml(_urlset([_path("/venue", i) for i in _read(neo4j, _VENUES)], "monthly"))
+
+
+@router.get("/sitemap-legal-acts.xml", include_in_schema=False)
+@inject
+def sitemap_legal_acts(neo4j: FromDishka[Neo4jClient]) -> Response:
+    return _xml(_urlset([_path("/act", i) for i in _read(neo4j, _LEGAL_ACTS)], "monthly"))
+
+
+@router.get("/sitemap-sanctions.xml", include_in_schema=False)
+@inject
+def sitemap_sanctions(neo4j: FromDishka[Neo4jClient]) -> Response:
+    return _xml(_urlset([_path("/sanction", i) for i in _read(neo4j, _SANCTIONED_ENTITIES)],
+                        "monthly"))

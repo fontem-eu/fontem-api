@@ -271,6 +271,27 @@ def _sanctioned(kind: Kind, row: dict) -> Hit:
     return hit
 
 
+def _fund(kind: Kind, row: dict) -> Hit:
+    """An investment fund: its city, and the names it also goes by."""
+    hit = _hit(kind, row)
+    node = row["node"]
+    hit.subtitle = node.get("city") or ""
+    hit.context = node.get("fund_type") or node.get("legal_form") or ""
+    hit.other_names = [n for n in _flat(node.get("aliases")) if n != hit.title][:3]
+    return hit
+
+
+def _venue(kind: Kind, row: dict) -> Hit:
+    """A trading venue: its MIC, city and kind of market."""
+    hit = _hit(kind, row)
+    node = row["node"]
+    hit.subtitle = ", ".join(p for p in (node.get("city"), node.get("market_category")) if p)
+    hit.context = f"MIC {hit.id}"
+    hit.meta = {k: node.get(k) for k in ("mic", "operating_mic", "market_category", "status")
+                if node.get(k)}
+    return hit
+
+
 def _described(kind: Kind, row: dict) -> Hit:
     """The entity a Wikidata item describes, found by the item's names."""
     labels = [Text(v, ALIAS) for p in kind.names for v in _flat(row["node"].get(p))]
@@ -363,15 +384,18 @@ ACT_WEIGHT = ("CASE WHEN n.celex CONTAINS '(' THEN 0.0"
               f" WHEN {_LAW} AND NOT {_AMENDS} THEN 8.0"
               " WHEN n.doc_type IN ['Regulation', 'Directive'] THEN 2.0 ELSE 1.1 END")
 
+#: The city a card shows under an organisation's name.
+_CITY = (("city", "n.city"),)
+
 KINDS: tuple[Kind, ...] = (
     Kind("company", "Company", "gmr_id", "search_company", ("name", "aliases"),
          importance=f"{_links('n')} + log(1 + COUNT {{ (n)-[:SAME_AS]-() }})",
-         country_in="country", nuts=_COMPANY_NUTS, extra=(("city", "n.city"),),
+         country_in="country", nuts=_COMPANY_NUTS, extra=_CITY,
          clustered=True, shape=_organisation),
     Kind("authority", "Authority", "authority_id", "search_authority", _in_languages("name"),
          importance=f"{_links('n')} + log(1 + COUNT {{ (n)-[:SAME_AS]-() }})",
          country_in="country", nuts_in="nuts", nuts="n.nuts", sector="n.authority_type",
-         extra=(("city", "n.city"),), clustered=True, shape=_organisation),
+         extra=_CITY, clustered=True, shape=_organisation),
     # People national registers name: a name and a country, never the id
     # number or the birth date the register publishes.
     Kind("person", "Person", "gmr_id", "search_person", ("name", "aliases"),
@@ -443,6 +467,17 @@ KINDS: tuple[Kind, ...] = (
     Kind("vote", "ParliamentVote", "vote_id", "search_vote", _languages_of("title"),
          date_in="sitting_date", leads="(n)-[:ABOUT]->(t:LegislativeProcedure)",
          to="procedure", worth=TRANSLATED, shape=_found_by),
+    # An investment fund GLEIF registers (an ETF, a UCITS sub-fund). Listed,
+    # owned and managed ones first: a bare registration matters least.
+    Kind("fund", "InvestmentFund", "gmr_id", "search_fund", ("name", "aliases"),
+         inflects=False,
+         importance=_links("n", ("LISTED_AS", "OWNS", "DIRECTOR_OF", "DIRECTS")),
+         country_in="country", extra=_CITY, shape=_fund),
+    # A trading venue (ISO 10383), by its name, acronym or MIC; the ones
+    # most traded on first.
+    Kind("venue", "Venue", "mic", "search_venue", ("name", "acronym", "mic"),
+         inflects=False, importance="1.0 + log(1 + COUNT { (n)<-[:TRADED_ON]-() })",
+         country_in="country", shape=_venue),
     # What Wikidata calls the entity an item describes: a way to find the
     # entity, not a result of its own.
     Kind(WIKIDATA, "WikidataItem", "qid", "search_wikidata_names",

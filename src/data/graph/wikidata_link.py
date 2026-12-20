@@ -10,7 +10,8 @@ from __future__ import annotations
 
 #: label -> the property that keys it. Interpolated into Cypher, so only
 #: these labels ever reach a query.
-_KEYS = {"Company": "gmr_id", "Authority": "authority_id", "Lobbyist": "disclosure_id"}
+_KEYS = {"Company": "gmr_id", "Authority": "authority_id", "Lobbyist": "disclosure_id",
+         "InvestmentFund": "gmr_id"}
 
 
 def linked_qid(session, label: str, entity_id: str) -> str | None:
