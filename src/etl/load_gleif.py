@@ -261,6 +261,11 @@ def parse_countries(raw: str | None) -> set[str]:
     return codes
 
 
+#: Events per transaction: about a minute of a run at its slowest
+#: measured rate (~220/s), well inside the consumers' 30-minute wait.
+COMMIT_EVERY = 20_000
+
+
 def emit_gleif(log: EventLog, records) -> dict:
     """Emit one ``UpsertCompany`` event per LEI record. MERGE-style
     upsert (no bracket); the GLEIF dump is multi-million rows and a
@@ -273,7 +278,13 @@ def emit_gleif(log: EventLog, records) -> dict:
 
     # Chunked: ~3.4M UpsertCompany per run, one per LEI record. One round trip per 1000 rows
     # instead of per event (fontem-events 0.7.0).
-    with log.batch(batch_id, producer="load_gleif", chunk=1000) as emit:
+    # Committed every COMMIT_EVERY events (fontem-events 0.8.0): in one transaction the run
+    # held every event consumer for its whole 106 minutes on 2026-12-20, and past their
+    # 30-minute wait they passed its seqs, so 11,424 updates committed at the end were never
+    # read. An upsert of every record loses nothing by committing as it goes: a run that dies
+    # keeps what it wrote and next week's completes it.
+    with log.batch(batch_id, producer="load_gleif", chunk=1000,
+                   commit_every=COMMIT_EVERY) as emit:
         for rec in records:
             company_gmr_id = str(gmr_id.from_lei(rec["lei"]))
             emit.upsert(
