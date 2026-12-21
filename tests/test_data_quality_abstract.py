@@ -1,5 +1,6 @@
 """Test that DataQualitySource enforces abstract methods — kills @abstractmethod removal mutants."""
-# pylint: disable=missing-function-docstring,missing-class-docstring,abstract-class-instantiated
+# abstract-method: each Partial leaves one method out, which is what is tested.
+# pylint: disable=missing-function-docstring,missing-class-docstring,abstract-class-instantiated,abstract-method
 import pytest
 from src.analysis.data_quality_source import DataQualitySource
 
