@@ -109,6 +109,7 @@ _INFOFIN_FILE = "infofin.file"
 _INFOFIN_READ = "infofin.doc_read"
 _INFOFIN_SHARE_COUNT = "infofin.share_count"
 _INFOFIN_BUYBACK = "infofin.buyback"
+_INFOFIN_SHAREHOLDER = "infofin.shareholder_table"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
 _INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
 #: Least share of public filings in a sample (measured: see the assertion).
@@ -1538,6 +1539,32 @@ ASSERTIONS: list[Assertion] = [
         "Day rows against printed totals, previous + bought - sold against current shares, "
         "programme amounts. Some fail in the notice itself (a meeting caps the amount lower); "
         "far more failing means rows are read under the wrong heading.",
+    ),
+    Assertion(
+        "stats.infofin_shareholder_tables_add_up", STATS,
+        "The owners' tables read from annual reports add up", WARN, "stats",
+        _stats_guarded(_INFOFIN_SHAREHOLDER, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "
+                       "jsonb_each(t.checks) c WHERE c.value = 'false')) AS covered, "
+                       "count(*) AS total FROM infofin.shareholder_table t"),
+        min_coverage(0.85, "owners' tables whose every check holds"),
+        "The reader keeps a table only if its shares or percentages add up to the total "
+        "(info-financiere-parser 0.3); a votes column off by under 1% is kept and marked. Far "
+        "fewer holding means columns are given to the wrong date or field.",
+    ),
+    Assertion(
+        "stats.infofin_annual_reports_with_owners", STATS,
+        "Annual reports since 2015 give an owners' table", WARN, "stats",
+        _stats_guarded(_INFOFIN_SHAREHOLDER, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "
+                       "infofin.shareholder_table t WHERE t.file = f.file)) AS covered, "
+                       "count(*) AS total FROM infofin.doc_facts f WHERE f.kind = 'shareholder' "
+                       "AND EXISTS (SELECT 1 FROM infofin.unit u WHERE u.file = f.file "
+                       "AND u.transmitted >= '2015-01-01')"),
+        min_coverage(0.25, "annual reports with an owners' table"),
+        "Not every file filed as an annual report has one (separate volumes, bond issuers, "
+        "mutual banks): of 85 reports read by hand, 48 had one in readable form. Far fewer "
+        "than a quarter means the reader broke.",
     ),
     Assertion(
         "stats.infofin_units_on_graph", STATS,
