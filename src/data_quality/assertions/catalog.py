@@ -1534,6 +1534,31 @@ ASSERTIONS: list[Assertion] = [
         "units: before 2018 issuers rarely gave an LEI and FIRDS does not list delisted "
         "shares). Far fewer means the LEI or ISIN look-up broke.",
     ),
+    Assertion(
+        "coverage.infofin_older_units_filed_by", COVERAGE,
+        "Regulated information from before 2019 is filed by a company",
+        WARN, "cypher",
+        "MATCH (d:Disclosure {system: 'fr-info-financiere'}) WHERE d.year < 2019 "
+        "RETURN count(d) AS total, "
+        "count(CASE WHEN EXISTS { (d)-[:FILED_BY]->() } THEN 1 END) AS covered",
+        min_coverage(0.65, "units before 2019 FILED_BY a company"),
+        "These units give no LEI. On prod (2026-12-21) 49.6% had a company by ISIN or by "
+        "their issuer's later LEI, and the numbers their PDFs print (src/infofin/issuers.py) "
+        "add 73,000 units of 418 issuers: 71%. Far fewer means the reader or the choice of "
+        "the company broke.",
+    ),
+    Assertion(
+        "values.infofin_one_filer", VALUES,
+        "A unit of regulated information is filed by one company",
+        WARN, "cypher",
+        "MATCH (d:Disclosure {system: 'fr-info-financiere'}) "
+        "WITH d, COUNT { (d)-[:FILED_BY]->() } AS filers "
+        "RETURN count(d) AS total, count(CASE WHEN filers > 1 THEN 1 END) AS violations",
+        zero_violations("units filed by several companies", "total"),
+        "The sink adds FILED_BY and never takes one away: when what names a unit's company "
+        "changes (a new LEI, another number in most documents), the old edge stays and has "
+        "to be removed by hand. None on prod on 2026-12-21.",
+    ),
 
     # ---- INPI filed annual accounts (load_inpi_accounts; 2026-12-11) ---------
     Assertion(

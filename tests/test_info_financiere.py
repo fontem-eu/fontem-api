@@ -19,7 +19,7 @@ from fontem_event_schemas import validate
 from src.data_quality.assertions.catalog import ASSERTIONS
 from src.etl import load_info_financiere as job
 from src.etl.dry_run_log import DryRunEventLog
-from src.infofin import cache, graph, index
+from src.infofin import cache, graph, index, issuers
 from tests.test_ted_notices import DSN, needs_db
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "infofin"
@@ -108,7 +108,8 @@ def test_a_record_without_its_keys_is_not_a_unit():
 
 
 def test_a_unit_becomes_a_disclosure_with_every_field():
-    body = graph.payload({**unit("press"), "digest": None}, "5a0c3f9e-46a4-5d5b-9a43-1d1c6b2a0001")
+    body = graph.payload({**unit("press"), "digest": None},
+                         graph.Filer("5a0c3f9e-46a4-5d5b-9a43-1d1c6b2a0001"))
     validate("UpsertDisclosure", 1, body)
     assert body["system"] == "fr-info-financiere" and body["disclosure_id"] == "MKW/117523_20261216"
     assert body["filed_date"] == "2026-12-16" and body["year"] == 2026
@@ -130,8 +131,9 @@ def test_a_unit_is_dated_by_its_release_to_the_market():
 class _Graph:
     """The graph's answers to the company look-ups."""
 
-    def __init__(self, by_lei=None, by_isin=None):
+    def __init__(self, by_lei=None, by_isin=None, registered=()):
         self.by_lei, self.by_isin = by_lei or {}, by_isin or {}
+        self.registered = registered
 
     def session(self):
         return self
@@ -146,6 +148,8 @@ class _Graph:
         return False
 
     def run(self, cypher, **params):
+        if cypher in (issuers.BY_LEI, issuers.BY_REGISTER):
+            return [r for r in self.registered if r["value"] in params["values"]]
         if cypher is graph.COMPANIES_BY_LEI:
             return [{"lei": k, "gmr_id": v} for k, v in self.by_lei.items() if k in params["leis"]]
         return [{"isin": k, "gmr_id": v} for k, v in self.by_isin.items() if k in params["isins"]]
@@ -155,8 +159,8 @@ def test_a_company_is_found_by_lei_else_by_isin():
     units = [unit("esef"), unit("nolei"), unit("old")]
     found = graph.companies(_Graph({"969500WESYQMQ1F2C272": DIOR},
                                    {units[1]["isin"]: "c-isin"}), units)
-    assert found == {("MKW", units[0]["uin"]): (DIOR, None),
-                     ("MKW", units[1]["uin"]): ("c-isin", None)}
+    assert found == {("MKW", units[0]["uin"]): graph.Filer(DIOR),
+                     ("MKW", units[1]["uin"]): graph.Filer("c-isin")}
 
 
 IPSOGEN_LEI = "969500IPSOGEN0000L01"
@@ -167,12 +171,27 @@ def test_an_older_unit_is_filed_by_the_only_lei_its_issuer_gives():
     key = (old["agent"], old["uin"])
     by_issuer = {"IPSOGEN": IPSOGEN_LEI}
     assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old], by_issuer) == {
-        key: ("c-ipso", IPSOGEN_LEI)}
+        key: graph.Filer("c-ipso", inferred_lei=IPSOGEN_LEI)}
     # a listed ISIN still comes first, and an LEI the graph does not hold files nothing
     assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}, {old["isin"]: "c-isin"}),
-                           [old], by_issuer) == {key: ("c-isin", None)}
+                           [old], by_issuer) == {key: graph.Filer("c-isin")}
     assert not graph.companies(_Graph(), [old], by_issuer)
     assert not graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old])
+
+
+def test_a_unit_is_filed_last_by_the_number_its_issuers_documents_print():
+    old = unit("old")
+    key = (old["agent"], old["uin"])
+    named = {"IPSOGEN": issuers.Named("c-printed", "FRA 424462935")}
+    assert graph.companies(_Graph(), [old], {}, named) == {
+        key: graph.Filer("c-printed", printed="FRA 424462935")}
+    assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old], {"IPSOGEN": IPSOGEN_LEI},
+                           named)[key].company == "c-ipso"
+    assert not graph.companies(_Graph(), [{**old, "lei": IPSOGEN_LEI}], {}, named)
+    body = graph.payload(old, graph.Filer("c-printed", printed="FRA 424462935"))
+    validate("UpsertDisclosure", 1, body)
+    assert body["details"]["issuer_number_printed"] == "FRA 424462935"
+    assert "issuer_number_printed" not in graph.payload(old, graph.Filer("c"))["details"]
 
 
 def test_an_lei_issuers_lei_files_nothing():
@@ -184,7 +203,7 @@ def test_an_lei_issuers_lei_files_nothing():
 
 
 def test_the_inferred_lei_is_said_only_where_it_filed_the_unit():
-    body = graph.payload(unit("old"), "c-ipso", IPSOGEN_LEI)
+    body = graph.payload(unit("old"), graph.Filer("c-ipso", inferred_lei=IPSOGEN_LEI))
     validate("UpsertDisclosure", 1, body)
     assert body["details"]["issuer_lei_inferred"] == IPSOGEN_LEI
     assert "issuer_lei_inferred" not in graph.payload(unit("old"), None)["details"]
