@@ -9,7 +9,9 @@ company: the one carrying the unit's LEI, else the one listed under its
 ISIN, else the one carrying the only LEI its issuer gives on its other units
 (``detail_issuer_lei_inferred``). DILA's units carry LEIs from February
 2019 only; an issuer's older units name it the same way and give none. An
-issuer DILA names with two LEIs gets none. A unit whose issuer the graph does
+issuer DILA names with two LEIs gets none. Last, the company whose number its
+documents print, when the names are alike (issuers.py;
+``detail_issuer_number_printed``). A unit whose issuer the graph does
 not hold stays without the edge; ``infofin.emitted`` remembers what was
 emitted, so only a unit that changed is emitted again.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -24,6 +27,7 @@ import psycopg
 from fontem_event_schemas import builders
 
 from src.infofin.index import COLUMNS, FILES, real_date
+from src.infofin.issuers import Named
 
 SYSTEM = "fr-info-financiere"
 IRI = "http://data.fontem.eu/id/Disclosure/fr-info-financiere/{}"
@@ -78,6 +82,16 @@ RETURN isin, ids[0] AS gmr_id
 """
 
 
+@dataclass(frozen=True)
+class Filer:
+    """The company a unit is filed by, and what named it when the unit's own
+    LEI or ISIN did not: its issuer's LEI, or a number its documents print."""
+
+    company: str
+    inferred_lei: str | None = None
+    printed: str | None = None
+
+
 def ensure_schema(conn: psycopg.Connection) -> None:
     """Create ``infofin.emitted`` (idempotent)."""
     with conn.transaction():
@@ -98,12 +112,13 @@ def issuer_leis(conn: psycopg.Connection) -> dict[str, str]:
             if lei not in NOT_ISSUERS}
 
 
-def companies(session, units: list[dict], by_issuer: dict[str, str] | None = None
-              ) -> dict[tuple[str, str], tuple[str, str | None]]:
-    """{(agent, uin): (gmr_id, inferred LEI)} for the units whose issuer the
-    graph holds: by the unit's LEI, else by an ISIN listed for one company
-    only, else by the only LEI its issuer gives (``by_issuer``), which comes
-    back as the inferred LEI."""
+def companies(session, units: list[dict], by_issuer: dict[str, str] | None = None,
+              named: dict[str, Named] | None = None) -> dict[tuple[str, str], Filer]:
+    """{(agent, uin): filer} for the units whose issuer the graph holds: by
+    the unit's LEI, else by an ISIN listed for one company only, else by the
+    only LEI its issuer gives (``by_issuer``), else by the number its issuer's
+    documents print (``named``, issuers.py)."""
+    named = named or {}
     by_issuer = {k: v for k, v in (by_issuer or {}).items() if v not in NOT_ISSUERS}
     own = {u["lei"] for u in units if u["lei"] and u["lei"] not in NOT_ISSUERS}
     inferred = {by_issuer[u["issuer"]] for u in units if not u["lei"] and u["issuer"] in by_issuer}
@@ -115,9 +130,11 @@ def companies(session, units: list[dict], by_issuer: dict[str, str] | None = Non
     for u in units:
         key = (u["agent"], u["uin"])
         if gid := (u["lei"] not in NOT_ISSUERS and by_lei.get(u["lei"])) or by_isin.get(u["isin"]):
-            out[key] = (gid, None)
+            out[key] = Filer(gid)
         elif not u["lei"] and (lei := by_issuer.get(u["issuer"])) and lei in by_lei:
-            out[key] = (by_lei[lei], lei)
+            out[key] = Filer(by_lei[lei], inferred_lei=lei)
+        elif not u["lei"] and (company := named.get(u["issuer"])):
+            out[key] = Filer(company.gmr_id, printed=company.number)
     return out
 
 
@@ -138,10 +155,9 @@ def _joined(items: list[str] | None, sep: str) -> str | None:
     return sep.join(items) if items else None
 
 
-def payload(unit: dict, company: str | None, inferred_lei: str | None = None) -> dict:
-    """The UpsertDisclosure of a unit; ``inferred_lei``: the issuer's LEI it
-    was filed by when the unit gives none (absent otherwise, so the digest of
-    every other unit stays as it was)."""
+def payload(unit: dict, filer: Filer | None) -> dict:
+    """The UpsertDisclosure of a unit. What named its filer is said only where
+    the unit itself did not, so the digest of every other unit stays as it was."""
     day = next(filter(None, map(_day, (unit["sent_to_market"], unit["sent_to_amf"],
                                        unit["transmitted"]))), None)
     details = {
@@ -158,10 +174,12 @@ def payload(unit: dict, company: str | None, inferred_lei: str | None = None) ->
         "sent_to_amf": _iso(unit["sent_to_amf"]), "sent_to_market": _iso(unit["sent_to_market"]),
         "transmitted": _iso(unit["transmitted"]),
         "file": unit["file"], "format": unit["format"], "cac40": unit["cac40"],
-        "issuer_lei_inferred": inferred_lei,
+        "issuer_lei_inferred": filer.inferred_lei if filer else None,
+        "issuer_number_printed": filer.printed if filer else None,
     }
     return builders.upsert_disclosure(
-        system=SYSTEM, disclosure_id=f"{unit['agent']}/{unit['uin']}", company_gmr_id=company,
+        system=SYSTEM, disclosure_id=f"{unit['agent']}/{unit['uin']}",
+        company_gmr_id=filer.company if filer else None,
         disclosure_type=unit["type_code"], filed_date=day, year=int(day[:4]) if day else None,
         title=unit["title"],
         title_lang=unit["language"] if unit["language"] in ("fr", "en") else None,

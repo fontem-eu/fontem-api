@@ -12,10 +12,11 @@ Four steps, each resumable; a run does them in order:
    newest; ``--max-files`` bounds a run.
 3. numbers: each kept PDF read once for the official numbers it prints (LEI,
    ISIN, SIREN and other register numbers; src/infofin/numbers.py), into
-   ``infofin.doc_number``. Nothing is asked of DILA, and no link uses them yet.
-4. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN or
-   the only LEI its issuer gives on other units (src/infofin/graph.py); only
-   what changed is emitted.
+   ``infofin.doc_number``. Nothing is asked of DILA.
+4. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
+   only LEI its issuer gives on other units (src/infofin/graph.py) or the
+   number its issuer's documents print (src/infofin/issuers.py); only what
+   changed is emitted.
 
 ``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
 only, through all four steps.
@@ -47,7 +48,7 @@ from neo4j import GraphDatabase
 
 from src.etl.data_description import DataDescription
 from src.etl.dry_run_log import DryRunEventLog
-from src.infofin import cache, graph, index, reading
+from src.infofin import cache, graph, index, issuers, reading
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,8 @@ DESCRIPTION = DataDescription(
         "and to the market, whether it corrects or adds to an earlier unit, and its file "
         "(PDF mostly; ESEF zip for annual reports since 2021). On the graph each is a "
         "Disclosure of system fr-info-financiere, FILED_BY the company with that LEI or "
-        "listed under that ISIN; units of issuers the graph does not hold have no FILED_BY. "
+        "listed under that ISIN, or the one whose number (LEI, SIREN) its PDFs print under a "
+        "similar name; units of issuers the graph does not hold have no FILED_BY. "
         "The files are kept; the PDFs are read for the official numbers they print (LEI, "
         "ISIN, company register numbers), not kept as text."
     ),
@@ -247,10 +249,11 @@ def _emit(conn, log, units: list[dict], found: dict, counts: Counter) -> None:
     ``found``: graph.companies of the page."""
     changed, rows = [], []
     for unit in units:
-        company, inferred = found.get((unit["agent"], unit["uin"]), (None, None))
-        if inferred:
-            counts["by_issuer_lei"] += 1
-        body = graph.payload(unit, company, inferred)
+        filer = found.get((unit["agent"], unit["uin"]))
+        company = filer.company if filer else None
+        counts["by_issuer_lei"] += bool(filer and filer.inferred_lei)
+        counts["by_printed_number"] += bool(filer and filer.printed)
+        body = graph.payload(unit, filer)
         dig = graph.digest(body)
         rows.append((unit["agent"], unit["uin"], dig, company))
         if dig != unit["digest"]:
@@ -267,13 +270,17 @@ def _emit(conn, log, units: list[dict], found: dict, counts: Counter) -> None:
 def step_graph(conn, driver, log) -> Counter:
     """Emit the units that changed since they were last emitted."""
     graph.ensure_schema(conn)
+    reading.ensure_schema(conn)
     by_issuer = graph.issuer_leis(conn)
+    with driver.session() as session:
+        named = issuers.named(conn, session)
+    logger.info("graph: the documents of %d issuers name their company", len(named))
     counts: Counter = Counter()
     after = ("", "")
     while units := graph.pending(conn, after=after, limit=EMIT_BATCH):
         after = (units[-1]["agent"], units[-1]["uin"])
         with driver.session() as session:
-            found = graph.companies(session, units, by_issuer)
+            found = graph.companies(session, units, by_issuer, named)
         _emit(conn, log, units, found, counts)
         logger.info("graph: %s", dict(counts))
     return counts
