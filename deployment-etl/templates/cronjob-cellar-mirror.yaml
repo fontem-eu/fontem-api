@@ -1,5 +1,6 @@
 {{- $extra := list }}
-{{- if .Values.virtuoso.enabled }}
+{{- /* The one job that writes to Virtuoso, so not where it is another environment's. */}}
+{{- if and .Values.virtuoso.enabled (not .Values.virtuoso.readOnly) }}
 {{- $extra = append $extra (dict "name" "VIRTUOSO_SPARQL_URL" "value" .Values.virtuoso.sparqlEndpoint) }}
 {{- $extra = append $extra (dict "name" "VIRTUOSO_DBA_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" .Values.virtuoso.dbaPasswordSecret "key" .Values.virtuoso.dbaPasswordKey))) }}
 {{- $extra = append $extra (dict "name" "LEGISLATIVE_DATA_DIR" "value" "/edgar-data/legislative/cellar") }}
