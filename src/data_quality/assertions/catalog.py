@@ -107,6 +107,7 @@ _INFOFIN_UNIT = "infofin.unit"
 _INFOFIN_EMITTED = "infofin.emitted"
 _INFOFIN_FILE = "infofin.file"
 _INFOFIN_READ = "infofin.doc_read"
+_INFOFIN_SHARE_COUNT = "infofin.share_count"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
 _INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
 #: Least share of public filings in a sample (measured: see the assertion).
@@ -1484,6 +1485,32 @@ ASSERTIONS: list[Assertion] = [
         min_coverage(0.99, "PDFs read that opened"),
         "3 of a 4,974 sample were damaged and 4% are scans without text (2026-12-21). Far "
         "more that do not open, or that crash the reader, means pdfium or the store broke.",
+    ),
+    Assertion(
+        "stats.infofin_share_counts_read", STATS,
+        "The notices of shares and votes since 2019 give a dated share count", WARN, "stats",
+        _stats_guarded(_INFOFIN_SHARE_COUNT, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM infofin.share_count c "
+                       "WHERE c.file = f.file AND c.shares IS NOT NULL "
+                       "AND c.count_date IS NOT NULL)) AS covered, count(*) AS total "
+                       "FROM infofin.doc_facts f WHERE f.kind = 'share_count' "
+                       "AND EXISTS (SELECT 1 FROM infofin.unit u WHERE u.file = f.file "
+                       "AND u.transmitted >= '2019-01-01')"),
+        min_coverage(0.7, "notices with a dated share count"),
+        "About 83% of a sample of 900 notices do (info-financiere-parser 0.1, 2026-12-21); "
+        "most others are other announcements filed under this heading. Far fewer means the "
+        "reader broke.",
+    ),
+    Assertion(
+        "stats.infofin_share_counts_consistent", STATS,
+        "The share counts read hold together", WARN, "stats",
+        _stats_guarded(_INFOFIN_SHARE_COUNT, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE consistent) AS covered, count(*) AS total "
+                       "FROM infofin.share_count WHERE consistent IS NOT NULL"),
+        min_coverage(0.97, "share counts whose votes fit their shares"),
+        "Net votes are no more than gross, and no share has more than two votes. 99% of the "
+        "sample fits; some notices do swap the two counts. Far fewer means numbers are read "
+        "under the wrong heading.",
     ),
     Assertion(
         "stats.infofin_units_on_graph", STATS,

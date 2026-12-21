@@ -1,6 +1,6 @@
 """France's regulated information (AMF, DILA "info-financière"), whole.
 
-Four steps, each resumable; a run does them in order:
+Five steps, each resumable; a run does them in order:
 
 1. index: the metadata of every information unit, in bulk from DILA's
    Opendatasoft export, into the stats store's ``infofin`` schema
@@ -13,13 +13,16 @@ Four steps, each resumable; a run does them in order:
 3. numbers: each kept PDF read once for the official numbers it prints (LEI,
    ISIN, SIREN and other register numbers; src/infofin/numbers.py), into
    ``infofin.doc_number``. Nothing is asked of DILA.
-4. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
+4. facts: the kept PDFs of the types that state them read for shares and
+   voting rights (src/infofin/facts.py, info-financiere-parser), once per
+   version of each reader. Nothing is asked of DILA.
+5. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
    only LEI its issuer gives on other units (src/infofin/graph.py) or the
    number its issuer's documents print (src/infofin/issuers.py); only what
    changed is emitted.
 
 ``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
-only, through all four steps.
+only, through all five steps.
 
 Usage::
 
@@ -28,6 +31,7 @@ Usage::
     python -m src.etl.load_info_financiere --sample 2000         # shared
     python -m src.etl.load_info_financiere --steps files --max-files 200000 --pause 0.3
     python -m src.etl.load_info_financiere --steps numbers --max-reads 600000 --readers 3
+    python -m src.etl.load_info_financiere --steps facts --max-reads 100000 --readers 3
 """
 from __future__ import annotations
 
@@ -48,7 +52,7 @@ from neo4j import GraphDatabase
 
 from src.etl.data_description import DataDescription
 from src.etl.dry_run_log import DryRunEventLog
-from src.infofin import cache, graph, index, issuers, reading
+from src.infofin import cache, facts, graph, index, issuers, reading
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +65,8 @@ EMIT_BATCH = 2000
 FILES_LOCK = 718_210_001
 #: The one the numbers step holds: a daily run leaves a first read's files to it.
 NUMBERS_LOCK = 718_210_002
+#: The facts step's, one a kind: this and the numbers after it.
+FACTS_LOCK = 718_210_010
 #: Files asked of the object store at once.
 FETCHERS = 6
 
@@ -78,7 +84,7 @@ DESCRIPTION = DataDescription(
         "share buybacks, inside information, prospectus and governance notices."
     ),
     entities=("Disclosure", "infofin.unit", "infofin.type", "infofin.file",
-              "infofin.doc_number"),
+              "infofin.doc_number", "infofin.share_count"),
     coverage=(
         "Every information unit DILA publishes for the AMF, about 540,000 since April 2008, "
         "each with its issuer (name, LEI, ISIN, ticker), document type in the AMF's "
@@ -89,7 +95,8 @@ DESCRIPTION = DataDescription(
         "listed under that ISIN, or the one whose number (LEI, SIREN) its PDFs print under a "
         "similar name; units of issuers the graph does not hold have no FILED_BY. "
         "The files are kept; the PDFs are read for the official numbers they print (LEI, "
-        "ISIN, company register numbers), not kept as text."
+        "ISIN, company register numbers), not kept as text. The monthly notices are read for "
+        "the company's shares and voting rights, by date (infofin.share_count)."
     ),
     upstream="DILA, info-financière (Mécanisme officiel de stockage des informations réglementées)",
     update_freq="daily",
@@ -98,6 +105,7 @@ DESCRIPTION = DataDescription(
         "When did a company publish its annual financial report, and where is the file?",
         "Which French listed companies announced share buybacks this month?",
         "Which announcements corrected an earlier one?",
+        "How many shares and voting rights did a company have, month by month since 2007?",
     ),
     use=(
         "Daily, the platform reads the new units from DILA's index, keeps each file once, "
@@ -236,6 +244,32 @@ def _read_files(conn, store, *, max_reads: int, readers: int) -> Counter:
     return counts
 
 
+def step_facts(conn, *, kinds: list[str], max_reads: int, readers: int) -> Counter:
+    """Read the filings that state each kind of fact and that its reader's
+    version has not read, up to ``max_reads`` a kind."""
+    reading.ensure_schema(conn)
+    graph.ensure_schema(conn)
+    facts.ensure_schema(conn)
+    store = cache.Cache.from_env()
+    if store is None:
+        logger.warning("facts: INFOFIN_CACHE_* unset; nothing read")
+        return Counter(skipped_no_cache=1)
+    counts: Counter = Counter()
+    for name in kinds:
+        lock = FACTS_LOCK + list(facts.KINDS).index(name)
+        if not conn.execute("SELECT pg_try_advisory_lock(%s)", (lock,)).fetchone()[0]:
+            logger.info("facts: another run is reading %s; this one leaves it", name)
+            counts[f"{name} skipped_busy"] += 1
+            continue
+        try:
+            for given in facts.read_all(conn, store, name, max_reads=max_reads, readers=readers):
+                counts.update(given)
+                logger.info("facts: %s", dict(counts))
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(%s)", (lock,))
+    return counts
+
+
 def _send(log, bodies: list[dict]) -> None:
     """Emit the UpsertDisclosure of each body, in one batch."""
     with log.batch(uuid.uuid4(), producer=PRODUCER) as emit:
@@ -299,8 +333,10 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
     parser.add_argument("--all", action="store_true", help="read the whole index")
     parser.add_argument("--sample", type=int, default=None,
                         help="the N newest units and the 20 newest ESEF reports only (shared)")
-    parser.add_argument("--steps", default="index,files,numbers,graph",
-                        help="which steps, comma-separated (default all four)")
+    parser.add_argument("--steps", default="index,files,numbers,facts,graph",
+                        help="which steps, comma-separated (default all five)")
+    parser.add_argument("--kinds", default=",".join(facts.KINDS),
+                        help="which facts the facts step reads (default all)")
     parser.add_argument("--max-files", type=int, default=5000,
                         help="files to fetch in this run at most (default 5000)")
     parser.add_argument("--pause", type=float, default=cache.PAUSE,
@@ -308,7 +344,8 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
     parser.add_argument("--formats", default=None,
                         help="fetch only these file formats, e.g. zip,xhtml")
     parser.add_argument("--max-reads", type=int, default=20000,
-                        help="PDFs to read for numbers in this run at most (default 20000)")
+                        help="PDFs to read for numbers, and for each kind of fact, in this "
+                        "run at most (default 20000)")
     parser.add_argument("--readers", type=int, default=1,
                         help="processes reading PDFs (default 1)")
     parser.add_argument("--dry-run", action="store_true", help="emit nothing to the graph")
@@ -329,6 +366,9 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
                                           pause=args.pause, formats=formats)
         if "numbers" in steps:
             summary["numbers"] = step_numbers(conn, max_reads=args.max_reads, readers=args.readers)
+        if "facts" in steps:
+            summary["facts"] = step_facts(conn, kinds=args.kinds.split(","),
+                                          max_reads=args.max_reads, readers=args.readers)
         if "graph" in steps:
             driver = _graph_driver()
             log = EventLog.from_env() if not args.dry_run else DryRunEventLog()
