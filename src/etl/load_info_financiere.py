@@ -14,8 +14,8 @@ Five steps, each resumable; a run does them in order:
    ISIN, SIREN and other register numbers; src/infofin/numbers.py), into
    ``infofin.doc_number``. Nothing is asked of DILA.
 4. facts: the kept PDFs of the types that state them read for shares and
-   voting rights (src/infofin/facts.py, info-financiere-parser), once per
-   version of each reader. Nothing is asked of DILA.
+   voting rights, and for buybacks (src/infofin/facts.py,
+   info-financiere-parser), once per version of each reader. Nothing is asked of DILA.
 5. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
    only LEI its issuer gives on other units (src/infofin/graph.py) or the
    number its issuer's documents print (src/infofin/issuers.py); only what
@@ -84,7 +84,8 @@ DESCRIPTION = DataDescription(
         "share buybacks, inside information, prospectus and governance notices."
     ),
     entities=("Disclosure", "infofin.unit", "infofin.type", "infofin.file",
-              "infofin.doc_number", "infofin.share_count"),
+              "infofin.doc_number", "infofin.share_count", "infofin.buyback",
+              "infofin.buyback_trade"),
     coverage=(
         "Every information unit DILA publishes for the AMF, about 540,000 since April 2008, "
         "each with its issuer (name, LEI, ISIN, ticker), document type in the AMF's "
@@ -96,7 +97,9 @@ DESCRIPTION = DataDescription(
         "similar name; units of issuers the graph does not hold have no FILED_BY. "
         "The files are kept; the PDFs are read for the official numbers they print (LEI, "
         "ISIN, company register numbers), not kept as text. The monthly notices are read for "
-        "the company's shares and voting rights, by date (infofin.share_count)."
+        "the company's shares and voting rights, by date (infofin.share_count); the buyback "
+        "notices for what stood on the liquidity account, the shares bought and sold by day "
+        "and venue, and the terms of buyback programmes (infofin.buyback_*)."
     ),
     upstream="DILA, info-financière (Mécanisme officiel de stockage des informations réglementées)",
     update_freq="daily",
@@ -106,6 +109,7 @@ DESCRIPTION = DataDescription(
         "Which French listed companies announced share buybacks this month?",
         "Which announcements corrected an earlier one?",
         "How many shares and voting rights did a company have, month by month since 2007?",
+        "How many of its own shares did a company buy back last year, and at what price?",
     ),
     use=(
         "Daily, the platform reads the new units from DILA's index, keeps each file once, "

@@ -4,6 +4,8 @@ Each kind of fact is read by one module of info-financiere-parser from the
 filings of some types, once per version of the reader:
 
 ``share_count``   shares and voting rights, from the monthly notice
+``buyback``       the company's dealings in its own shares: liquidity contract
+                  statements, buyback reports, programme descriptions
 
 ``infofin.doc_facts`` says which file was read for which kind, by which
 version and with what outcome; the facts are in a table per kind, each with
@@ -23,7 +25,8 @@ from functools import partial
 
 import psycopg
 from psycopg import sql
-from infofin import voting_rights
+from psycopg.types.json import Jsonb
+from infofin import buybacks, voting_rights
 from infofin.document import Document, NotReadable
 
 from src.infofin import reading
@@ -79,13 +82,50 @@ def _share_counts(document: Document, title: str) -> dict[str, list[tuple]]:
         for seq, c in enumerate(voting_rights.read(document, title))]}
 
 
+def _buybacks(document: Document, _title: str) -> dict[str, list[tuple]]:
+    found = buybacks.read(document)
+    if found.kind == "other" and not (found.positions or found.flows or found.transactions):
+        return {}
+    programme = found.programme
+    return {
+        "buyback": [(found.kind, found.broker, Jsonb([
+            {"measure": c.measure, "side": c.side, "printed": c.printed, "found": c.found,
+             "held": c.held, "page": c.page} for c in found.checks]))],
+        "buyback_position": [(seq, p.role, p.date, p.shares, p.cash, p.currency, p.page, p.text)
+                             for seq, p in enumerate(found.positions)],
+        "buyback_flow": [(seq, f.side, f.start, f.end, f.shares, f.amount, f.trades, f.currency,
+                          f.page, f.text) for seq, f in enumerate(found.flows)],
+        "buyback_trade": [(seq, t.day, t.side, t.shares, t.price, t.amount, t.trades, t.currency,
+                           t.venue, t.isin, t.lei, t.single, t.page)
+                          for seq, t in enumerate(found.transactions)],
+        "buyback_programme": [] if programme is None else [(
+            programme.meeting, programme.max_percent, programme.max_shares, programme.max_price,
+            programme.max_amount, programme.months, programme.held_shares,
+            programme.held_percent, programme.page)],
+    }
+
+
 read_share_counts = partial(_opened, _share_counts)
+read_buybacks = partial(_opened, _buybacks)
 
 KINDS: dict[str, Kind] = {
     "share_count": Kind(
         version=1, types=("006000",), read=read_share_counts,
         tables={"share_count": ("seq", "count_date", "page", "shares", "votes_gross", "votes_net",
                                 "votes", "shares_without_votes", "consistent")}),
+    "buyback": Kind(
+        version=1, read=read_buybacks, patience=120,
+        types=("013001", "013002", "013003", "013004", "013005", "013006", "013007", "016000"),
+        tables={"buyback": ("kind", "broker", "checks"),
+                "buyback_position": ("seq", "role", "position_date", "shares", "cash", "currency",
+                                     "page", "text"),
+                "buyback_flow": ("seq", "side", "period_start", "period_end", "shares", "amount",
+                                 "trades", "currency", "page", "text"),
+                "buyback_trade": ("seq", "day", "side", "shares", "price", "amount", "trades",
+                                  "currency", "venue", "isin", "lei", "single", "page"),
+                "buyback_programme": ("meeting", "max_percent", "max_shares", "max_price",
+                                      "max_amount", "months", "held_shares", "held_percent",
+                                      "page")}),
 }
 
 SCHEMA_SQL = """
@@ -116,6 +156,37 @@ COMMENT ON TABLE infofin.share_count IS
     'article 223-16). votes_gross counts every vote (theoretical), votes_net those that can be '
     'cast (exercisable); votes is a count the notice does not say which of the two it is. '
     'consistent: net no more than gross, no more than two votes a share.';
+CREATE TABLE IF NOT EXISTS infofin.buyback (
+    file    text PRIMARY KEY,
+    kind    text NOT NULL,
+    broker  text,
+    checks  jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS infofin.buyback_position (
+    file text NOT NULL, seq smallint NOT NULL, role text NOT NULL, position_date date,
+    shares bigint, cash numeric, currency text, page integer NOT NULL, text text,
+    PRIMARY KEY (file, seq)
+);
+CREATE TABLE IF NOT EXISTS infofin.buyback_flow (
+    file text NOT NULL, seq smallint NOT NULL, side text NOT NULL, period_start date,
+    period_end date, shares bigint, amount numeric, trades integer, currency text,
+    page integer NOT NULL, text text,
+    PRIMARY KEY (file, seq)
+);
+CREATE TABLE IF NOT EXISTS infofin.buyback_trade (
+    file text NOT NULL, seq integer NOT NULL, day date NOT NULL, side text, shares bigint NOT NULL,
+    price numeric, amount numeric, trades integer, currency text, venue text, isin text, lei text,
+    single boolean NOT NULL, page integer NOT NULL,
+    PRIMARY KEY (file, seq)
+);
+CREATE TABLE IF NOT EXISTS infofin.buyback_programme (
+    file text PRIMARY KEY, meeting date, max_percent numeric, max_shares bigint,
+    max_price numeric, max_amount numeric, months smallint, held_shares bigint,
+    held_percent numeric, page integer NOT NULL
+);
+COMMENT ON TABLE infofin.buyback_trade IS
+    'A company''s purchases and sales of its own shares, by day and venue (single = one trade of '
+    'an annex, already in the day''s row: do not add both).';
 CREATE OR REPLACE VIEW infofin.company_share_count AS
 SELECT DISTINCT ON (e.company, c.count_date)
        e.company, c.count_date, c.shares, c.votes_gross, c.votes_net, c.votes,
@@ -124,9 +195,11 @@ FROM infofin.share_count c
 JOIN infofin.unit u ON u.file = c.file
 JOIN infofin.emitted e ON (e.agent, e.uin) = (u.agent, u.uin)
 WHERE e.company IS NOT NULL AND c.count_date IS NOT NULL
+  AND c.count_date <= coalesce(u.transmitted::date, c.count_date) + 7
 ORDER BY e.company, c.count_date, c.consistent DESC NULLS LAST, u.transmitted DESC NULLS LAST, c.seq;
 COMMENT ON VIEW infofin.company_share_count IS
-    'Each company''s shares and votes, one row a date: the latest filing that states them.';
+    'Each company''s shares and votes, one row a date: the latest filing that states them. '
+    'A date after the filing is a misprint and left out.';
 """
 
 _PENDING = """

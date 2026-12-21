@@ -108,6 +108,7 @@ _INFOFIN_EMITTED = "infofin.emitted"
 _INFOFIN_FILE = "infofin.file"
 _INFOFIN_READ = "infofin.doc_read"
 _INFOFIN_SHARE_COUNT = "infofin.share_count"
+_INFOFIN_BUYBACK = "infofin.buyback"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
 _INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
 #: Least share of public filings in a sample (measured: see the assertion).
@@ -1511,6 +1512,32 @@ ASSERTIONS: list[Assertion] = [
         "Net votes are no more than gross, and no share has more than two votes. 99% of the "
         "sample fits; some notices do swap the two counts. Far fewer means numbers are read "
         "under the wrong heading.",
+    ),
+    Assertion(
+        "stats.infofin_buybacks_read", STATS,
+        "The buyback notices since 2019 give positions, flows, trades or a programme", WARN,
+        "stats",
+        _stats_guarded(_INFOFIN_BUYBACK, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE f.status = 'read') AS covered, "
+                       "count(*) AS total FROM infofin.doc_facts f WHERE f.kind = 'buyback' "
+                       "AND EXISTS (SELECT 1 FROM infofin.unit u WHERE u.file = f.file "
+                       "AND u.transmitted >= '2019-01-01')"),
+        min_coverage(0.6, "buyback notices read"),
+        "48 of 60 notices neither the reader's rules nor its hold-out had seen gave something "
+        "(info-financiere-parser 0.2, 2026-12-21); 5 of the others say nothing to read. Far "
+        "fewer means the reader broke.",
+    ),
+    Assertion(
+        "stats.infofin_buyback_checks_hold", STATS,
+        "The checks buyback notices allow mostly hold", WARN, "stats",
+        _stats_guarded(_INFOFIN_BUYBACK, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE (c->>'held')::boolean) AS covered, "
+                       "count(*) AS total FROM infofin.buyback b, "
+                       "jsonb_array_elements(b.checks) c"),
+        min_coverage(0.8, "buyback checks that hold"),
+        "Day rows against printed totals, previous + bought - sold against current shares, "
+        "programme amounts. Some fail in the notice itself (a meeting caps the amount lower); "
+        "far more failing means rows are read under the wrong heading.",
     ),
     Assertion(
         "stats.infofin_units_on_graph", STATS,
