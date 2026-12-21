@@ -18,6 +18,7 @@ The files come from the object store (cache.py), never from DILA.
 """
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 import psycopg
+import pypdfium2
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from infofin import buybacks, shareholders, voting_rights
@@ -32,10 +34,12 @@ from infofin.document import Document, NotReadable
 
 from src.infofin import reading
 
+logger = logging.getLogger(__name__)
+
 #: Files asked of the object store at once.
 FETCHERS = 6
 
-READ, NOTHING, UNREADABLE, STUCK = "read", "nothing", "unreadable", "stuck"
+READ, NOTHING, UNREADABLE, STUCK, FAILED = "read", "nothing", "unreadable", "stuck", "failed"
 
 
 @dataclass
@@ -72,8 +76,11 @@ def _opened(read: Callable[[Document, str], dict[str, list[tuple]]], data: bytes
     try:
         with Document(data) as document:
             return _facts(read(document, title))
-    except NotReadable:
+    except (NotReadable, pypdfium2.PdfiumError):  # damaged, or a page that will not load
         return Facts(UNREADABLE)
+    except Exception:  # noqa: BLE001  pylint: disable=broad-except  # a reader's fault costs its file
+        logger.exception("info-financière: a reader failed on one file")
+        return Facts(FAILED)
 
 
 def _share_counts(document: Document, title: str) -> dict[str, list[tuple]]:
