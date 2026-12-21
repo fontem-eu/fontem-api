@@ -39,12 +39,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
 
 import httpx
+import psycopg
 from fontem_event_schemas import builders
 from fontem_events import EventLog
 
@@ -416,6 +418,44 @@ def _emit_review_candidates(log: EventLog, review_rows: list[dict]) -> None:
             )
 
 
+class NotTheList(RuntimeError):
+    """The portal answered, but not with the sanctions list."""
+
+
+def _download_list() -> bytes:
+    """The consolidated list from the EU portal.
+
+    At times the portal sends the public link to its login page, which is
+    a 200 like any other (2026-12-17 to 21, at 07:00 UTC; the same link
+    served the list that evening). It is told apart by what it holds.
+    """
+    resp = get_with_retry(SANCTIONS_URL, timeout=120, follow_redirects=True)
+    resp.raise_for_status()
+    if NS.encode() not in resp.content[:2000]:
+        raise NotTheList(
+            f"the EU portal answered with {resp.headers.get('content-type')} "
+            f"from {resp.url.host}, not with the sanctions list"
+        )
+    return resp.content
+
+
+def _loaded_today() -> bool:
+    """Whether an earlier run of this CronJob succeeded today (UTC). It is
+    scheduled several times a day so that one closed door does not cost
+    the day; the list itself is wanted once."""
+    dsn = os.environ.get("EVENTS_DATABASE_URL")
+    cronjob = os.environ.get("CRONJOB_NAME")
+    if not dsn or not cronjob:
+        return False
+    with psycopg.connect(dsn, connect_timeout=10) as conn:
+        return conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM events.etl_run "
+            "WHERE cronjob_name = %s AND status = 'success' "
+            "AND started_at >= date_trunc('day', now(), 'UTC'))",
+            (cronjob,),
+        ).fetchone()[0]
+
+
 def main(argv=None):  # pylint: disable=too-many-locals
     """CLI entry point.
 
@@ -427,12 +467,18 @@ def main(argv=None):  # pylint: disable=too-many-locals
         description="Load EU Consolidated Sanctions List into the event log"
     )
     parser.add_argument("--file", help="Path to local sanctions XML file")
+    parser.add_argument("--force", action="store_true",
+                        help="Load even if a run already succeeded today")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
+
+    if not args.file and not args.force and _loaded_today():
+        logger.info("The list was already loaded today; nothing to do (--force loads it again)")
+        return
 
     # Load XML
     if args.file:
@@ -446,16 +492,18 @@ def main(argv=None):  # pylint: disable=too-many-locals
     else:
         logger.info("Downloading sanctions list from %s", SANCTIONS_URL)
         try:
-            resp = get_with_retry(SANCTIONS_URL, timeout=120, follow_redirects=True)
-            resp.raise_for_status()
-            xml_bytes = resp.content
-        except httpx.HTTPError:
+            xml_bytes = _download_list()
+        except (httpx.HTTPError, NotTheList):
             logger.exception("Failed to download sanctions list")
             sys.exit(1)
 
     logger.info("Downloaded/read %d KB", len(xml_bytes) // 1024)
     all_entities = list(parse_sanctions_xml(xml_bytes))
     logger.info("Parsed %d sanctioned entities total", len(all_entities))
+    # The load replaces the graph: an empty list would delist everyone.
+    if not all_entities:
+        logger.error("The list holds nobody; keeping what the graph has")
+        sys.exit(1)
 
     # Persons ingested since 2026-07-14 (owner decision; see GDPR note).
     # The company resolver below still only sees non-person subjects.

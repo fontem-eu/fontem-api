@@ -1,6 +1,11 @@
+{{- /*
+Four times a day for one load a day: at times the EU portal sends the
+public link to its login page (2026-12-17 to 21, every 07:00). A run that
+finds today's list loaded leaves at once.
+*/ -}}
 {{- include "edgar-gmr-etl.cronjob" (dict
       "name"            "etl-eu-sanctions"
-      "schedule"        "0 7 * * *"
+      "schedule"        "0 7,11,15,19 * * *"
       "module"          "src.etl.load_eu_sanctions"
       "args"            (list)
       "deadlineSeconds" 3600

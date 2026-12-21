@@ -409,7 +409,7 @@ SOURCE_CADENCE_HOURS: dict[str, int] = {
     "etl-openfigi": 168,
     "etl-us-companies": 720,
     "etl-eu-knowledge-graph": 720,
-    "etl-eu-sanctions": 168,
+    "etl-eu-sanctions": 72,           # daily; five closed days went unseen at 168
     "etl-cdp": 2160,
     "etl-nuts": 8760,                 # NUTS revisions are ~3-yearly
     # Daily; a run also fails once the newest Eurostat month it holds is
