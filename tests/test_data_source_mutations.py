@@ -8,9 +8,10 @@ enforcement and default parameter behavior through the public interface.
 #   arguments-renamed (W0237) — params shortened to t/y/p/q for terseness; the override
 #       relationship is the contract being tested.
 #   multiple-statements (C0321) — `def m(...): return ...` keeps each stub on one line.
+#   abstract-method (W0223) — each Partial leaves one method out, which is the test.
 #   unused-argument (W0613) — every parameter is by definition unused; the stub just
 #       returns the empty value the test expects.
-# pylint: disable=missing-function-docstring,missing-class-docstring,abstract-class-instantiated,too-few-public-methods,arguments-renamed,multiple-statements,unused-argument
+# pylint: disable=missing-function-docstring,missing-class-docstring,abstract-class-instantiated,too-few-public-methods,arguments-renamed,multiple-statements,unused-argument,abstract-method
 import pytest
 import pandas as pd
 

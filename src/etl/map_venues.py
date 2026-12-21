@@ -570,7 +570,7 @@ def one_venue_per_exchange(pairs: dict, venues: dict, votes: "YahooVotes") -> di
         scores = {m: name_score(pairs[m], votes.names.get(pairs[m], ""), venues[m])
                   for m in mics}
         best = max(scores.values())
-        kept = [m for m in mics if best > 0 and scores[m] == best]
+        kept = [m for m in mics if scores[m] == best] if best > 0 else []
         agreeing = Counter()
         for m in kept:
             agreeing[_operator(venues, m)] += (votes.pairs[m][pairs[m]]

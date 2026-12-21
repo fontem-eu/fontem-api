@@ -11,7 +11,7 @@ from src.triggers.model import Done, Failed, Step, Subject, Task, Trigger
 from src.triggers.watcher import Watcher
 
 
-class Numbered(Trigger):
+class Numbered(Trigger):  # pylint: disable=abstract-method
     """Qualifies a company once it has a number."""
 
     name = "numbered"
