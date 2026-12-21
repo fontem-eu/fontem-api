@@ -75,6 +75,20 @@ def test_an_annual_reports_owners_table_gives_a_table_a_date_and_a_row_a_holder(
                         42.76)
 
 
+def _page_will_not_load(_document, _title):
+    raise facts.pypdfium2.PdfiumError("Failed to load page.")
+
+
+def _reader_fault(_document, _title):
+    raise KeyError("a reader's fault")
+
+
+def test_a_page_that_will_not_load_or_a_readers_fault_costs_only_its_file():
+    """Prod, 2026-12-21: one annual report's page would not load and stopped the run."""
+    assert facts._opened(_page_will_not_load, SII, "").status == "unreadable"  # pylint: disable=protected-access
+    assert facts._opened(_reader_fault, SII, "").status == "failed"  # pylint: disable=protected-access
+
+
 def test_a_notice_with_nothing_to_give_has_no_rows():
     assert facts.read_buybacks(SII, "").status == "nothing"
 
