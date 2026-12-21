@@ -165,15 +165,16 @@ def _one_number(country: str, value: str) -> str:
     return value.lstrip("0") if country in ("GBR", "IRL") else value
 
 
-def _spellings(country: str, value: str) -> tuple[str, ...]:
+def _spellings(country: str, value: str) -> set[str]:
     """A register number as GLEIF and the national registers write it."""
+    spelled = {value}
     if country == "FRA":
-        return value, f"{value[:3]} {value[3:6]} {value[6:]}"
-    if country == "BEL":
-        return value, value.replace(".", "")
-    if country in ("GBR", "IRL"):
-        return value, value.zfill(7), value.zfill(8)
-    return (value,)
+        spelled.add(f"{value[:3]} {value[3:6]} {value[6:]}")
+    elif country == "BEL":
+        spelled.add(value.replace(".", ""))
+    elif country in ("GBR", "IRL"):
+        spelled |= {value.zfill(7), value.zfill(8)}
+    return spelled
 
 
 def _company(records: list) -> Company:
