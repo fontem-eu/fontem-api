@@ -122,8 +122,10 @@ def read_pdf(data: bytes) -> Reading:
 class Readers:
     """Worker processes reading PDFs; one that crashes or hangs is replaced."""
 
-    def __init__(self, workers: int, read=read_pdf, patience: float = PATIENCE) -> None:
+    def __init__(self, workers: int, read=read_pdf, patience: float = PATIENCE,
+                 lost=Reading(STUCK)) -> None:
         self._workers, self._read, self._patience = workers, read, patience
+        self._lost = lost
         self._pool = self._start()
 
     def _start(self):
@@ -135,10 +137,11 @@ class Readers:
     def __exit__(self, *exc) -> None:
         self._pool.terminate()
 
-    def read(self, documents: Iterable[tuple[str, bytes]]) -> Iterator[tuple[str, Reading]]:
-        """(file, reading) of each, in order. A crash leaves its answer
-        missing and a hang never gives one: both run out of patience."""
-        waits = [(file, self._pool.apply_async(self._read, (data,))) for file, data in documents]
+    def read(self, documents: Iterable[tuple]) -> Iterator[tuple[str, Reading]]:
+        """(file, reading) of each (file, what the reader takes), in order. A
+        crash leaves its answer missing and a hang never gives one: both run
+        out of patience and give ``lost``."""
+        waits = [(file, self._pool.apply_async(self._read, given)) for file, *given in documents]
         stuck = False
         for file, wait in waits:
             try:
@@ -146,7 +149,7 @@ class Readers:
             except multiprocessing.TimeoutError:
                 logger.warning("info-financière: %s crashed or hung the reader", file)
                 stuck = True
-                yield file, Reading(STUCK)
+                yield file, self._lost
         if stuck:
             self._pool.terminate()
             self._pool = self._start()
