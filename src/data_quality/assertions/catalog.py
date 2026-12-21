@@ -106,6 +106,7 @@ _INPI_ACCOUNT = "inpi.account"
 _INFOFIN_UNIT = "infofin.unit"
 _INFOFIN_EMITTED = "infofin.emitted"
 _INFOFIN_FILE = "infofin.file"
+_INFOFIN_READ = "infofin.doc_read"
 #: src/inpi/accounts.py BAD_KEYS, written the same so its partial index answers.
 _INPI_BAD_KEYS = "siren !~ '^[0-9]{9}$' OR date_cloture IS NULL"
 #: Least share of public filings in a sample (measured: see the assertion).
@@ -1459,6 +1460,30 @@ ASSERTIONS: list[Assertion] = [
         "The annual reports' ESEF zips are fetched first (src/infofin/cache.py) and feed "
         "the financial statements; one not kept two days on was refused by DILA or the "
         "object store failed.",
+    ),
+    Assertion(
+        "stats.infofin_pdfs_read", STATS,
+        "Every kept PDF of France's regulated information was read for its numbers", WARN, "stats",
+        _stats_guarded(_INFOFIN_READ, ("violations", "total"),
+                       "SELECT count(*) FILTER (WHERE d.file IS NULL) AS violations, "
+                       "count(*) AS total FROM infofin.file f LEFT JOIN infofin.doc_read d "
+                       "ON d.file = f.file WHERE f.status = 200 "
+                       "AND lower(right(f.file, 4)) = '.pdf' "
+                       "AND f.fetched_at < now() - interval '2 days'"),
+        zero_violations("kept PDFs not read", total_key="total"),
+        "The run that keeps a PDF reads it for the official numbers it prints "
+        "(src/infofin/reading.py); one left out for two days means the numbers step failed "
+        "or the object store lost the file.",
+    ),
+    Assertion(
+        "stats.infofin_pdfs_readable", STATS,
+        "PDFs of France's regulated information open without damage", WARN, "stats",
+        _stats_guarded(_INFOFIN_READ, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE status IN ('read', 'no_text')) AS covered, "
+                       "count(*) AS total FROM infofin.doc_read"),
+        min_coverage(0.99, "PDFs read that opened"),
+        "3 of a 4,974 sample were damaged and 4% are scans without text (2026-12-21). Far "
+        "more that do not open, or that crash the reader, means pdfium or the store broke.",
     ),
     Assertion(
         "stats.infofin_units_on_graph", STATS,

@@ -18,6 +18,8 @@ Tables of the stats store's ``infofin`` schema:
 ``infofin.type``  the AMF's document types ("Référentiel LOV"), French and
                   English labels.
 ``infofin.file``  the content files kept (cache.py).
+``infofin.doc_read``, ``infofin.doc_number``  the PDFs read, and the official
+                  numbers they print (reading.py).
 ``infofin.emitted`` what the graph was last told of each unit (graph.py).
 
 Licence Ouverte 2.0. Re-users credit Info-financiere.gouv.fr/DILA, the
