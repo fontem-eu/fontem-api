@@ -372,3 +372,112 @@ def test_subject_type_reaches_the_event_payload():
         name="Jane Doe", subject_type="person",
     )
     assert payload["subject_type"] == "person"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# What the EU portal sends, and what a load does with it.
+# ─────────────────────────────────────────────────────────────────────
+
+LOGIN_PAGE = (
+    b'<!DOCTYPE html>\n<html lang="en">\n<head>\n<title>EU Login</title>\n'
+    b"</head>\n<body><form></form></body>\n</html>"
+)
+ONE_PERSON = _wrap("""
+  <sanctionEntity logicalId="1" euReferenceNumber="EU.1.1">
+    <subjectType code="person"/>
+    <nameAlias wholeName="Jane Doe"/>
+    <regulation programme="UKR" publicationDate="2022-03-15"/>
+  </sanctionEntity>
+""")
+
+
+@pytest.fixture(name="load")
+def _load(monkeypatch):
+    """Runs the loader against a portal answering ``content``, on a day
+    whose list is already loaded or not. Returns (requests, event types)."""
+    def run(content, *argv, loaded=False):
+        requests, emitted = [], []
+
+        class _Portal(httpx.BaseTransport):
+            def handle_request(self, request):
+                requests.append(str(request.url))
+                return httpx.Response(200, content=content, request=request)
+
+        class _Batch:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def upsert(self, event_type, *, iri, domain, payload):
+                assert iri and domain and payload
+                emitted.append(event_type)
+
+            def control(self, event_type, payload):
+                assert payload
+                emitted.append(event_type)
+
+        class _Log:
+            def batch(self, batch_id, *, producer, chunk=None):
+                assert batch_id and producer and chunk != 0
+                return _Batch()
+
+        class _RunLog:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def execute(self, _sql, params):
+                assert params == ("etl-eu-sanctions",)
+                return self
+
+            def fetchone(self):
+                return (loaded,)
+
+        def get(url, *, timeout, follow_redirects, headers):
+            with httpx.Client(transport=_Portal(), timeout=timeout, headers=headers,
+                              follow_redirects=follow_redirects) as client:
+                return client.get(url)
+
+        monkeypatch.setenv("EVENTS_DATABASE_URL", "postgresql://events.invalid/events")
+        monkeypatch.setenv("CRONJOB_NAME", "etl-eu-sanctions")
+        monkeypatch.setattr("src.etl._http_retry.httpx.get", get)
+        monkeypatch.setattr("psycopg.connect", lambda _dsn, connect_timeout: _RunLog())
+        monkeypatch.setattr(load_sanctions.EventLog, "from_env", _Log)
+        try:
+            load_sanctions.main(list(argv))
+            code = 0
+        except SystemExit as exc:
+            code = exc.code
+        return code, requests, emitted
+    return run
+
+
+def test_the_list_replaces_what_the_graph_has(load):
+    code, _requests, emitted = load(ONE_PERSON)
+    assert code == 0
+    assert emitted == ["BeginGraphReplace", "UpsertSanctionedEntity", "EndGraphReplace"]
+
+
+def test_a_login_page_fails_the_run_and_touches_nothing(load, caplog):
+    code, _requests, emitted = load(LOGIN_PAGE)
+    assert (code, emitted) == (1, [])
+    assert "not with the sanctions list" in caplog.text
+
+
+def test_an_empty_list_does_not_delist_everyone(load):
+    code, _requests, emitted = load(_wrap(""))
+    assert (code, emitted) == (1, [])
+
+
+def test_a_day_already_loaded_is_not_loaded_again(load):
+    assert load(ONE_PERSON, loaded=True) == (0, [], [])
+
+
+def test_force_loads_a_loaded_day_again(load):
+    code, requests, emitted = load(ONE_PERSON, "--force", loaded=True)
+    assert code == 0 and len(requests) == 1
+    assert "UpsertSanctionedEntity" in emitted

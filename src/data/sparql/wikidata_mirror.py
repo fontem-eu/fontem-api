@@ -150,15 +150,23 @@ class WikidataMirror:
         return None
 
     def _head(self, qid: str, graph: str, lang: str) -> dict:
-        rows = self._select(
-            "SELECT ?label ?description WHERE { "
-            + _in_lang(f"GRAPH <{graph}> {{ <{WD}{qid}> <{LABEL}> ?{{v}} }}", "label", lang)
-            + _in_lang(f"GRAPH <{graph}> {{ <{WD}{qid}> <{DESCRIPTION}> ?{{v}} }}",
-                       "description", lang)
-            + "} LIMIT 1"
-        )
-        row = rows[0] if rows else {}
-        return {k: v["value"] for k, v in row.items()}
+        """Label and description, in the reader's language or English.
+
+        One query each. Joined in one, Virtuoso guesses the cost from how
+        many labels items have and refuses above 60 s: it guessed 750 s for
+        France, whose panel answered 503 every time. Apart, each takes
+        milliseconds.
+        """
+        head = {}
+        for name, predicate in (("label", LABEL), ("description", DESCRIPTION)):
+            rows = self._select(
+                f"SELECT ?v WHERE {{ GRAPH <{graph}> {{ <{WD}{qid}> <{predicate}> ?v . "
+                f"FILTER(lang(?v) IN (\"{lang}\", \"en\")) }} }}"
+            )
+            by_lang = {r["v"].get("xml:lang"): r["v"]["value"] for r in rows}
+            if value := by_lang.get(lang) or by_lang.get("en"):
+                head[name] = value
+        return head
 
     def _facts(self, qid: str, graph: str, lang: str) -> list[dict]:
         props = " ".join(f"<{WDT}{p}>" for p in FACT_PROPERTIES)

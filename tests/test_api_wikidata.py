@@ -33,6 +33,11 @@ def _fact(prop, obj, label=None):
     return row
 
 
+#: What marks the query for an item's own label, and for its description.
+LABEL_OF = f"<{wm.LABEL}> ?v "
+DESCRIPTION_OF = f"<{wm.DESCRIPTION}> ?v "
+
+
 class _Scripted(wm.WikidataMirror):
     """Answers each query from the first rule whose marker it contains."""
 
@@ -64,8 +69,9 @@ SIEMENS_FACTS = [
 def _siemens(graph_rows=None):
     return _Scripted([
         ("SELECT (1 AS ?x)", graph_rows if graph_rows is not None else [{"x": _lit("1")}]),
-        ("?label ?description", [{"label": _lit("Siemens AG", "en"),
-                                  "description": _lit("conglomerado alemão", "pt")}]),
+        (LABEL_OF, [{"v": _lit("Siemens AG", "en")}]),
+        (DESCRIPTION_OF, [{"v": _lit("German conglomerate", "en")},
+                          {"v": _lit("conglomerado alemão", "pt")}]),
         ("SELECT DISTINCT ?p ?o ?olabel", SIEMENS_FACTS),
         ("SELECT ?p ?label", [{"p": _uri(wm.WD + p), "label": _lit(l, "pt")} for p, l in
                               (("P31", "instância de"), ("P17", "país"), ("P571", "fundação"),
@@ -93,6 +99,25 @@ def test_item_assembles_labelled_facts_in_order():
     assert facts["P355"]["more"] == 3
 
 
+def test_an_item_with_many_labels_is_read():
+    # Prod's Virtuoso on 2026-12-21, for France and for the EU: label and
+    # description in one query is refused unrun ("estimated execution time
+    # 750 (sec) exceeds the limit of 60 (sec)"); each alone is answered.
+    class _Refusing(_Scripted):
+        def _select(self, query):
+            if wm.LABEL in query and wm.DESCRIPTION in query:
+                raise wm.MirrorUnavailable("500 SPARQL Request Failed")
+            return super()._select(query)
+
+    mirror = _Refusing([
+        ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
+        (LABEL_OF, [{"v": _lit("France", "en")}, {"v": _lit("França", "pt")}]),
+        (DESCRIPTION_OF, [{"v": _lit("country in Western Europe", "en")}]),
+    ])
+    item = mirror.item("Q142", "pt")
+    assert (item["label"], item["description"]) == ("França", "country in Western Europe")
+
+
 def test_item_reads_the_live_graph_when_it_holds_the_item():
     mirror = _siemens()
     mirror.item("Q81230", "pt")
@@ -117,7 +142,7 @@ def test_item_is_cached():
 def test_heads_of_government_carry_their_party():
     mirror = _Scripted([
         ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
-        ("?label ?description", [{"label": _lit("Lyon", "fr")}]),
+        (LABEL_OF, [{"v": _lit("Lyon", "fr")}]),
         ("SELECT DISTINCT ?p ?o ?olabel",
          [_fact("P6", _uri(wm.WD + "Q3117020"), "Grégory Doucet")]),
         ("?h ?party", [{"h": _uri(wm.WD + "Q3117020"), "party": _lit("Les Écologistes", "fr")}]),
@@ -236,7 +261,6 @@ def test_labels_fall_back_to_any_language_rather_than_the_bare_id():
     # 2026-10-11): neither the reader's language nor English has a label.
     mirror = _Scripted([
         ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
-        ("?label ?description", [{}]),
         ("SELECT DISTINCT ?p ?o ?olabel", [_fact("P31", _uri(wm.WD + "Q43229"))]),
         ("SAMPLE(?l)", [
             {"o": _uri(wm.WD + "Q131899035"), "label": _lit("Asociación Mediterránea", "es")},
@@ -251,7 +275,7 @@ def test_labels_fall_back_to_any_language_rather_than_the_bare_id():
 def test_a_value_with_no_label_anywhere_shows_its_id():
     mirror = _Scripted([
         ("SELECT (1 AS ?x)", [{"x": _lit("1")}]),
-        ("?label ?description", [{"label": _lit("X", "en")}]),
+        (LABEL_OF, [{"v": _lit("X", "en")}]),
         ("SELECT DISTINCT ?p ?o ?olabel", [_fact("P31", _uri(wm.WD + "Q999"))]),
     ])
     assert mirror.item("Q1", "en")["facts"][0]["values"] == [{"qid": "Q999", "label": "Q999"}]
