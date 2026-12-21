@@ -2,7 +2,8 @@
 
 The filings are real: SII's notice of January 2009, Atland's of November 2024,
 Lafuma's liquidity contract statement of 2012, NRJ's buybacks of June 2011 and
-Micropole's buyback programme of 2010.
+Micropole's buyback programme of 2010, and the owners' table of Dassault
+Systèmes' reference document for 2010.
 How each is read is info-financiere-parser's business and tested there.
 """
 # pylint: disable=redefined-outer-name
@@ -16,7 +17,7 @@ import psycopg
 import pytest
 
 from src.etl import load_info_financiere as job
-from src.infofin import cache, facts, graph, index
+from src.infofin import cache, facts, graph, index, reading
 from tests.test_infofin_numbers import _Store
 from tests.test_ted_notices import DSN, needs_db
 
@@ -65,6 +66,15 @@ def test_a_programme_gives_its_terms():
         (date(2009, 6, 12), 7.1, 2_000_000, 1.3, 2_600_000, 18, 22_460, 0.07, 2)]
 
 
+def test_an_annual_reports_owners_table_gives_a_table_a_date_and_a_row_a_holder():
+    got = facts.read_shareholders(filing("dassault-systemes-2010"), "").rows
+    assert [row[1:4] for row in got["shareholder_table"]] == [
+        (date(2010, 12, 31), 2010, 1), (date(2009, 12, 31), 2009, 1), (date(2008, 12, 31), 2008, 1)]
+    gimd = got["shareholder"][0]
+    assert gimd[:7] == (0, 0, "Groupe Industriel Marcel Dassault", "holder", None, 51_887_334,
+                        42.76)
+
+
 def test_a_notice_with_nothing_to_give_has_no_rows():
     assert facts.read_buybacks(SII, "").status == "nothing"
 
@@ -77,6 +87,7 @@ def conn():
         index.ensure_schema(connection)
         cache.ensure_schema(connection)
         graph.ensure_schema(connection)
+        reading.ensure_schema(connection)
         facts.ensure_schema(connection)
         for file, code, status in (("A/1.pdf", "006000", 200), ("A/2.pdf", "006000", 200),
                                    ("A/3.pdf", "001006", 200), ("A/4.pdf", "006000", 404)):
@@ -109,6 +120,27 @@ def test_buyback_rows_are_kept_and_read_again_with_a_new_version(conn, monkeypat
     store.kept["A/2.pdf"] = b"junk"
     job.step_facts(conn, kinds=["buyback"], max_reads=100, readers=1)
     assert conn.execute("SELECT count(*) FROM infofin.buyback_trade").fetchone()[0] == 0
+
+
+@needs_db
+def test_a_companys_holders_by_date_from_its_reports(conn, monkeypatch):
+    company = "b0f5a7d1-0000-5000-8000-000000000001"
+    conn.execute("UPDATE infofin.unit SET type_code = '003000', type_codes = ARRAY['003000'] "
+                 "WHERE file = 'A/1.pdf'")
+    conn.execute("INSERT INTO infofin.doc_read (file, reader, status, pages, chars) "
+                 "VALUES ('A/1.pdf', 1, 'read', 200, 100000)")
+    conn.execute("INSERT INTO infofin.emitted (agent, uin, digest, company) "
+                 "VALUES ('A', 'A/1.pdf', 'x', %s)", (company,))
+    store = _Store({"A/1.pdf": filing("dassault-systemes-2010")})
+    monkeypatch.setattr(cache.Cache, "from_env", classmethod(lambda cls: store))
+    counts = job.step_facts(conn, kinds=["shareholder"], max_reads=10, readers=1)
+    assert counts["shareholder read"] == 1
+    rows = conn.execute("SELECT as_of::text, name, shares, pct_capital "
+                        "FROM infofin.company_shareholder "
+                        "WHERE company = %s AND name LIKE 'Groupe Industriel%%' ORDER BY 1",
+                        (company,)).fetchall()
+    assert [(day, shares) for day, _, shares, _ in rows] == [
+        ("2008-12-31", 51_887_334), ("2009-12-31", 51_887_334), ("2010-12-31", 51_887_334)]
 
 
 def _counts(conn) -> list[tuple]:

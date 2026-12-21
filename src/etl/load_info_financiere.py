@@ -14,7 +14,7 @@ Five steps, each resumable; a run does them in order:
    ISIN, SIREN and other register numbers; src/infofin/numbers.py), into
    ``infofin.doc_number``. Nothing is asked of DILA.
 4. facts: the kept PDFs of the types that state them read for shares and
-   voting rights, and for buybacks (src/infofin/facts.py,
+   voting rights, for buybacks and for owners (src/infofin/facts.py,
    info-financiere-parser), once per version of each reader. Nothing is asked of DILA.
 5. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
    only LEI its issuer gives on other units (src/infofin/graph.py) or the
@@ -85,7 +85,7 @@ DESCRIPTION = DataDescription(
     ),
     entities=("Disclosure", "infofin.unit", "infofin.type", "infofin.file",
               "infofin.doc_number", "infofin.share_count", "infofin.buyback",
-              "infofin.buyback_trade"),
+              "infofin.buyback_trade", "infofin.shareholder"),
     coverage=(
         "Every information unit DILA publishes for the AMF, about 540,000 since April 2008, "
         "each with its issuer (name, LEI, ISIN, ticker), document type in the AMF's "
@@ -99,7 +99,9 @@ DESCRIPTION = DataDescription(
         "ISIN, company register numbers), not kept as text. The monthly notices are read for "
         "the company's shares and voting rights, by date (infofin.share_count); the buyback "
         "notices for what stood on the liquidity account, the shares bought and sold by day "
-        "and venue, and the terms of buyback programmes (infofin.buyback_*)."
+        "and venue, and the terms of buyback programmes (infofin.buyback_*); the annual "
+        "reports for who owns the company: holders, shares, votes and their percentages, by "
+        "date, groups and concerts with their members (infofin.shareholder)."
     ),
     upstream="DILA, info-financière (Mécanisme officiel de stockage des informations réglementées)",
     update_freq="daily",
@@ -110,6 +112,7 @@ DESCRIPTION = DataDescription(
         "Which announcements corrected an earlier one?",
         "How many shares and voting rights did a company have, month by month since 2007?",
         "How many of its own shares did a company buy back last year, and at what price?",
+        "Who owned Hermès, L'Oréal or Kering in 2010, and how much of their votes?",
     ),
     use=(
         "Daily, the platform reads the new units from DILA's index, keeps each file once, "
