@@ -1,6 +1,8 @@
 """What info-financière's filings state, read once each into the stats store.
 
-The filings are real: SII's notice of January 2009, Atland's of November 2024.
+The filings are real: SII's notice of January 2009, Atland's of November 2024,
+Lafuma's liquidity contract statement of 2012, NRJ's buybacks of June 2011 and
+Micropole's buyback programme of 2010.
 How each is read is info-financiere-parser's business and tested there.
 """
 # pylint: disable=redefined-outer-name
@@ -24,6 +26,11 @@ ATLAND = (FILINGS / "atland-2024.pdf").read_bytes()
 COUNTS = facts.KINDS["share_count"]
 
 
+def filing(name: str) -> bytes:
+    """A real filing's PDF."""
+    return (FILINGS / f"{name}.pdf").read_bytes()
+
+
 def test_a_notice_gives_its_count_as_a_row():
     got = facts.read_share_counts(SII, "")
     assert got.status == "read"
@@ -35,6 +42,31 @@ def test_a_filing_without_a_count_and_one_that_does_not_open_say_so():
     blank = (FILINGS.parent.parent / "amf" / "226C2162.pdf").read_bytes()
     assert facts.read_share_counts(b"junk", "").status == "unreadable"
     assert facts.read_share_counts(blank, "").status in ("nothing", "read")
+
+
+def test_a_liquidity_statement_gives_its_positions_and_broker():
+    got = facts.read_buybacks(filing("lafuma-2013"), "")
+    assert got.status == "read"
+    assert got.rows["buyback"][0][:2] == ("liquidity", "Kepler Capital Markets")
+    assert [row[:5] for row in got.rows["buyback_position"]] == [
+        (0, "current", date(2012, 12, 31), 5812, 54746.36), (1, "previous", None, 7014, 31564.59)]
+
+
+def test_a_buyback_report_gives_a_row_a_day():
+    rows = facts.read_buybacks(filing("nrj-2011"), "").rows["buyback_trade"]
+    assert len(rows) == 5
+    assert rows[0][:5] == (0, date(2011, 6, 6), None, 60288, 8.703)
+
+
+def test_a_programme_gives_its_terms():
+    got = facts.read_buybacks(filing("micropole-programme-2010"), "").rows
+    assert got["buyback"][0][0] == "programme"
+    assert got["buyback_programme"] == [
+        (date(2009, 6, 12), 7.1, 2_000_000, 1.3, 2_600_000, 18, 22_460, 0.07, 2)]
+
+
+def test_a_notice_with_nothing_to_give_has_no_rows():
+    assert facts.read_buybacks(SII, "").status == "nothing"
 
 
 @pytest.fixture
@@ -56,6 +88,27 @@ def conn():
             connection.execute("INSERT INTO infofin.file (file, status, bytes) VALUES (%s, %s, 9)",
                                (file, status))
         yield connection
+
+
+@needs_db
+def test_buyback_rows_are_kept_and_read_again_with_a_new_version(conn, monkeypatch):
+    conn.execute("UPDATE infofin.unit SET type_code = '013004', type_codes = ARRAY['013004'] "
+                 "WHERE file IN ('A/1.pdf', 'A/2.pdf')")
+    store = _Store({"A/1.pdf": filing("lafuma-2013"), "A/2.pdf": filing("nrj-2011")})
+    monkeypatch.setattr(cache.Cache, "from_env", classmethod(lambda cls: store))
+    counts = job.step_facts(conn, kinds=["buyback"], max_reads=100, readers=1)
+    assert counts["buyback read"] == 2
+    kept = conn.execute("SELECT file, kind, broker FROM infofin.buyback ORDER BY 1").fetchall()
+    assert kept == [("A/1.pdf", "liquidity", "Kepler Capital Markets"),
+                    ("A/2.pdf", "transactions", None)]
+    assert conn.execute("SELECT count(*) FROM infofin.buyback_trade").fetchone()[0] == 5
+    positions = conn.execute("SELECT role, shares FROM infofin.buyback_position ORDER BY seq")
+    assert positions.fetchall() == [("current", 5812), ("previous", 7014)]
+    buyback = facts.KINDS["buyback"]
+    monkeypatch.setitem(facts.KINDS, "buyback", replace(buyback, version=buyback.version + 1))
+    store.kept["A/2.pdf"] = b"junk"
+    job.step_facts(conn, kinds=["buyback"], max_reads=100, readers=1)
+    assert conn.execute("SELECT count(*) FROM infofin.buyback_trade").fetchone()[0] == 0
 
 
 def _counts(conn) -> list[tuple]:
