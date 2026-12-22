@@ -157,6 +157,14 @@ def test_a_companys_holders_by_date_from_its_reports(conn, monkeypatch):
         ("2008-12-31", 51_887_334), ("2009-12-31", 51_887_334), ("2010-12-31", 51_887_334)]
 
 
+@needs_db
+def test_text_a_damaged_font_gives_is_still_stored(conn):
+    """Prod, 2026-12-22: a lone half of a UTF-16 pair stopped the run."""
+    facts.record(conn, "buyback", [("A/1.pdf", facts.Facts("read", {
+        "buyback": [("liquidity", "Broker \udc9d SA", facts.Jsonb([]))]}))])
+    assert conn.execute("SELECT broker FROM infofin.buyback").fetchone()[0] == "Broker ? SA"
+
+
 def _counts(conn) -> list[tuple]:
     return conn.execute("SELECT file, count_date::text, shares FROM infofin.share_count "
                         "ORDER BY 1, 2").fetchall()
