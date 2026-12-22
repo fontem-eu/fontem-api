@@ -146,7 +146,7 @@ KINDS: dict[str, Kind] = {
                                 "votes_net", "pct_votes_net", "notes", "consistent", "page",
                                 "text")}),
     "buyback": Kind(
-        version=3, read=read_buybacks, patience=120,
+        version=4, read=read_buybacks, patience=120,
         types=("013001", "013002", "013003", "013004", "013005", "013006", "013007", "016000"),
         tables={"buyback": ("kind", "broker", "checks"),
                 "buyback_position": ("seq", "role", "position_date", "shares", "cash", "currency",
