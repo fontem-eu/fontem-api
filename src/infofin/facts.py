@@ -146,7 +146,7 @@ KINDS: dict[str, Kind] = {
                                 "votes_net", "pct_votes_net", "notes", "consistent", "page",
                                 "text")}),
     "buyback": Kind(
-        version=2, read=read_buybacks, patience=120,
+        version=3, read=read_buybacks, patience=120,
         types=("013001", "013002", "013003", "013004", "013005", "013006", "013007", "016000"),
         tables={"buyback": ("kind", "broker", "checks"),
                 "buyback_position": ("seq", "role", "position_date", "shares", "cash", "currency",
@@ -319,6 +319,14 @@ def pending(conn: psycopg.Connection, name: str, *, after: str = "",
         "least": kind.pages[0], "most": kind.pages[1], "limit": limit}).fetchall()
 
 
+def _storable(value):
+    """A value as the store takes it: text without what UTF-8 cannot hold
+    (a lone half of a UTF-16 pair, from a damaged font)."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    return value
+
+
 def record(conn: psycopg.Connection, name: str, readings: list[tuple[str, Facts]]) -> None:
     """Keep what the files gave; a file read again gives up its earlier facts."""
     kind = KINDS[name]
@@ -331,7 +339,7 @@ def record(conn: psycopg.Connection, name: str, readings: list[tuple[str, Facts]
             with cur.copy(sql.SQL("COPY {} ({}) FROM STDIN").format(into, names)) as copy:
                 for file, facts in readings:
                     for row in facts.rows.get(table, []):
-                        copy.write_row((file, *row))
+                        copy.write_row((file, *map(_storable, row)))
         cur.executemany(
             "INSERT INTO infofin.doc_facts (file, kind, version, status, facts) "
             "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (file, kind) DO UPDATE SET "
