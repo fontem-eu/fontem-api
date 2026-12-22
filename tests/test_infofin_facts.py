@@ -1,9 +1,10 @@
 """What info-financière's filings state, read once each into the stats store.
 
 The filings are real: SII's notice of January 2009, Atland's of November 2024,
-Lafuma's liquidity contract statement of 2012, NRJ's buybacks of June 2011 and
-Micropole's buyback programme of 2010, and the owners' table of Dassault
-Systèmes' reference document for 2010.
+Lafuma's liquidity contract statement of 2012, NRJ's buybacks of June 2011,
+Safran's of July 2025 (dates written month first) and Micropole's buyback
+programme of 2010, and the owners' table of Dassault Systèmes' reference
+document for 2010.
 How each is read is info-financiere-parser's business and tested there.
 """
 # pylint: disable=redefined-outer-name
@@ -57,6 +58,12 @@ def test_a_buyback_report_gives_a_row_a_day():
     rows = facts.read_buybacks(filing("nrj-2011"), "").rows["buyback_trade"]
     assert len(rows) == 5
     assert rows[0][:5] == (0, date(2011, 6, 6), None, 60288, 8.703)
+
+
+def test_days_written_month_first_are_those_of_the_week_reported():
+    """7/1/2025 to 7/4/2025: 1 to 4 July, not the 7th of January to April (parser 0.3.2)."""
+    rows = facts.read_buybacks(filing("safran-2025"), "").rows["buyback_trade"]
+    assert sorted({row[1] for row in rows}) == [date(2025, 7, day) for day in (1, 2, 3, 4)]
 
 
 def test_a_programme_gives_its_terms():
