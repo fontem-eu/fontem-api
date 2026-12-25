@@ -67,6 +67,8 @@ class _Graph:
                     {"country": "PRT", "id": "c1"}]
         if "RETURN a.authority_id AS id" in query:
             return [{"id": "a1"}] if params["code"] == "PRT" else []
+        if "detail_description" in query:
+            return [{"id": "Q1"}] if params["code"] == "CZE" else []
         raise AssertionError(query)
 
     @staticmethod
@@ -130,23 +132,26 @@ def test_figures_are_the_clusters(ranked):
 
 
 def test_the_sitemap_lists(ranked):
+    entity_figures.figures(ranked, _Graph(), page=100)
     counts = sitemap_lists.rebuild(ranked, _Graph())
     ranked.commit()
     listed = ranked.execute("SELECT entity_type, country, entity_id FROM search.sitemap_entry"
                             " ORDER BY entity_type, country, pos").fetchall()
     assert listed == [
         ("authority", "PRT", "a1"),
-        ("company", "DEU", "c5"),
-        # c3 is a public body's company record: a page of its own, as before.
+        # c5 has only a Wikidata item (importance ln 2, no contracts): too
+        # thin for a listed page. c3 is a public body's company record and
+        # carries the body's rank; c1's cluster won 12 contracts.
         ("company", "PRT", "c3"), ("company", "PRT", "c1"),
         ("contract", "PRT", "base-pt:9"), ("contract", "PRT", "1-2026"),
+        # Grants with a description, from the graph.
+        ("eu_cohesion", "CZE", "Q1"),
         ("eu_lobbying", "", "l2"), ("eu_lobbying", "", "l1"),
-        # Every listed company, whatever its rank, in the graph's order.
-        ("listed_company", "DEU", "c5"),
-        ("listed_company", "PRT", "c9"), ("listed_company", "PRT", "c1"),
+        # A listed company passes the same test: c5 is thin, c9 unranked.
+        ("listed_company", "PRT", "c1"),
     ]
-    assert counts == {"authority": 1, "company": 3, "contract": 2, "eu_lobbying": 2,
-                      "listed_company": 3}
+    assert counts == {"authority": 1, "company": 2, "contract": 2, "eu_cohesion": 1,
+                      "eu_lobbying": 2, "listed_company": 1}
 
 
 def test_the_largest_buyers_and_a_suppliers_records(ranked):

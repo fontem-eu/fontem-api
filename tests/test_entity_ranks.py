@@ -125,6 +125,28 @@ def test_the_largest_contracts_are_the_best_of_every_page_of_buyers(monkeypatch)
     assert sitemap_lists.largest_contracts(_Driver(answer), "PRT", 2) == ["3", "1"]
 
 
+def test_grants_are_the_described_ones_largest_first():
+    seen = {}
+
+    def answer(query, params):
+        seen.update(params, query=query)
+        return [{"id": "Q1"}, {"id": "Q2"}]
+    assert sitemap_lists.described_grants(_Driver(answer), "CZE", 2) == ["Q1", "Q2"]
+    assert seen["code"] == "CZE" and seen["limit"] == 2
+    assert seen["min_chars"] == sitemap_lists.MIN_GRANT_DESCRIPTION
+    assert "detail_eu_contribution" in seen["query"] and "DESC" in seen["query"]
+
+
+def test_only_substantial_companies_and_bodies_are_listed():
+    """2026-12-24: fontem-web marks a record page under 150 words noindex;
+    the lists keep the ones the sample showed to clear it."""
+    rebuild = sitemap_lists._REBUILD
+    assert "coalesce(f.contracts, 0) >= %(min_contracts)s" in rebuild
+    assert "p.importance >= %(min_importance)s" in rebuild
+    assert "'eu_cohesion'" not in rebuild  # grants are picked by description
+    assert "NOT EXISTS" in sitemap_lists._THIN_LISTED
+
+
 def test_contract_ids_the_page_route_cannot_address_are_left_out():
     assert "NOT id CONTAINS '/'" in sitemap_lists._LARGEST
 
