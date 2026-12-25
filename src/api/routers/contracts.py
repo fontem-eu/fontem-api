@@ -447,6 +447,53 @@ def contract_detail(
     return result
 
 
+#: A contract's context, per (id, language): it moves when the contract's
+#: buyer or supplier wins another, a few times a day at most, and one of a
+#: large buyer's takes seconds to work out.
+_CONTEXT_CACHE = KeyedStore(maxsize=2048)
+_CONTEXT_CACHE_SECONDS = 3600
+
+
+@router.get(
+    "/contracts/{notice_id}/context",
+    responses={404: {"description": "no contract has this id"}},
+)
+@inject
+def contract_context(
+    response: Response,
+    notice_id: str,
+    lang: Annotated[str | None, Query()] = None,
+    *,
+    source: FromDishka[ContractDataSource],
+):
+    """What the graph knows around one contract, beyond its notice.
+
+    - ``pair``: every other contract this buyer awarded this supplier —
+      ``contracts``, ``value_eur``, ``first`` and ``last`` award date and
+      up to ten ``items``, newest first;
+    - ``supplier``: the supplier's public contracts (``contracts``,
+      ``value_eur``), how many ``buyers`` awarded them and the five it
+      won most often from (``top_buyers``); null when the contract names
+      no supplier;
+    - ``sector``: the buyer's other contracts in the same CPV division
+      (``cpv.division``, the code's first two digits) — count, value,
+      how many ``suppliers`` won them, the five most recent ``items``.
+
+    Counted once per underlying contract over the values the totals
+    trust, like every total on the site. ``404`` when there is no such
+    contract. Reused for an hour.
+    """
+    language = safe_lang(lang)
+    found = _CONTEXT_CACHE.get_or_compute(
+        (notice_id, language), _CONTEXT_CACHE_SECONDS,
+        lambda: source.get_contract_context(notice_id, lang=language),
+        keep=lambda value: value is not None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Contract not found")
+    response.headers["Cache-Control"] = "public, max-age=600"
+    return found
+
+
 @router.get(
     "/contracts/{notice_id}/ted-link",
     responses={
