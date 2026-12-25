@@ -454,12 +454,15 @@ _CONTEXT_CACHE = KeyedStore(maxsize=2048)
 _CONTEXT_CACHE_SECONDS = 3600
 
 
-@router.get("/contracts/{notice_id}/context")
+@router.get(
+    "/contracts/{notice_id}/context",
+    responses={404: {"description": "no contract has this id"}},
+)
 @inject
 def contract_context(
     response: Response,
     notice_id: str,
-    lang: str | None = Query(None),
+    lang: Annotated[str | None, Query()] = None,
     *,
     source: FromDishka[ContractDataSource],
 ):
