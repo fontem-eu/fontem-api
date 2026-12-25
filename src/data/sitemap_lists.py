@@ -6,12 +6,28 @@ nightly rank job (src/etl/entity_ranks.py) picks them all into
 ``search.sitemap_entry``, and the shard endpoints read that small table.
 
 "Most important" is the rank job's own score: ``importance`` (breadth of
-relationships, summed over a SAME_AS cluster) for companies, public bodies
-and cohesion grants, one record per cluster; value for contracts, which the
-graph cannot rank (two edges each), read from the graph a page of the
-country's buyers at a time. Lobbyists are listed whole, under one file.
-Every actively listed company is kept too, whatever its rank: the company
-shards name those first.
+relationships, summed over a SAME_AS cluster) for companies and public
+bodies, one record per cluster; value for contracts, which the graph cannot
+rank (two edges each), read from the graph a page of the country's buyers at
+a time. Lobbyists are listed whole, under one file. Every actively listed
+company is kept too, whatever its rank: the company shards name those first.
+
+ONLY PAGES WITH SOMETHING TO SAY (2026-12-24)
+Search Console left more than half of what the sitemaps submitted "crawled,
+currently not indexed". Measured as Googlebot receives them, the pages it
+passed over were thin, and fontem-web now marks a record page under 150
+words `noindex, follow` (src/ssr/pages.js MIN_INDEXED_WORDS). A sitemap
+naming pages that ask not to be indexed contradicts itself, so the lists
+keep only what the same sample showed to clear that line:
+- companies and public bodies: at least MIN_CONTRACTS contracts (their
+  cluster's figures) or importance of MIN_IMPORTANCE; on 60 sampled pages
+  this dropped all four thin public bodies and all but one thin company;
+- cohesion grants: a description of MIN_GRANT_DESCRIPTION characters, the
+  largest EU contributions first (500 characters made 150 words on 30
+  sampled grants; ranking grants by relationships said nothing, as each has
+  two to five).
+Contracts are still picked by value, but their shards say nothing until the
+contract page has more to say than its notice (sitemap_entities.py).
 """
 from __future__ import annotations
 
@@ -35,6 +51,12 @@ COUNTRIES: tuple[str, ...] = (
 #: Pages per country, by entity type. Well inside the 50,000 URLs a
 #: sitemap file may hold; sized so a new domain's crawl budget goes to the
 #: pages with the most behind them.
+#: The substance a company's or a public body's page needs to be listed.
+MIN_CONTRACTS = 2
+MIN_IMPORTANCE = 4.5
+#: Characters of description a cohesion grant needs to be listed.
+MIN_GRANT_DESCRIPTION = 600
+
 PER_COUNTRY: dict[str, int] = {
     "company": 2000,
     "authority": 1000,
@@ -61,14 +83,19 @@ WITH picked AS (
   SELECT DISTINCT ON (entity_type, coalesce(cluster_id, entity_id))
          entity_type, entity_id, country, importance
   FROM search.entity_rank
-  WHERE entity_type IN ('company', 'authority', 'eu_cohesion')
+  WHERE entity_type IN ('company', 'authority')
     AND country = ANY(%(countries)s) AND importance > 0
   ORDER BY entity_type, coalesce(cluster_id, entity_id), member_importance DESC, entity_id
+), substantial AS (
+  SELECT p.* FROM picked p
+  LEFT JOIN search.entity_figures f
+         ON f.entity_type = p.entity_type AND f.entity_id = p.entity_id
+  WHERE coalesce(f.contracts, 0) >= %(min_contracts)s OR p.importance >= %(min_importance)s
 ), ranked AS (
   SELECT entity_type, country, entity_id,
          row_number() OVER (PARTITION BY entity_type, country
                             ORDER BY importance DESC, entity_id) AS pos
-  FROM picked
+  FROM substantial
 ), lobbyists AS (
   SELECT entity_type, ''::text AS country, entity_id,
          row_number() OVER (ORDER BY importance DESC, entity_id) AS pos
@@ -79,6 +106,30 @@ SELECT entity_type, country, pos, entity_id FROM ranked
  WHERE pos <= (%(limits)s::jsonb ->> entity_type)::int
 UNION ALL
 SELECT entity_type, country, pos, entity_id FROM lobbyists
+"""
+
+#: A listed company passes the same test as a ranked one, or it goes.
+_THIN_LISTED = """
+DELETE FROM search.sitemap_entry s
+ WHERE s.entity_type = %(listed)s
+   AND NOT EXISTS (
+     SELECT 1 FROM search.entity_rank r
+       LEFT JOIN search.entity_figures f
+              ON f.entity_type = 'company' AND f.entity_id = r.entity_id
+      WHERE r.entity_type = 'company' AND r.entity_id = s.entity_id
+        AND (coalesce(f.contracts, 0) >= %(min_contracts)s
+             OR r.importance >= %(min_importance)s))
+"""
+
+#: A country's cohesion grants whose page has a description to show, the
+#: largest EU contributions first. 2.5 s for Germany's 121k (prod, 2026-12-24).
+_DESCRIBED_GRANTS = """
+MATCH (d:Disclosure {system: 'eu-cohesion'})
+WHERE d.detail_country = $code AND d.disclosure_id IS NOT NULL
+  AND size(coalesce(d.detail_description, '')) >= $min_chars
+RETURN d.disclosure_id AS id
+ORDER BY toFloat(coalesce(d.detail_eu_contribution, 0)) DESC, id
+LIMIT $limit
 """
 
 _BUYERS = "MATCH (a:Authority) WHERE a.country = $code RETURN a.authority_id AS id ORDER BY id"
@@ -138,6 +189,14 @@ def largest_contracts(driver, code: str, limit: int) -> list[str]:
     return list(best)
 
 
+def described_grants(driver, code: str, limit: int) -> list[str]:
+    """The ids of ``code``'s cohesion grants with a description worth a page."""
+    with driver.session(default_access_mode=READ_ACCESS) as session:
+        rows = session.run(_DESCRIBED_GRANTS, code=code, limit=limit,
+                           min_chars=MIN_GRANT_DESCRIPTION)
+        return [r["id"] for r in rows]
+
+
 def dsn() -> str | None:
     """The search Postgres, in the form psycopg takes; None when unset."""
     raw = os.environ.get("SEARCH_DATABASE_URL") or os.environ.get("EVENTS_DATABASE_URL")
@@ -158,21 +217,27 @@ def rebuild(conn: psycopg.Connection, driver) -> dict[str, int]:
     contracts = [("contract", code, pos, entity_id) for code in COUNTRIES
                  for pos, entity_id in enumerate(
                      largest_contracts(driver, code, PER_COUNTRY["contract"]), 1)]
+    grants = [("eu_cohesion", code, pos, entity_id) for code in COUNTRIES
+              for pos, entity_id in enumerate(
+                  described_grants(driver, code, PER_COUNTRY["eu_cohesion"]), 1)]
     listed = [(LISTED, code, pos, entity_id)
               for code, ids in sorted(listed_companies(driver).items())
               for pos, entity_id in enumerate(ids, 1)]
     with conn.cursor() as cur:
         cur.execute(DDL)
         cur.execute("DELETE FROM search.sitemap_entry")
+        substance = {"min_contracts": MIN_CONTRACTS, "min_importance": MIN_IMPORTANCE}
         cur.execute(_REBUILD, {
             "countries": list(COUNTRIES),
             "limits": json.dumps(PER_COUNTRY),
             "lobbying": LOBBYING,
+            **substance,
         })
         with cur.copy("COPY search.sitemap_entry (entity_type, country, pos, entity_id)"
                       " FROM STDIN") as copy:
-            for row in contracts + listed:
+            for row in contracts + grants + listed:
                 copy.write_row(row)
+        cur.execute(_THIN_LISTED, {"listed": LISTED, **substance})
         cur.execute("SELECT entity_type, count(*) FROM search.sitemap_entry GROUP BY 1")
         return dict(cur.fetchall())
 

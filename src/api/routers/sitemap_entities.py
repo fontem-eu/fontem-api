@@ -21,6 +21,22 @@ deploy has built the lists, the listed companies and authorities are read
 from the graph and the newer kinds publish an empty set — the pages exist
 either way; only the advertising waits.
 
+ONLY PAGES WITH SOMETHING TO SAY (2026-12-24)
+--------------------------------------------
+fontem-web marks a record page under 150 words `noindex, follow`, and a
+sitemap should not name pages that ask not to be indexed. Contracts (median
+74 words as Googlebot gets them), listed funds (58) and venues (50) were all
+under the line, so their shards are served empty for now: the pages exist,
+are linked and are followed, and are advertised again once they say more
+than the record they restate. Legal acts need MIN_ACT_TIES relationships
+(sitemap_lists.py says how the other kinds are chosen).
+
+NO <lastmod>
+------------
+Every URL used to carry the date the file was made. A search engine learns to
+ignore a lastmod that is always today, so none is given rather than a false
+one.
+
 ALPHA-3 ONLY
 ------------
 ``country`` is alpha-3 everywhere in the graph by convention.
@@ -29,7 +45,6 @@ ALPHA-3 ONLY
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
 from urllib.parse import quote
 from xml.sax.saxutils import escape
 
@@ -87,10 +102,8 @@ def _xml(body: str) -> Response:
 
 
 def _urlset(paths: list[str], changefreq: str) -> str:
-    today = datetime.now(timezone.utc).date().isoformat()
     urls = "\n".join(
         f"  <url><loc>{escape(_CANONICAL_URL)}{escape(p)}</loc>"
-        f"<lastmod>{today}</lastmod>"
         f"<changefreq>{changefreq}</changefreq></url>"
         for p in paths
     )
@@ -118,29 +131,24 @@ def _country_or_404(country: str) -> str:
         raise HTTPException(status_code=404, detail=f"unknown country {country!r}")
     return code
 
-#: Funds that trade somewhere: an ETF or a listed fund is something people
-#: look up; one of 258k bare registrations is not.
-_LISTED_FUNDS = """
-MATCH (f:InvestmentFund)-[:LISTED_AS]->(l:Listing)
-WHERE l.active AND f.country = $country AND f.gmr_id IS NOT NULL
-RETURN DISTINCT f.gmr_id AS id
-LIMIT 50000
-"""
+#: Contracts, funds and venues are not advertised while their pages are thin
+#: (see the module docstring). Their shards stay served, empty.
+ADVERTISE_THIN_KINDS = False
 
-#: Venues something trades on or someone operates.
-_VENUES = """
-MATCH (v:Venue)
-WHERE EXISTS { (v)<-[:TRADED_ON]-() } OR EXISTS { (v)-[:OPERATED_BY]->() }
-RETURN v.mic AS id ORDER BY id
-"""
+#: Relationships a legal act needs to be listed. On 30 sampled acts, the ones
+#: with fewer made pages of 65-142 words; 14 or more kept four of the five
+#: that cleared 150 (2026-12-24).
+MIN_ACT_TIES = 14
 
 #: Acts the graph ties to something besides other acts: a procedure that
 #: produced them, lobbyists who follow them, sanctions or regimes under them,
 #: citizens' initiatives they decided. 232k acts are mostly amendments of
-#: amendments; these are the ones a page says something about.
+#: amendments; these are the ones a page says something about, and of them
+#: the ones tied to enough for a page of its own.
 _LEGAL_ACTS = """
 MATCH (a:LegalAct)
 WHERE EXISTS { (a)<-[:PRODUCED|FOLLOWS|DESIGNATED_BY|ESTABLISHED_BY|REGISTERED_BY|ANSWERED_BY]-() }
+  AND COUNT { (a)--() } >= $min_ties
 RETURN a.celex AS id ORDER BY id
 LIMIT 50000
 """
@@ -206,7 +214,7 @@ def sitemap_companies(country: str, neo4j: FromDishka[Neo4jClient]) -> Response:
 )
 def sitemap_contracts(country: str) -> Response:
     code = _country_or_404(country)
-    ids = _picked("contract", code) or []
+    ids = (_picked("contract", code) or []) if ADVERTISE_THIN_KINDS else []
     return _xml(_urlset([_path("/contract", i) for i in ids], "monthly"))
 
 
@@ -240,23 +248,23 @@ def sitemap_politicians(source: FromDishka[GraphParliamentSource]) -> Response:
     include_in_schema=False,
     responses={404: {"description": "country not covered by the platform"}},
 )
-@inject
-def sitemap_funds(country: str, neo4j: FromDishka[Neo4jClient]) -> Response:
-    code = _country_or_404(country)
-    return _xml(_urlset([_path("/fund", i) for i in _read(neo4j, _LISTED_FUNDS, country=code)],
-                        "monthly"))
+def sitemap_funds(country: str) -> Response:
+    """Empty while a listed fund's page is thin (median 58 words)."""
+    _country_or_404(country)
+    return _xml(_urlset([], "monthly"))
 
 
 @router.get("/sitemap-venues.xml", include_in_schema=False)
-@inject
-def sitemap_venues(neo4j: FromDishka[Neo4jClient]) -> Response:
-    return _xml(_urlset([_path("/venue", i) for i in _read(neo4j, _VENUES)], "monthly"))
+def sitemap_venues() -> Response:
+    """Empty while a venue's page is thin (median 50 words)."""
+    return _xml(_urlset([], "monthly"))
 
 
 @router.get("/sitemap-legal-acts.xml", include_in_schema=False)
 @inject
 def sitemap_legal_acts(neo4j: FromDishka[Neo4jClient]) -> Response:
-    return _xml(_urlset([_path("/act", i) for i in _read(neo4j, _LEGAL_ACTS)], "monthly"))
+    ids = _read(neo4j, _LEGAL_ACTS, min_ties=MIN_ACT_TIES)
+    return _xml(_urlset([_path("/act", i) for i in ids], "monthly"))
 
 
 @router.get("/sitemap-sanctions.xml", include_in_schema=False)

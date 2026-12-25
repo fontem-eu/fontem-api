@@ -207,7 +207,20 @@ def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
         cleanup_dishka()
 
 
+def test_contracts_are_not_advertised_while_their_pages_are_thin(monkeypatch):
+    """A contract page restating its notice (median 74 words, 2026-12-24) is
+    `noindex, follow` in fontem-web; the sitemap does not name it meanwhile."""
+    _with_lists(monkeypatch, {("contract", "FRA"): ["481931-2023"]})
+    c = _client([])
+    try:
+        r = c.get("/sitemap-contracts-FRA.xml")
+        assert r.status_code == 200 and "<urlset" in r.text and r.text.count("<url>") == 0
+    finally:
+        cleanup_dishka()
+
+
 def test_contract_ids_are_one_path_segment(monkeypatch):
+    monkeypatch.setattr(se, "ADVERTISE_THIN_KINDS", True)
     _with_lists(monkeypatch, {("contract", "FRA"): ["2017/S 153-317645", "481931-2023"]})
     c = _client([])
     try:
@@ -239,27 +252,46 @@ def test_an_unreadable_list_degrades_to_an_empty_shard(monkeypatch):
     monkeypatch.setattr(se.sitemap_lists, "read", down)
     c = _client([])
     try:
-        r = c.get("/sitemap-contracts-DEU.xml")
+        r = c.get("/sitemap-grants-DEU.xml")
         assert r.status_code == 200 and r.text.count("<url>") == 0
     finally:
         cleanup_dishka()
 
 
 def test_the_new_page_kinds_each_have_a_shard():
-    """Venues, legal acts and sanctioned entities in one file each, listed
-    funds per country; each URL is the page's route."""
-    c = _client(["X1"])
+    """Legal acts and sanctioned entities in one file each; each URL is the
+    page's route. Venues and listed funds keep their shards, served empty
+    while their pages are thin (medians 50 and 58 words, 2026-12-24)."""
+    spy = {}
+    c = _client(["X1"], spy)
     try:
-        for path, url in (("/sitemap-venues.xml", "/venue/X1"),
-                          ("/sitemap-legal-acts.xml", "/act/X1"),
-                          ("/sitemap-sanctions.xml", "/sanction/X1"),
-                          ("/sitemap-funds-IRL.xml", "/fund/X1")):
+        for path, url in (("/sitemap-legal-acts.xml", "/act/X1"),
+                          ("/sitemap-sanctions.xml", "/sanction/X1")):
             r = c.get(path)
             assert r.status_code == 200, path
             assert f"<loc>https://dargle.eu{url}</loc>" in r.text, path
+        c.get("/sitemap-legal-acts.xml")
+        assert spy["parameters"]["min_ties"] == se.MIN_ACT_TIES
+        for path in ("/sitemap-venues.xml", "/sitemap-funds-IRL.xml"):
+            r = c.get(path)
+            assert r.status_code == 200 and r.text.count("<url>") == 0, path
         assert c.get("/sitemap-funds-ZZZ.xml").status_code == 404
     finally:
         cleanup_dishka()
+
+
+def test_no_url_claims_it_changed_today():
+    """A lastmod that is always the day the file was made teaches a search
+    engine to ignore it; none is given."""
+    c = _client(["X1"])
+    try:
+        assert "<lastmod>" not in c.get("/sitemap-legal-acts.xml").text
+    finally:
+        cleanup_dishka()
+
+
+def test_a_legal_act_needs_enough_ties_for_a_page():
+    assert "COUNT { (a)--() } >= $min_ties" in se._LEGAL_ACTS
 
 
 def test_sanctioned_people_stay_out_of_the_sitemap():
