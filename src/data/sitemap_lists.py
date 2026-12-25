@@ -26,8 +26,8 @@ keep only what the same sample showed to clear that line:
   largest EU contributions first (500 characters made 150 words on 30
   sampled grants; ranking grants by relationships said nothing, as each has
   two to five).
-Contracts are still picked by value, but their shards say nothing until the
-contract page has more to say than its notice (sitemap_entities.py).
+Contracts are picked by value. Their pages now carry what the record says
+around them, which took the listed ones past 150 words (sitemap_entities.py).
 """
 from __future__ import annotations
 

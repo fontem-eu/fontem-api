@@ -24,12 +24,19 @@ either way; only the advertising waits.
 ONLY PAGES WITH SOMETHING TO SAY (2026-12-24)
 --------------------------------------------
 fontem-web marks a record page under 150 words `noindex, follow`, and a
-sitemap should not name pages that ask not to be indexed. Contracts (median
-74 words as Googlebot gets them), listed funds (58) and venues (50) were all
-under the line, so their shards are served empty for now: the pages exist,
-are linked and are followed, and are advertised again once they say more
-than the record they restate. Legal acts need MIN_ACT_TIES relationships
-(sitemap_lists.py says how the other kinds are chosen).
+sitemap should not name pages that ask not to be indexed. Listed funds
+(median 58 words as Googlebot gets them) and venues (50) are under the line,
+so their shards are served empty for now: the pages exist, are linked and
+are followed, and are advertised again once they say more than the record
+they restate. Legal acts need MIN_ACT_TIES relationships (sitemap_lists.py
+says how the other kinds are chosen).
+
+Contracts were under the line too (median 74 words) until their pages showed
+what the record says around them (/contracts/{id}/context: the buyer and the
+supplier over the years, the supplier's contracts, the buyer's others in the
+sector). Sixty of the listed contracts fetched as Googlebot on 2026-12-25,
+after that shipped: median 365 words, the lowest tenth 280, none under 150,
+so they are advertised again.
 
 NO <lastmod>
 ------------
@@ -131,10 +138,6 @@ def _country_or_404(country: str) -> str:
         raise HTTPException(status_code=404, detail=f"unknown country {country!r}")
     return code
 
-#: Contracts, funds and venues are not advertised while their pages are thin
-#: (see the module docstring). Their shards stay served, empty.
-ADVERTISE_THIN_KINDS = False
-
 #: Relationships a legal act needs to be listed. On 30 sampled acts, the ones
 #: with fewer made pages of 65-142 words; 14 or more kept four of the five
 #: that cleared 150 (2026-12-24).
@@ -214,7 +217,7 @@ def sitemap_companies(country: str, neo4j: FromDishka[Neo4jClient]) -> Response:
 )
 def sitemap_contracts(country: str) -> Response:
     code = _country_or_404(country)
-    ids = (_picked("contract", code) or []) if ADVERTISE_THIN_KINDS else []
+    ids = _picked("contract", code) or []
     return _xml(_urlset([_path("/contract", i) for i in ids], "monthly"))
 
 
