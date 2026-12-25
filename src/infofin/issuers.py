@@ -41,7 +41,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 import psycopg
 from rapidfuzz import fuzz
@@ -363,8 +363,8 @@ def documents(conn: psycopg.Connection, session) -> Documents:
                       {issuer: frozenset(compared(kind, value) for kind, _, value in numbers)
                        for issuer, numbers in printed.items()})
     given = dict(conn.execute(_GIVEN).fetchall())
-    return replace(found, overruled=found.overruled_leis(
-        given, companies_by_lei(session, sorted(given))))
+    overruled = found.overruled_leis(given, companies_by_lei(session, sorted(given)))
+    return Documents(found.named, found.printed, overruled)
 
 
 def _named(printed: dict[str, dict[Number, Printed]], read: dict[str, int],
