@@ -207,20 +207,19 @@ def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
         cleanup_dishka()
 
 
-def test_contracts_are_not_advertised_while_their_pages_are_thin(monkeypatch):
-    """A contract page restating its notice (median 74 words, 2026-12-24) is
-    `noindex, follow` in fontem-web; the sitemap does not name it meanwhile."""
+def test_contracts_are_advertised_again(monkeypatch):
+    """With what the record says around them, the listed contracts' pages
+    clear 150 words (median 365, 2026-12-25), so the shard names them."""
     _with_lists(monkeypatch, {("contract", "FRA"): ["481931-2023"]})
     c = _client([])
     try:
         r = c.get("/sitemap-contracts-FRA.xml")
-        assert r.status_code == 200 and "<urlset" in r.text and r.text.count("<url>") == 0
+        assert r.status_code == 200 and r.text.count("<url>") == 1
     finally:
         cleanup_dishka()
 
 
 def test_contract_ids_are_one_path_segment(monkeypatch):
-    monkeypatch.setattr(se, "ADVERTISE_THIN_KINDS", True)
     _with_lists(monkeypatch, {("contract", "FRA"): ["2017/S 153-317645", "481931-2023"]})
     c = _client([])
     try:
