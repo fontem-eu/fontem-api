@@ -17,6 +17,7 @@ from ...analysis.contract_data_source import ContractDataSource
 from ...api.lang import authority_name_expr, contract_title_expr, title_original_expr
 from ...api.register_texts import goals_in_language, petition_texts
 from ..contract_ids import oj_s_references
+from .contract_context import read_context
 from .contract_framework import framework_block
 from .contract_twins import (
     ANCHOR_CLAUSE, TWINS_CLAUSE, register_block, register_priced, unify,
@@ -653,6 +654,12 @@ class GraphContractSource(ContractDataSource):
                         "summary": goals["goals_summary"],
                         "summary_lang": goals["goals_summary_lang"]}
         return out
+
+    def get_contract_context(
+        self, notice_id: str, lang: str | None = None,
+    ) -> dict | None:
+        """The contract's place among the others; see contract_context."""
+        return read_context(self._neo4j, notice_id, lang)
 
     def get_contract_detail(
         self, notice_id: str, lang: str | None = None,

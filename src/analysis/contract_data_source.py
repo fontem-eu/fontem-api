@@ -40,6 +40,22 @@ class ContractDataSource(ABC):
         Authority name coalesced with the stored original."""
 
     @abstractmethod
+    def get_contract_context(
+        self, notice_id: str, lang: str | None = None,
+    ) -> dict | None:
+        """What the graph knows around one contract, for its page.
+
+        ``{ted_notice_id, contract_key, cpv: {code, division}, buyer,
+        supplier, pair, sector}``: ``pair`` is every other contract
+        between this buyer and this supplier (count, value, first and
+        last award date, the most recent ones), ``supplier`` its public
+        contracts and main buyers (null when the contract names no
+        supplier), ``sector`` the buyer's other contracts in the same
+        CPV division. Resolved from any of the contract's ids, as
+        get_contract_detail resolves them; ``None`` when there is no
+        such contract."""
+
+    @abstractmethod
     def get_sector_summary(
         self, country: str | None = None, year: int | None = None,
     ) -> list[dict]:
