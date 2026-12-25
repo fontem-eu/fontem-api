@@ -18,8 +18,9 @@ Five steps, each resumable; a run does them in order:
    info-financiere-parser), once per version of each reader. Nothing is asked of DILA.
 5. graph: one :Disclosure per unit, FILED_BY its company: by LEI, ISIN, the
    only LEI its issuer gives on other units (src/infofin/graph.py) or the
-   number its issuer's documents print (src/infofin/issuers.py); only what
-   changed is emitted.
+   number its issuer's documents print (src/infofin/issuers.py), which also
+   outrank an LEI or ISIN whose company they never print; only what changed is
+   emitted (``--again``: every unit is checked, after a change of rule).
 
 ``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
 only, through all five steps.
@@ -294,6 +295,7 @@ def _emit(conn, log, units: list[dict], found: dict, counts: Counter) -> None:
         company = filer.company if filer else None
         counts["by_issuer_lei"] += bool(filer and filer.inferred_lei)
         counts["by_printed_number"] += bool(filer and filer.printed)
+        counts["overruled"] += bool(filer and filer.overruled)
         body = graph.payload(unit, filer)
         dig = graph.digest(body)
         rows.append((unit["agent"], unit["uin"], dig, company))
@@ -308,20 +310,22 @@ def _emit(conn, log, units: list[dict], found: dict, counts: Counter) -> None:
     counts["unchanged"] += len(units) - len(changed)
 
 
-def step_graph(conn, driver, log) -> Counter:
-    """Emit the units that changed since they were last emitted."""
+def step_graph(conn, driver, log, again: bool = False) -> Counter:
+    """Emit the units that changed since they were last emitted; ``again``:
+    check every unit's filer (after a change of rule), emit those that changed."""
     graph.ensure_schema(conn)
     reading.ensure_schema(conn)
     by_issuer = graph.issuer_leis(conn)
     with driver.session() as session:
-        named = issuers.named(conn, session)
-    logger.info("graph: the documents of %d issuers name their company", len(named))
+        documents = issuers.documents(conn, session)
+    logger.info("graph: the documents of %d issuers name their company, overrule %d LEIs",
+                len(documents.named), len(documents.overruled))
     counts: Counter = Counter()
     after = ("", "")
-    while units := graph.pending(conn, after=after, limit=EMIT_BATCH):
+    while units := graph.pending(conn, after=after, limit=EMIT_BATCH, again=again):
         after = (units[-1]["agent"], units[-1]["uin"])
         with driver.session() as session:
-            found = graph.companies(session, units, by_issuer, named)
+            found = graph.companies(session, units, by_issuer, documents)
         _emit(conn, log, units, found, counts)
         logger.info("graph: %s", dict(counts))
     return counts
@@ -355,6 +359,9 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
                         "run at most (default 20000)")
     parser.add_argument("--readers", type=int, default=1,
                         help="processes reading PDFs (default 1)")
+    parser.add_argument("--again", action="store_true",
+                        help="graph step: check every unit's filer, not only the units that "
+                        "changed (after a change of rule); only what changed is emitted")
     parser.add_argument("--dry-run", action="store_true", help="emit nothing to the graph")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO,
@@ -380,7 +387,7 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
             driver = _graph_driver()
             log = EventLog.from_env() if not args.dry_run else DryRunEventLog()
             try:
-                summary["graph"] = step_graph(conn, driver, log)
+                summary["graph"] = step_graph(conn, driver, log, again=args.again)
             finally:
                 driver.close()
                 log.close()

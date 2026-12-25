@@ -24,14 +24,24 @@ the 13 others have a wrong ISIN link. The list of links it added was read throug
 by hand.
 
 It says nothing of a unit that gives its own LEI or a listed ISIN: graph.py
-asks here last.
+asks here last. But the documents outrank the index (2026-12-25): DILA gave
+Atland's units of 2019-2026 the LEI of its subsidiary SCI Foncière Atland
+Stains, Ipsen SA's that of Ipsen Pharma, Eutelsat Communications' that of
+Eutelsat S.A.; a regional Crédit Agricole's ISIN listed Crédit du Nord's.
+An LEI or ISIN gives way to the company the documents name (``Documents``)
+when its own company has a register number and they never print it:
+
+- an ISIN, for the units of the issuer whose documents name another;
+- an LEI, for every unit that gives it or takes it as its issuer's only LEI,
+  when the issuers that give it name the same other company and none of
+  their documents print its own company's numbers.
 """
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import psycopg
 from rapidfuzz import fuzz
@@ -55,6 +65,10 @@ OFTEN = 0.1
 #: Two companies whose names fit alike: the number of one must be in this many
 #: times the documents of the other's.
 CLEAR = 5
+#: A number fewer of an issuer's documents print does not outrank the LEI or
+#: ISIN its index gives: PARFUMS JACQUES BOGART's one prints another Bogart
+#: company's SIREN on page 31.
+OVERRULE_FILES = 3
 #: Names (core) DILA gives to the filings of several companies: HSBC Holdings
 #: and HSBC France; the Crédit Mutuel's federal bank, alliance and caisses.
 SEVERAL = frozenset({"hsbc", "credit mutuel"})
@@ -80,6 +94,20 @@ _READ = """
 SELECT u.issuer, count(DISTINCT r.file)
 FROM infofin.doc_read r JOIN infofin.unit u ON u.file = r.file
 WHERE u.issuer IS NOT NULL AND r.status = 'read' GROUP BY u.issuer
+"""
+
+#: The LEIs DILA's units give, and which issuers give each.
+_GIVEN = """
+SELECT lei, array_agg(DISTINCT issuer) FROM infofin.unit
+WHERE lei IS NOT NULL AND issuer IS NOT NULL GROUP BY lei
+"""
+
+#: The company of each LEI, with the numbers to look for in its documents.
+COMPANIES_BY_LEI = """
+UNWIND $leis AS lei
+MATCH (c:Company {lei: lei})
+RETURN lei, c.gmr_id AS gmr_id, c.registered_as AS registered_as, c.country AS country,
+       c.lei AS company_lei
 """
 
 BY_LEI = """
@@ -114,10 +142,83 @@ class Printed:
 
 @dataclass(frozen=True)
 class Named:
-    """The company an issuer's documents name, by which number."""
+    """The company an issuer's documents name, by which number, in how many."""
 
     gmr_id: str
     number: str
+    files: int = 0
+
+
+#: (kind, value) of a number as compared: spaces, dots and leading zeros
+#: aside, whatever its country (the graph holds CACIB's SIREN under the
+#: country of its London branch; AKKA prints its Belgian number with dots).
+Compared = tuple[str, str]
+
+
+def compared(kind: str, value: str) -> Compared:
+    """A number as compared with another."""
+    return kind, value.replace(" ", "").replace(".", "").lstrip("0")
+
+
+@dataclass(frozen=True)
+class Held:
+    """A company the graph holds, and the numbers its documents would print."""
+
+    gmr_id: str
+    numbers: frozenset[Compared] = frozenset()
+
+
+def company_of(row) -> Held:
+    """A company of a look-up's row (COMPANIES_BY_LEI, graph.COMPANIES_BY_ISIN)."""
+    numbers = set()
+    if row["company_lei"]:
+        numbers.add(compared("lei", row["company_lei"]))
+    if row["registered_as"]:
+        numbers.add(compared("register", row["registered_as"]))
+    return Held(row["gmr_id"], frozenset(numbers))
+
+
+@dataclass(frozen=True)
+class Documents:
+    """What the issuers' documents print, the company they name, and the
+    LEIs they overrule (``documents``)."""
+
+    named: dict[str, Named] = field(default_factory=dict)
+    printed: dict[str, frozenset[Compared]] = field(default_factory=dict)
+    overruled: dict[str, Named] = field(default_factory=dict)
+
+    def prints(self, issuer: str, company: Held) -> bool:
+        """Whether any of an issuer's documents prints a number of the company."""
+        return bool(company.numbers & self.printed.get(issuer, frozenset()))
+
+    def overrule(self, issuer: str | None, company: Held) -> Named | None:
+        """The company an issuer's documents name in place of this one: another,
+        in OVERRULE_FILES of them at least, while they never print this one's
+        numbers, and it has a register number."""
+        found = self.named.get(issuer) if issuer else None
+        if found is None or found.gmr_id == company.gmr_id or found.files < OVERRULE_FILES:
+            return None
+        if not any(kind == "register" for kind, _ in company.numbers):
+            return None
+        return None if self.prints(issuer, company) else found
+
+    def overruled_leis(self, given: dict[str, list[str]],
+                       companies: dict[str, Held]) -> dict[str, Named]:
+        """{lei: company} for the LEIs whose issuers' documents name one same
+        other company, none of them printing the LEI's own company's numbers."""
+        out = {}
+        for lei, who in given.items():
+            company = companies.get(lei)
+            if company is None or any(self.prints(issuer, company) for issuer in who):
+                continue
+            votes = {}
+            for issuer in who:
+                instead = self.overrule(issuer, company)
+                if instead:
+                    votes[instead.gmr_id] = instead
+            if len(votes) == 1:
+                out[lei] = next(iter(votes.values()))
+        return out
 
 
 def core(name: str) -> str:
@@ -228,7 +329,7 @@ def _choice(issuer: str, printed: dict[Number, Printed], read: int,
     fit = fits.pop(best)
     if any(other[0] == fit[0] and other[1] * CLEAR > fit[1] for other in fits.values()):
         return None
-    return Named(best, fit[2])
+    return Named(best, fit[2], fit[1])
 
 
 def _printed(conn: psycopg.Connection) -> dict[str, dict[Number, Printed]]:
@@ -243,8 +344,31 @@ def _printed(conn: psycopg.Connection) -> dict[str, dict[Number, Printed]]:
 
 def named(conn: psycopg.Connection, session) -> dict[str, Named]:
     """{issuer: company} for the issuers whose documents name theirs."""
+    return _named(_printed(conn), dict(conn.execute(_READ).fetchall()), session)
+
+
+def companies_by_lei(session, leis: list[str]) -> dict[str, Held]:
+    """{lei: its company} for the LEIs the graph holds."""
+    out = {}
+    for i in range(0, len(leis), _ASKED):
+        for row in session.run(COMPANIES_BY_LEI, leis=leis[i:i + _ASKED]):
+            out[row["lei"]] = company_of(row)
+    return out
+
+
+def documents(conn: psycopg.Connection, session) -> Documents:
+    """What every issuer's documents print and name, and the LEIs they overrule."""
     printed = _printed(conn)
-    read = dict(conn.execute(_READ).fetchall())
+    found = Documents(_named(printed, dict(conn.execute(_READ).fetchall()), session),
+                      {issuer: frozenset(compared(kind, value) for kind, _, value in numbers)
+                       for issuer, numbers in printed.items()})
+    given = dict(conn.execute(_GIVEN).fetchall())
+    return replace(found, overruled=found.overruled_leis(
+        given, companies_by_lei(session, sorted(given))))
+
+
+def _named(printed: dict[str, dict[Number, Printed]], read: dict[str, int],
+           session) -> dict[str, Named]:
     printers: dict[Number, set[str]] = defaultdict(set)
     for issuer, numbers in printed.items():
         for number in numbers:
