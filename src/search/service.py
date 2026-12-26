@@ -145,9 +145,12 @@ def _groups(scored: list[Scored]) -> list[list[Scored]]:
 
 def _as_one(group: list[Scored]) -> Scored:
     """The result an entity's hits make: the best one's score and match, on
-    the public body's card if there is one."""
+    the public body's card if there is one, and never on a lobbying register
+    entry's when the organisation that filed it is there: the entry is one of
+    the things its company's page shows."""
     top = max(group, key=lambda s: s.score)
-    shown = min(group, key=lambda s: (s.hit.type != "authority", -s.score, s.hit.key))
+    shown = min(group, key=lambda s: (s.hit.type != "authority", s.hit.type == "eu_lobbying",
+                                      -s.score, s.hit.key))
     for other in group:
         for lang, title in other.hit.titles.items():
             shown.hit.titles.setdefault(lang, title)

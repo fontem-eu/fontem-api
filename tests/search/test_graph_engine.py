@@ -225,3 +225,14 @@ def test_speeches_and_votes_are_not_results_of_their_own():
     asked = candidates_query(BY_TYPE["speech"], Filters())
     assert "RETURN n.debate_id AS id" in asked
     assert "AS found" in asked
+
+
+def test_a_lobbying_entry_stands_for_the_records_it_is_filed_under_too():
+    """Its record is joined to the company it is (the consolidator's lobbying lane), so the
+    entry groups with the company's hit (service.merge) instead of beside it."""
+    assert "FILED_BY" in candidates_query(BY_TYPE["eu_lobbying"], Filters())
+    row = {"id": "763743132433-49", "importance": 1.0, "country": "USA", "nuts": None,
+           "date": None, "node": {"detail_name": "Jane Street Group", "filed_by": ["rec"]}}
+    found = GraphEngine(_Neo4j(lambda *_: [row])).search(lucene_terms("jane street"),
+                                                         ["eu_lobbying"], Filters())
+    assert found.hits[0].members == {"eu_lobbying:763743132433-49", "company:rec"}
