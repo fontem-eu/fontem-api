@@ -2,22 +2,30 @@
 EU Transparency Register → event log
 ======================================
 Downloads the daily XML dump from the EU Transparency Register
-and emits two kinds of events per registered lobbyist:
+and emits, per registered organisation:
 
-  1. ``UpsertDisclosure`` — system='eu-lobbying', disclosure_id=tr_id.
-     The Lobbyist itself is the registrant (no parent Company), so
-     ``company_gmr_id`` is omitted (relaxed schema). All Lobbyist
-     fields ride in ``details``.
-  2. ``UpsertRelationship`` — for each confident Lobbyist→Company
-     match returned by the resolver, a 'represents' edge from the
-     Disclosure IRI to the Company IRI.
+  1. ``UpsertCompany`` — the registrant's own record: a :Company keyed by
+     its register id (``registrant_id``), with the name it registered
+     under, its head office's country, town and postcode, and its name in
+     Latin letters as an alias. The register gives no official number
+     (no LEI, VAT or company number), so nothing here decides which
+     company in the graph the registrant is: fontem-consolidator's
+     lobbying lane links the record to that company (SAME_AS), which can
+     be taken back, or leaves it alone (the owner's rule, 2026-12-14:
+     loaders attach only on an official number).
+  2. ``UpsertDisclosure`` — system='eu-lobbying', disclosure_id=tr_id,
+     filed under the registrant's record (``company_gmr_id``: the sink's
+     FILED_BY edge, one per entry). All register fields ride in
+     ``details``.
 
-Lobbyist→Company resolution stays the way it was: one POST to the
-gmr-consolidator ``/resolve`` endpoint per lobbyist (name +
-ISO-3 country). Tier-1/2/3 confident matches emit a relationship
-event; ambiguous and Tier-4 fuzzy results are skipped — there's
-no value in flooding the graph with 50-70%-false-positive edges
-the way the previously-deleted in-cypher matcher did.
+A self-employed individual is a person: no record, no FILED_BY; the entry
+stands alone (people are not identified, owner 2026-12-25).
+
+Until 2026-12 the loader asked the consolidator's /resolve for a company
+of the registrant's name and country and filed the entry under it: 4,450
+entries, a quarter of them under a duplicate name-only record rather than
+the registered company, and 15,140 registrants with no record any rule
+could link.
 
 GDPR note: the Transparency Register includes named individual
 representatives. Their data is republished here on the same lawful
@@ -61,9 +69,10 @@ import pycountry
 from fontem_event_schemas import builders
 from fontem_events import EventLog
 
-from src.etl._hooks import resolve_entity
 from src.etl._http import HTTP_HEADERS
 from src.etl.data_description import DataDescription
+
+from . import gmr_id
 
 DESCRIPTION = DataDescription(
     producer="load_eu_lobbying",
@@ -72,6 +81,7 @@ DESCRIPTION = DataDescription(
     summary="Organisations registered to lobby the EU institutions, with declared spend.",
     entities=(
         "Lobbyist",
+        "Company",
     ),
     coverage=(
         "Self-declared entries in the EU Transparency Register. Registration is not fully "
@@ -349,7 +359,24 @@ _NAMED_LISTS = ("contributor_names", "client_names", "client_names_current",
                 "intermediary_names", "intermediary_names_current")
 
 
-def _details(ent: dict, match: tuple[str, str, float] | None) -> dict[str, object]:
+#: The source of the registrants' records, for their ids.
+DATASET = "eu-lobbying"
+#: The prefix of the graph's entity IRIs: identifiers, never fetched.
+IRI = "http://data.fontem.eu/id/"  # NOSONAR
+
+
+def registrant_id(tr_id: str) -> str:
+    """The gmr_id of a registrant's own record (fontem-consolidator's lobbying
+    lane computes the same: src/consolidator/lobbying/graph.py record_id)."""
+    return gmr_id.from_ftm(DATASET, f"registrant:{tr_id}")
+
+
+def is_person(ent: dict) -> bool:
+    """A self-employed individual: a person, who gets no record."""
+    return _INDIVIDUAL in (ent.get("category") or "").lower()
+
+
+def _details(ent: dict) -> dict[str, object]:
     """What the disclosure carries: every stated value (0 and False are
     stated values), every non-empty list."""
     details: dict[str, object] = {
@@ -357,35 +384,36 @@ def _details(ent: dict, match: tuple[str, str, float] | None) -> dict[str, objec
         if k != "tr_id" and v is not None and v != "" and v != []
     }
     details["active"] = True
-    if match is not None:
-        details["registrant_match_tier"] = match[1]
-        details["registrant_match_confidence"] = float(match[2])
     return details
 
 
-def emit_lobbyist_disclosures(
-    log: EventLog, entities: list[dict],
-    matches: dict[str, tuple[str, str, float]] | None = None,
-) -> int:
-    """Emit one UpsertDisclosure per lobbyist.
+def registrant_company(ent: dict) -> dict:
+    """The UpsertCompany payload of a registrant's own record."""
+    latin = ent.get("name_latin")
+    aliases = [latin] if latin and latin != ent["name"] else []
+    return builders.upsert_company(
+        gmr_id=registrant_id(ent["tr_id"]), name=ent["name"][:300],
+        country=ent.get("country_iso"), postal_code=ent.get("postcode"),
+        identity={"city": ent.get("city"), "aliases": aliases})
 
-    When the registrant resolves to a known Company (``matches[tr_id]``),
-    set the disclosure's ``company_gmr_id`` so the sink materialises a
-    ``FILED_BY`` edge from the disclosure's own upsert. That edge is built
-    with the disclosure's full composite key, so unlike a typed REPRESENTS
-    relationship (which can't address a composite-keyed :Disclosure and so
-    100%-dropped at the sink) it actually attaches.
+
+def emit_lobbyist_disclosures(log: EventLog, entities: list[dict]) -> dict[str, int]:
+    """Emit each registrant's record (persons aside), then its entry filed under it.
 
     The disclosure's ``url`` is its page on the register; the
     organisation's own site is ``details.website``.
     """
-    matches = matches or {}
-    emitted = 0
-    todo = [e for e in entities if e.get("tr_id")]
+    counts = {"disclosures": 0, "records": 0}
+    todo = [e for e in entities if e.get("tr_id") and e.get("name")]
     for start in range(0, len(todo), EMIT_CHUNK):
         with log.batch(uuid.uuid4(), producer="load_eu_lobbying") as emit:
             for ent in todo[start:start + EMIT_CHUNK]:
-                match = matches.get(ent["tr_id"])
+                record = None
+                if not is_person(ent):
+                    record = registrant_id(ent["tr_id"])
+                    emit.upsert("UpsertCompany", iri=f"{IRI}Company/{record}",
+                                domain="company", payload=registrant_company(ent))
+                    counts["records"] += 1
                 emit.upsert(
                     "UpsertDisclosure",
                     iri=_disclosure_iri(ent["tr_id"]),
@@ -393,58 +421,15 @@ def emit_lobbyist_disclosures(
                     payload=builders.upsert_disclosure(
                         system="eu-lobbying",
                         disclosure_id=ent["tr_id"],
-                        company_gmr_id=match[0] if match is not None else None,
+                        company_gmr_id=record,
                         disclosure_type="lobbyist-registration",
                         title=ent["name"][:200] or None,
                         url=REGISTER_PAGE.format(tr_id=ent["tr_id"]),
-                        details=_details(ent, match),
+                        details=_details(ent),
                     ),
                 )
-                emitted += 1
-    return emitted
-
-
-def resolve_lobbyist_companies(
-    entities: list[dict],
-) -> tuple[dict[str, tuple[str, str, float]], dict]:
-    """Resolve each lobbyist's registrant identity via the consolidator
-    /resolve endpoint (name + ISO-3 country).
-
-    Returns ``(matches, summary)`` where ``matches`` maps ``tr_id`` to
-    ``(gmr_id, tier, confidence)`` for confident matches only. The caller
-    sets that gmr_id as the disclosure's ``company_gmr_id`` to get a
-    working FILED_BY edge. Ambiguous / no_match registrants are left as
-    the standalone :Disclosure (which already *is* the lobbyist) — minting
-    a duplicate Company for them would just clone that identity with no
-    other source to cross-link to.
-    """
-    matches: dict[str, tuple[str, str, float]] = {}
-    confident = 0
-    ambiguous = 0
-    no_match = 0
-    for ent in entities:
-        if not ent.get("tr_id") or not ent.get("name"):
-            continue
-        res = resolve_entity(
-            entity_type="Company",
-            name=ent["name"],
-            country=ent.get("country_iso") or ent.get("country") or "",
-        )
-        if res is None:
-            continue
-        if res.hint == "matched" and res.match is not None:
-            matches[ent["tr_id"]] = (
-                res.match.gmr_id, res.match.tier, res.match.confidence,
-            )
-            confident += 1
-        elif res.hint == "ambiguous":
-            ambiguous += 1
-        else:
-            no_match += 1
-
-    return matches, {
-        "confident": confident, "ambiguous": ambiguous, "no_match": no_match,
-    }
+                counts["disclosures"] += 1
+    return counts
 
 
 def _prior_disclosure_ids(dsn: str | None) -> set[str]:
@@ -547,21 +532,15 @@ def write_artifact(xml_bytes: bytes, data_dir: str) -> str:
 
 
 def load_eu_lobbying(log: EventLog, xml_bytes: bytes) -> dict:
-    """Emit the register: one UpsertDisclosure per registrant, linked to a
-    company where the resolver is confident, and a tombstone for each one
-    that has left it."""
+    """Emit the register: each registrant's record and its entry filed under it,
+    and a tombstone for each one that has left it."""
     info, entities = parse_register(xml_bytes)
     logger.info("Export date: %s; %d registrants parsed (%s announced)",
                 info["export_date"], len(entities), info["registrants"])
 
-    matches, rep_summary = resolve_lobbyist_companies(entities)
-    emitted = emit_lobbyist_disclosures(log, entities, matches)
-    logger.info(
-        "Emitted %d UpsertDisclosure events (%d FILED_BY a resolved company); "
-        "resolver: %d confident, %d ambiguous, %d no_match",
-        emitted, len(matches), rep_summary["confident"],
-        rep_summary["ambiguous"], rep_summary["no_match"],
-    )
+    counts = emit_lobbyist_disclosures(log, entities)
+    logger.info("Emitted %d UpsertDisclosure events and %d registrant records",
+                counts["disclosures"], counts["records"])
 
     # Deregistration: anything we emitted before but that's absent from
     # today's register has dropped off — tombstone it (keep history,
@@ -576,10 +555,8 @@ def load_eu_lobbying(log: EventLog, xml_bytes: bytes) -> dict:
             "Tombstoned %d deregistered lobbyists (names redacted, history kept)",
             deregistered,
         )
-    return {
-        "emitted": emitted, "represents": rep_summary,
-        "deregistered": deregistered,
-    }
+    return {"emitted": counts["disclosures"], "records": counts["records"],
+            "deregistered": deregistered}
 
 
 def main(argv=None) -> None:

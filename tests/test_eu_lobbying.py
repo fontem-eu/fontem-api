@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import gzip
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,15 +18,19 @@ from src.etl import load_eu_lobbying
 REGISTER = (Path(__file__).parent / "fixtures" / "eu_lobbying" / "register.xml").read_bytes()
 
 
-def _publish(xml: bytes = REGISTER) -> dict[str, dict]:
-    """Run the loader on ``xml``; the UpsertDisclosure payloads by registrant."""
+def _events(xml: bytes = REGISTER) -> list:
+    """Run the loader on ``xml``; every upsert it emits, in order."""
     log, emit = MagicMock(), MagicMock()
     log.batch.return_value.__enter__ = MagicMock(return_value=emit)
     log.batch.return_value.__exit__ = MagicMock(return_value=False)
-    with patch.object(load_eu_lobbying, "resolve_entity", return_value=None):
-        load_eu_lobbying.load_eu_lobbying(log, xml)
+    load_eu_lobbying.load_eu_lobbying(log, xml)
+    return emit.upsert.call_args_list
+
+
+def _publish(xml: bytes = REGISTER) -> dict[str, dict]:
+    """The UpsertDisclosure payloads by registrant."""
     return {c.kwargs["payload"]["disclosure_id"]: c.kwargs["payload"]
-            for c in emit.upsert.call_args_list}
+            for c in _events(xml) if c.args[0] == "UpsertDisclosure"}
 
 
 @pytest.fixture(name="published", scope="module")
@@ -38,6 +42,21 @@ def test_every_registrant_in_the_file_is_published(published):
     assert set(published) == {"763743132433-49", "9218245390-27", "32689998126-75",
                               "111222333444-55"}
     assert all(p["system"] == "eu-lobbying" for p in published.values())
+
+
+def test_each_organisation_is_filed_under_its_own_record_and_the_person_under_none():
+    events = _events()
+    records = {c.kwargs["payload"]["gmr_id"]: c.kwargs["payload"]
+               for c in events if c.args[0] == "UpsertCompany"}
+    filed = {c.kwargs["payload"]["disclosure_id"]: c.kwargs["payload"].get("company_gmr_id")
+             for c in events if c.args[0] == "UpsertDisclosure"}
+    assert filed["111222333444-55"] is None          # the self-employed individual
+    organisations = {k: v for k, v in filed.items() if k != "111222333444-55"}
+    assert set(organisations.values()) == set(records)
+    for tr_id, record in organisations.items():
+        assert record == load_eu_lobbying.registrant_id(tr_id)
+    company = records[load_eu_lobbying.registrant_id("763743132433-49")]
+    assert (company["country"], company["city"]) == ("USA", "New York")
 
 
 def test_a_registrants_link_opens_its_register_entry_not_its_website(published):

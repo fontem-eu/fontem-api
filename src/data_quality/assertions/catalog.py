@@ -1815,6 +1815,28 @@ ASSERTIONS: list[Assertion] = [
         "company_gmr_id must materialise an edge.",
     ),
     Assertion(
+        "values.lobbying_one_filer", VALUES,
+        "A lobbying entry is filed under one record", WARN, "cypher",
+        "MATCH (d:Disclosure {system:'eu-lobbying'}) WHERE COUNT { (d)-[:FILED_BY]->() } > 1 "
+        "RETURN count(*) AS violations",
+        zero_violations("lobbying entries filed under two records"),
+        "Since 2026-12 each registrant's entry is filed under its own record (fontem-api "
+        "load_eu_lobbying) and the sink keeps one FILED_BY per entry: a second one is a "
+        "name match left over from the old loader, or a sink that adds instead of moving. "
+        "A warning until every environment has replayed the register with records.",
+    ),
+    Assertion(
+        "values.lobbying_organisation_has_record", VALUES,
+        "Every registered organisation's entry is filed under its record", WARN, "cypher",
+        "MATCH (d:Disclosure {system:'eu-lobbying'}) "
+        "WHERE coalesce(d.detail_active, true) AND d.detail_category <> 'Self-employed individuals' "
+        "AND NOT (d)-[:FILED_BY]->(:Company) "
+        "RETURN count(*) AS violations",
+        zero_violations("organisations' entries with no record"),
+        "An entry with no record is one no consolidator rule can link to the company it is: "
+        "the 15,140 registrants of 2026-12-26 that showed as lobbyists beside their companies.",
+    ),
+    Assertion(
         "refs.disclosure_company_resolves", REFS,
         "Disclosure.company_gmr_id resolves to a real Company", BLOCK, "cypher",
         "MATCH (d:Disclosure) WHERE d.company_gmr_id IS NOT NULL "

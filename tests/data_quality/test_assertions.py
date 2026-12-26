@@ -154,6 +154,10 @@ def test_values_block_except_documented_warn():
         # An edge left behind when what names a filing's company changes; the
         # sink takes none away. A few to remove by hand, not a release stopper.
         "values.infofin_one_filer",
+        # The register's entries moved under their registrants' own records
+        # (2026-12): each environment holds old name matches until it has
+        # replayed the register once. Raise to BLOCK when all are at zero.
+        "values.lobbying_one_filer", "values.lobbying_organisation_has_record",
     }
 
 

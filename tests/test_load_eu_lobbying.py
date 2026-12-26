@@ -3,21 +3,20 @@
 We observed 16,161 REPRESENTS edges in production with the country
 guard fully disabled (every Lobbyist had country_iso=NULL, the
 cypher short-circuited the OR-chain to TRUE on every match). All
-~10,000 wrong claims were deleted from the live graph. The loader
-now delegates Lobbyist → Company linkage to gmr-consolidator's
-/resolve endpoint (single source of truth for entity matching).
+~10,000 wrong claims were deleted from the live graph. Since 2026-12
+the loader matches nothing: each registrant gets its own record and
+fontem-consolidator's lobbying lane links that record to a company.
 
-Post event-log migration this test file pins:
-  - the in-cypher fuzzy matcher must NOT come back
+This test file pins:
+  - the in-cypher fuzzy matcher must NOT come back, nor a name lookup
   - the loader emits NO direct Cypher (no MERGE_LOBBYIST etc.)
-  - REPRESENTS becomes UpsertRelationship events; only confident
-    /resolve matches yield events; ambiguous / no_match are skipped
+  - each organisation gets a record its entry is filed under; a
+    self-employed individual gets none
   - the parser still populates country_iso on every Lobbyist
-    (so the resolver call gets a workable country)
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -27,7 +26,7 @@ from src.etl.load_eu_lobbying import (
     country_alpha3,
     emit_deregistrations,
     emit_lobbyist_disclosures,
-    resolve_lobbyist_companies,
+    registrant_id,
 )
 
 
@@ -54,6 +53,7 @@ def test_no_inline_match_company_cypher():
     assert "MERGE_LOBBYIST" not in src
     assert "MERGE_REPRESENTS" not in src
     assert "MERGE_INTERESTS" not in src
+    assert "resolve_entity" not in src     # no name lookup: the lane links records
 
 
 # ── country normalization ───────────────────────────────────
@@ -119,14 +119,15 @@ def test_an_unknown_country_has_no_code_and_keeps_its_name():
 
 # ── disclosure emit ─────────────────────────────────────────
 
-def test_emit_disclosure_omits_company_gmr_id():
-    """The Lobbyist registers itself; the Disclosure has no parent
-    Company. Schema relaxation in gmr-event-schemas allows this."""
+def test_an_organisations_entry_is_filed_under_its_own_record():
+    """The register gives no official number, so the entry is filed under the
+    registrant's own record, keyed by its register id; the consolidator links
+    that record to a company, the loader never does."""
     log, emit = _mock_log()
     entities = [{
-        "tr_id": "111-22", "name": "Foo Lobby",
-        "country": "FRANCE", "country_iso": "FRA",
-        "city": "Paris", "category": "Companies",
+        "tr_id": "111-22", "name": "Foo Lobby", "name_latin": None,
+        "country": "FRANCE", "country_iso": "FRA", "postcode": "75008",
+        "city": "Paris", "category": "Companies & groups",
         "entity_form": "SA", "website": "https://foo",
         "goals": "g", "ep_passes": 2, "members_fte": 1.0,
         "cost_min": 0, "cost_max": 50000,
@@ -134,14 +135,49 @@ def test_emit_disclosure_omits_company_gmr_id():
         "acronym": "FL",
         "interests": ["topic1"],
     }]
-    n = emit_lobbyist_disclosures(log, entities)
-    assert n == 1
-    payload = emit.upsert.call_args.kwargs["payload"]
+    counts = emit_lobbyist_disclosures(log, entities)
+    assert counts == {"disclosures": 1, "records": 1}
+    (company, disclosure) = emit.upsert.call_args_list
+    assert company.args[0] == "UpsertCompany"
+    record = company.kwargs["payload"]
+    assert record == {"gmr_id": registrant_id("111-22"), "name": "Foo Lobby",
+                      "country": "FRA", "postal_code": "75008", "city": "Paris"}
+    assert company.kwargs["iri"] == f"http://data.fontem.eu/id/Company/{record['gmr_id']}"
+    payload = disclosure.kwargs["payload"]
+    assert disclosure.args[0] == "UpsertDisclosure"
     assert payload["system"] == "eu-lobbying"
     assert payload["disclosure_id"] == "111-22"
-    assert "company_gmr_id" not in payload
+    assert payload["company_gmr_id"] == record["gmr_id"]
     assert payload["details"]["country_iso"] == "FRA"
     assert payload["details"]["interests"] == ["topic1"]
+    assert not any(k.startswith("registrant_match") for k in payload["details"])
+
+
+def test_a_registrants_record_id_is_its_register_ids_and_stable():
+    """fontem-consolidator computes the same id to find the records it links."""
+    assert registrant_id("763743132433-49") == "84ee98a1-87b9-58f5-b993-9c133101553e"
+    assert registrant_id("763743132433-49") != registrant_id("9218245390-27")
+
+
+def test_a_name_in_latin_letters_is_the_records_alias():
+    log, emit = _mock_log()
+    emit_lobbyist_disclosures(log, [{"tr_id": "5", "name": "Ελληνική Ένωση",
+                                     "name_latin": "Elliniki Enosi", "country_iso": "GRC",
+                                     "category": "Non-governmental organisations"}])
+    record = emit.upsert.call_args_list[0].kwargs["payload"]
+    assert record["aliases"] == ["Elliniki Enosi"]
+
+
+def test_a_self_employed_individual_gets_no_record():
+    """People are not identified (owner, 2026-12-25): the entry stands alone."""
+    log, emit = _mock_log()
+    counts = emit_lobbyist_disclosures(log, [{
+        "tr_id": "7", "name": "Jane Doe", "country_iso": "BEL",
+        "category": "Self-employed individuals"}])
+    assert counts == {"disclosures": 1, "records": 0}
+    (only,) = emit.upsert.call_args_list
+    assert only.args[0] == "UpsertDisclosure"
+    assert "company_gmr_id" not in only.kwargs["payload"]
 
 
 def test_emit_disclosure_leaves_out_what_is_not_stated_and_keeps_zeros():
@@ -161,60 +197,6 @@ def test_emit_disclosure_leaves_out_what_is_not_stated_and_keeps_zeros():
         assert absent not in details
 
 
-# ── relationship emit ───────────────────────────────────────
-
-def test_confident_match_sets_company_gmr_id_for_filed_by():
-    """The /resolve hook returns matched/ambiguous/no_match. A confident
-    match becomes the disclosure's company_gmr_id (→ working FILED_BY
-    edge); ambiguous / no_match leave the disclosure standalone."""
-    entities = [
-        {"tr_id": "A", "name": "MatchedCo", "country_iso": "DEU",
-         "country": "GERMANY"},
-        {"tr_id": "B", "name": "AmbiguousCo", "country_iso": "FRA",
-         "country": "FRANCE"},
-        {"tr_id": "C", "name": "NoMatchCo", "country_iso": "ESP",
-         "country": "SPAIN"},
-    ]
-
-    def fake_resolve(*, entity_type, name, country):  # pylint: disable=unused-argument
-        if name == "MatchedCo":
-            res = MagicMock()
-            res.hint = "matched"
-            res.match.gmr_id = "00040372-dad6-5d34-882c-8b8624b4e734"
-            res.match.tier = "name_country"
-            res.match.confidence = 0.92
-            return res
-        res = MagicMock()
-        res.hint = "ambiguous" if name == "AmbiguousCo" else "no_match"
-        res.match = None
-        return res
-
-    with patch.object(load_eu_lobbying, "resolve_entity", side_effect=fake_resolve):
-        matches, summary = resolve_lobbyist_companies(entities)
-    assert summary == {"confident": 1, "ambiguous": 1, "no_match": 1}
-    assert matches == {"A": ("00040372-dad6-5d34-882c-8b8624b4e734",
-                             "name_country", 0.92)}
-
-    # The matched disclosure carries company_gmr_id (the sink turns that
-    # into Disclosure-[:FILED_BY]->Company); the others don't.
-    log, emit = _mock_log()
-    emit_lobbyist_disclosures(log, entities, matches)
-    by_id = {c.kwargs["payload"]["disclosure_id"]: c.kwargs["payload"]
-             for c in emit.upsert.call_args_list}
-    assert by_id["A"]["company_gmr_id"] == "00040372-dad6-5d34-882c-8b8624b4e734"
-    assert by_id["A"]["details"]["registrant_match_tier"] == "name_country"
-    assert "company_gmr_id" not in by_id["B"]
-    assert "company_gmr_id" not in by_id["C"]
-
-
-def test_no_matches_when_resolver_unavailable():
-    entities = [{"tr_id": "A", "name": "X", "country_iso": "FR", "country": "F"}]
-    with patch.object(load_eu_lobbying, "resolve_entity", return_value=None):
-        matches, summary = resolve_lobbyist_companies(entities)
-    assert not matches
-    assert summary == {"confident": 0, "ambiguous": 0, "no_match": 0}
-
-
 def test_main_accepts_argv(monkeypatch):
     """Regression: previously `def main()` rejected the argv positional
     that `_run_wrapper` always passes, so the cronjob path failed with
@@ -230,7 +212,7 @@ def test_main_accepts_argv(monkeypatch):
     monkeypatch.setattr(load_eu_lobbying, "write_artifact", lambda _xml, _dir: "/tmp/x")
     monkeypatch.setattr(
         load_eu_lobbying, "load_eu_lobbying",
-        lambda _log, _xml: {"emitted": 0, "represents": {"confident": 0}},
+        lambda _log, _xml: {"emitted": 0, "records": 0},
     )
     load_eu_lobbying.main([])
 
