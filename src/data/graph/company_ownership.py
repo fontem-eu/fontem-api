@@ -153,9 +153,9 @@ def report_url(file: str | None, page: int | None) -> str | None:
 def _with_history(row: dict[str, Any]) -> dict[str, Any]:
     """An owners' table stake (info-financière) with every dated stake the reports give,
     each linked to its page; ``file``/``page`` become the latest one's ``url``."""
-    stake = row.get("stake")
-    if not stake:
+    if not row.get("stake"):
         return row
+    stake = dict(row["stake"])
     raw, file, page = stake.pop("stakes", None), stake.pop("file", None), stake.pop("page", None)
     if file:
         stake["url"] = report_url(file, page)
@@ -169,7 +169,7 @@ def _with_history(row: dict[str, Any]) -> dict[str, Any]:
                                       "pct_votes")},
              "url": report_url(d.get("file"), d.get("page"))}
             for d in reversed(dated)]
-    return row
+    return {**row, "stake": stake}
 
 
 def _listed(session, query: str, ids: list[str], limit: int) -> dict[str, Any]:
@@ -178,7 +178,7 @@ def _listed(session, query: str, ids: list[str], limit: int) -> dict[str, Any]:
 
 
 def _stakes(listed: dict[str, Any]) -> dict[str, Any]:
-    return {**listed, "items": [_with_history(dict(r)) for r in listed["items"]]}
+    return {**listed, "items": [_with_history(r) for r in listed["items"]]}
 
 
 def company_ownership(session, gmr_id: str) -> dict[str, Any] | None:
