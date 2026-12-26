@@ -1553,6 +1553,21 @@ ASSERTIONS: list[Assertion] = [
         "fewer holding means columns are given to the wrong date or field.",
     ),
     Assertion(
+        "stats.infofin_holders_say_who_they_are", STATS,
+        "The owners' tables say whether each holder is a person, a family or a company", WARN,
+        "stats",
+        _stats_guarded(_INFOFIN_SHAREHOLDER, ("covered", "total"),
+                       "SELECT count(*) FILTER (WHERE h.party IS NOT NULL) AS covered, "
+                       "count(*) AS total FROM infofin.shareholder h "
+                       "JOIN infofin.doc_facts f ON f.file = h.file AND f.kind = 'shareholder' "
+                       "AND f.version >= 2 WHERE h.kind = 'holder'"),
+        min_coverage(0.6, "named holders a person, a family or a company"),
+        "info-financiere-parser 0.4 tells a holder by the words of its name (a title or a "
+        "given name, \"famille\", a legal form or a word of the trade); of the 5,316 holder "
+        "rows of 2026-12-25, 73% showed one. Persons and families never go to the graph, so far "
+        "fewer means the reader or its list of given names broke.",
+    ),
+    Assertion(
         "stats.infofin_annual_reports_with_owners", STATS,
         "Annual reports since 2015 give an owners' table", WARN, "stats",
         _stats_guarded(_INFOFIN_SHAREHOLDER, ("covered", "total"),
