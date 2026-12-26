@@ -71,6 +71,22 @@ def test_a_public_body_stands_for_a_group_that_has_one():
     assert [(s.hit.type, s.score) for s in merged] == [("authority", firm.score)]
 
 
+def test_a_lobbying_entry_and_the_company_it_is_filed_under_are_one_result_on_its_card():
+    """Companies showed as companies and again as lobbyists (owner, 2026-12-26)."""
+    entry = score("jane street", _hit("eu_lobbying", "763743132433-49", "Jane Street Group",
+                                      importance=9, members={"company:rec"}))
+    firm = score("jane street", _hit("company", "jsg", "JANE STREET GROUP, LLC",
+                                     members={"company:rec"}))
+    merged = merge([entry, firm])
+    assert [(s.hit.type, s.hit.id) for s in merged] == [("company", "jsg")]
+    assert merged[0].score == max(entry.score, firm.score)
+
+
+def test_an_entry_nobody_filed_stays_a_result_of_its_own():
+    entry = score("jane doe", _hit("eu_lobbying", "111-22", "Jane Doe"))
+    assert [s.hit.type for s in merge([entry])] == ["eu_lobbying"]
+
+
 def test_the_reader_sees_their_language_and_the_original():
     act = _hit("legislation", "32016R0679", "General Data Protection Regulation",
                titles={"pt": "Regulamento Geral sobre a Proteção de Dados"},

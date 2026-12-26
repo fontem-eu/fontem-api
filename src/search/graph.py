@@ -179,6 +179,13 @@ def _hit(kind: Kind, row: dict) -> Hit:
     )
 
 
+def _lobbyist(kind: Kind, row: dict) -> Hit:
+    """A register entry: one with the company records it is filed under."""
+    hit = _hit(kind, row)
+    hit.members |= {f"company:{g}" for g in row["node"].get("filed_by") or () if g}
+    return hit
+
+
 def _organisation(kind: Kind, row: dict) -> Hit:
     """A company or a public body, with every record it is joined to."""
     hit = _hit(kind, row)
@@ -422,11 +429,15 @@ KINDS: tuple[Kind, ...] = (
          importance="log(1 + coalesce(n.detail_total_budget, 0.0) / 1e6)",
          country_in="detail_country", nuts_in="detail_nuts_code", nuts="n.detail_nuts_code",
          shape=_hit),
+    # A registrant is its own record since 2026-12 (fontem-api load_eu_lobbying), and that
+    # record the consolidator's lobbying lane links to the company it is: the entry and the
+    # company are one result, on the company's card (service.merge).
     Kind("eu_lobbying", "Lobbyist", "disclosure_id", "search_lobbyist",
          ("detail_name", "detail_name_latin", "detail_acronym"), _in_languages("detail_goals"),
          importance=_links("n", ("FILED_BY", "HAS_WIKI"))
          + " + log(1 + coalesce(n.detail_ep_passes, 0))",
-         country_in="detail_country_iso", shape=_hit),
+         country_in="detail_country_iso",
+         extra=(("filed_by", "[(n)-[:FILED_BY]->(c:Company) | c.gmr_id]"),), shape=_lobbyist),
     Kind("petition", "Petition", "petition_id", "search_petition", _in_languages("title"),
          _in_languages("objectives"),
          importance="log(1 + coalesce(toInteger(n.total_supporters), 0) / 10000)",
