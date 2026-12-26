@@ -97,8 +97,11 @@ def _finances(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _profile(node: dict[str, Any], filed_for: list[dict],
-             lang: str | None = None) -> dict[str, Any]:
+def registrant_profile(node: dict[str, Any], filed_for: list[dict],
+                       lang: str | None = None) -> dict[str, Any]:
+    """A registrant as the register states it, its goals in ``lang`` where
+    translated; ``filed_for`` the entities that filed its declaration. The
+    company page's Lobbying section shows a part of it (company_lobbying)."""
     return {
         "disclosure_id": node.get("disclosure_id"),
         "name": node.get("detail_name"),
@@ -188,7 +191,7 @@ def lobbyist_detail(
             if e and e.get("name")
         ]
         wikidata_qid = linked_qid(session, "Lobbyist", disclosure_id)
-    profile = _profile(node, filed_for, safe_lang(lang))
+    profile = registrant_profile(node, filed_for, safe_lang(lang))
     # The Wikidata item this registrant is; facts at /wikidata/{qid}.
     profile["wikidata_qid"] = wikidata_qid
     return profile

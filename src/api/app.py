@@ -65,6 +65,7 @@ from src.api.routers.country_ownership import router as country_ownership_router
 from src.api.routers.company_ownership import router as company_ownership_router
 from src.api.routers.company_capital import router as company_capital_router
 from src.api.routers.company_facts import router as company_facts_router
+from src.api.routers.company_lobbying import router as company_lobbying_router
 from src.api.routers.entity_pages import router as entity_pages_router
 from src.api.routers.country_rrf import router as country_rrf_router
 from src.api.routers.country_indicators import router as country_indicators_router
@@ -214,6 +215,7 @@ app.include_router(company_ownership_router)
 app.include_router(entity_pages_router)
 app.include_router(company_capital_router)
 app.include_router(company_facts_router)
+app.include_router(company_lobbying_router)
 
 # Atlas API — mounted under /atlas as a self-contained module.
 # `attach_atlas_state` stashes per-source connection state on `app.state`
