@@ -95,7 +95,17 @@ CREATE TABLE IF NOT EXISTS infofin.type (
 COMMENT ON TABLE infofin.unit IS
     'Regulated information French listed companies filed with the AMF since 2008 '
     '(DILA info-financière, Licence Ouverte 2.0).';
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fontem_reader') THEN
+        GRANT USAGE ON SCHEMA infofin TO fontem_reader;
+        GRANT SELECT ON ALL TABLES IN SCHEMA infofin TO fontem_reader;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA infofin GRANT SELECT ON TABLES TO fontem_reader;
+    END IF;
+END $$;
 """
+#: The API reads the schema as fontem_reader (a company page's capital,
+#: src/data/company_capital.py), as it reads amf, esef and inpi: the tables and
+#: views there now, and those the loader's later steps create.
 
 COLUMNS = (
     "agent", "uin", "issuer", "lei", "isin", "ticker", "market", "country", "amf_code",

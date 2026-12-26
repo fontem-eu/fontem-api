@@ -211,3 +211,29 @@ def test_a_companys_counts_are_one_a_date_the_latest_filing_first(conn):
     rows = conn.execute("SELECT company, count_date::text, shares, file "
                         "FROM infofin.company_share_count").fetchall()
     assert rows == [(company, "2024-11-30", 10_500, "A/2.pdf")]
+
+
+@needs_db
+def test_the_api_reader_reads_every_table_and_view_of_the_schema():
+    """The API reads a company's capital as fontem_reader (src/data/company_capital.py):
+    the tables the loader's first step makes, and those later steps make."""
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        connection.execute("""DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fontem_reader') THEN
+                CREATE ROLE fontem_reader NOLOGIN;
+            END IF; END $$""")
+        connection.execute("DROP SCHEMA IF EXISTS infofin CASCADE")
+        index.ensure_schema(connection)
+        cache.ensure_schema(connection)
+        graph.ensure_schema(connection)
+        reading.ensure_schema(connection)
+        facts.ensure_schema(connection)
+        connection.execute("SET ROLE fontem_reader")
+        try:
+            for relation in ("infofin.unit", "infofin.emitted", "infofin.company_share_count",
+                             "infofin.company_shareholder", "infofin.buyback_trade",
+                             "infofin.buyback_flow", "infofin.buyback_programme",
+                             "infofin.buyback_position"):
+                assert connection.execute(f"SELECT count(*) FROM {relation}").fetchone() == (0,)
+        finally:
+            connection.execute("RESET ROLE")
