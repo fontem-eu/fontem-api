@@ -9,7 +9,7 @@ value across its SAME_AS records; src/data/graph/company_facts.py says how.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, HTTPException, Query
@@ -64,7 +64,7 @@ def facts_sources(found: dict[str, Any]) -> list[dict]:
         group="companies"),
 )
 @inject
-def company_facts_endpoint(gmr_id: str, lang: str | None = Query(None), *,
+def company_facts_endpoint(gmr_id: str, lang: Annotated[str | None, Query()] = None, *,
                            neo4j: FromDishka[Neo4jClient]) -> dict[str, Any]:
     """A company's identifiers, legal form, status, dates, activity, share capital,
     size, addresses, other names and notice profile: every distinct value across
