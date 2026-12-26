@@ -15,8 +15,10 @@ from datetime import date
 from pathlib import Path
 
 import psycopg
+import psycopg.rows
 import pytest
 
+from src.data.company_capital import company_capital
 from src.etl import load_info_financiere as job
 from src.infofin import cache, facts, graph, index, reading
 from tests.test_infofin_numbers import _Store
@@ -211,3 +213,69 @@ def test_a_companys_counts_are_one_a_date_the_latest_filing_first(conn):
     rows = conn.execute("SELECT company, count_date::text, shares, file "
                         "FROM infofin.company_share_count").fetchall()
     assert rows == [(company, "2024-11-30", 10_500, "A/2.pdf")]
+
+
+@needs_db
+def test_the_api_reader_reads_every_table_and_view_of_the_schema():
+    """The API reads a company's capital as fontem_reader (src/data/company_capital.py):
+    the tables the loader's first step makes, and those later steps make."""
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        connection.execute("""DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fontem_reader') THEN
+                CREATE ROLE fontem_reader NOLOGIN;
+            END IF; END $$""")
+        connection.execute("DROP SCHEMA IF EXISTS infofin CASCADE")
+        index.ensure_schema(connection)
+        cache.ensure_schema(connection)
+        graph.ensure_schema(connection)
+        reading.ensure_schema(connection)
+        facts.ensure_schema(connection)
+        connection.execute("SET ROLE fontem_reader")
+        try:
+            for relation in ("infofin.unit", "infofin.emitted", "infofin.company_share_count",
+                             "infofin.company_shareholder", "infofin.buyback_trade",
+                             "infofin.buyback_flow", "infofin.buyback_programme",
+                             "infofin.buyback_position"):
+                assert connection.execute(f"SELECT count(*) FROM {relation}").fetchone() == (0,)
+        finally:
+            connection.execute("RESET ROLE")
+
+
+class _Reader:
+    """The stats source the API passes company_capital, over the test store."""
+    configured = True
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def read_rows(self, sql, params):
+        with self.connection.cursor(row_factory=psycopg.rows.dict_row) as cur:
+            return cur.execute(sql, params).fetchall()
+
+
+@needs_db
+def test_a_dates_owners_table_is_one_filings_as_printed(conn):
+    """Two reports restate 2021, spelling its holders their own ways: the page shows
+    one of them, the one whose checks hold, not a mix of both."""
+    for uin, company in (("A/1.pdf", "co"), ("A/2.pdf", "co")):
+        conn.execute("INSERT INTO infofin.emitted (agent, uin, digest, company) "
+                     "VALUES ('A', %s, 'd', %s)", (uin, company))
+    conn.execute("UPDATE infofin.unit SET transmitted = '2023-04-01' WHERE file = 'A/2.pdf'")
+    for file, checks, rows in (
+            ("A/1.pdf", '{"sum": true, "pct": true}',
+             [("BOLD Business Opportunities for L'Oréal Development", "holder", 6.0),
+              ("Flottant", "public", 94.0)]),
+            ("A/2.pdf", '{"sum": false, "pct": true}',
+             [("BOLD Business Opportunities for L’Oréal Development", "holder", 5.91),
+              ("Public", "public", 80.0)])):
+        conn.execute("INSERT INTO infofin.shareholder_table (file, seq, table_date, page, checks, "
+                     "total_shares) VALUES (%s, 0, '2021-12-31', 7, %s, 1000)", (file, checks))
+        for row_no, (name, kind, pct) in enumerate(rows):
+            conn.execute("INSERT INTO infofin.shareholder (file, seq, row_no, name, kind, "
+                         "pct_capital, page) VALUES (%s, 0, %s, %s, %s, %s, 7)",
+                         (file, row_no, name, kind, pct))
+    tables = company_capital(_Reader(conn), ["co"])["owners_tables"]
+    assert [t["date"] for t in tables] == ["2021-12-31"]
+    assert [(r["name"], r["pct_capital"]) for r in tables[0]["rows"]] == [
+        ("Flottant", 94.0), ("BOLD Business Opportunities for L'Oréal Development", 6.0)]
+    assert tables[0]["url"].endswith("A/1.pdf#page=7")

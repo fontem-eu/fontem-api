@@ -63,7 +63,7 @@ class _Stats:
     def __init__(self, error=None, empty=False):
         self.error, self.calls = error, []
         self.answers = {} if empty else {
-            "company_share_count": [COUNT], "company_shareholder": HOLDERS,
+            "company_share_count": [COUNT], "shareholder_table": HOLDERS,
             "buyback_programme": [PROGRAMME], "buyback_position": [POSITION],
             "buyback_flow": FLOWS, "buyback_trade": [MONTH]}
 

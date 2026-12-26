@@ -7,7 +7,9 @@ fontem-api src/infofin with info-financiere-parser), for the company's records
   share_counts    shares and voting rights (gross, net) by date, from the monthly
                   notices (AMF general regulation 223-16), newest first
   owners_tables   the owners' tables of its annual reports, one a date, every row as
-                  printed: holders, groups and their members, the public, treasury
+                  printed by one filing (the one whose checks hold best, then the
+                  latest: two reports restating a year spell its holders their own
+                  ways): holders, groups and their members, the public, treasury
                   shares, employees; who a named row is (``party``: person, family,
                   company) as the parser tells it. Persons and families are names on
                   a page here, never links (the owner, 2026-12-25)
@@ -50,16 +52,25 @@ LIMIT %(limit)s
 """
 
 OWNERS_TABLES = """
-WITH dates AS (
-    SELECT DISTINCT as_of FROM infofin.company_shareholder WHERE company = ANY(%(gids)s)
-    ORDER BY as_of DESC LIMIT %(limit)s
-)
-SELECT DISTINCT ON (s.as_of, lower(s.name)) s.as_of, s.year_only, s.name, s.kind, s.party,
-       s.grp, s.shares, s.pct_capital, s.votes, s.pct_votes, s.votes_net, s.pct_votes_net,
-       s.consistent, s.checks, s.total_shares, s.file, s.page
-FROM infofin.company_shareholder s JOIN dates d USING (as_of)
-WHERE s.company = ANY(%(gids)s)
-ORDER BY s.as_of DESC, lower(s.name), s.transmitted DESC NULLS LAST
+WITH tables AS (
+    SELECT DISTINCT ON (coalesce(t.table_date, make_date(t.table_year, 12, 31)))
+           t.file, t.seq, coalesce(t.table_date, make_date(t.table_year, 12, 31)) AS as_of,
+           t.table_date IS NULL AS year_only, t.checks, t.total_shares
+    FROM infofin.shareholder_table t
+    JOIN infofin.unit u ON u.file = t.file
+    JOIN infofin.emitted e ON (e.agent, e.uin) = (u.agent, u.uin)
+    WHERE e.company = ANY(%(gids)s) AND (t.table_date IS NOT NULL OR t.table_year IS NOT NULL)
+    ORDER BY coalesce(t.table_date, make_date(t.table_year, 12, 31)) DESC,
+             (SELECT count(*) FROM jsonb_each(t.checks) c WHERE c.value = 'true') DESC,
+             u.transmitted DESC NULLS LAST, t.file, t.seq
+), latest AS (SELECT * FROM tables ORDER BY as_of DESC LIMIT %(limit)s)
+SELECT l.as_of, l.year_only, h.name, h.kind, h.party, h.grp, h.shares, h.pct_capital,
+       coalesce(h.votes_gross, h.votes) AS votes,
+       coalesce(h.pct_votes_gross, h.pct_votes) AS pct_votes, h.votes_net, h.pct_votes_net,
+       h.consistent, l.checks, l.total_shares, h.file, h.page
+FROM latest l JOIN infofin.shareholder h USING (file, seq)
+WHERE h.kind <> 'total'
+ORDER BY l.as_of DESC, h.row_no
 """
 
 PROGRAMMES = """
