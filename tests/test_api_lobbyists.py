@@ -216,7 +216,8 @@ def _get(node, path):
 def test_a_reader_gets_the_goals_and_their_summary_in_their_language():
     d = _get(BRAUER, "/lobbyists/9218245390-27?lang=fr")
     assert d["goals"] == "Représenter les intérêts de la brasserie allemande."
-    assert d["goals_original"].startswith("Die Interessen") and d["goals_lang"] == "de"
+    assert d["goals_original"].startswith("Die Interessen")
+    assert d["goals_lang"] == "de"
     assert d["goals_translated"] is True
     # No French summary yet: the one in the goals' own language stands in.
     assert d["goals_summary"] == "Vertritt die deutsche Brauwirtschaft."
@@ -226,7 +227,8 @@ def test_a_reader_gets_the_goals_and_their_summary_in_their_language():
 
 def test_a_reader_of_the_goals_own_language_gets_them_as_written():
     d = _get(BRAUER, "/lobbyists/9218245390-27?lang=de")
-    assert d["goals"] == BRAUER["detail_goals"] and d["goals_translated"] is False
+    assert d["goals"] == BRAUER["detail_goals"]
+    assert d["goals_translated"] is False
     assert _get(BRAUER, "/lobbyists/9218245390-27")["goals"] == BRAUER["detail_goals"]
 
 
@@ -234,7 +236,8 @@ def test_a_translation_of_goals_since_rewritten_is_not_shown():
     rewritten = {**BRAUER, "detail_goals": "Wir vertreten heute auch alkoholfreie Getränke."}
     d = _get(rewritten, "/lobbyists/9218245390-27?lang=en")
     assert d["goals"] == "Wir vertreten heute auch alkoholfreie Getränke."
-    assert d["goals_translated"] is False and d["goals_summary"] is None
+    assert d["goals_translated"] is False
+    assert d["goals_summary"] is None
 
 
 def test_an_unknown_language_is_ignored():
@@ -244,12 +247,14 @@ def test_an_unknown_language_is_ignored():
 
 def test_an_ngos_declared_finances_are_shown_as_declared():
     f = _get(BRAUER, "/lobbyists/9218245390-27")["finances"]
-    assert f["type"] == "ngo" and f["total_budget_eur"] == 1260031
+    assert f["type"] == "ngo"
+    assert f["total_budget_eur"] == 1260031
     assert f["funding_sources"] == ["Member's contributions", "EU funding"]
     assert f["contributors"] == [{"name": "Member breweries", "amount_eur": 820000},
                                  {"name": "Foundation Example", "amount_eur": 0}]
     assert f["grants"] == [{"source": "EU LIFE", "amount_eur": 82484}]
-    assert f["clients"] == [] and f["revenue"] is None
+    assert f["clients"] == []
+    assert f["revenue"] is None
 
 
 def test_carries_the_wikidata_item_slot():

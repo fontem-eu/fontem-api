@@ -53,7 +53,8 @@ def test_how_each_kind_of_task_ends(register):
     events, outcomes, _ = _run(register, ALPHA, BETA, GAMMA, DELTA, TRADER)
     assert outcomes == {ALPHA: "loaded", BETA: "loaded", GAMMA: "withheld", DELTA: "absent",
                         TRADER: "sole trader"}
-    assert "DISCRETE" not in str(events) and ID[GAMMA] not in str(events)
+    assert "DISCRETE" not in str(events)
+    assert ID[GAMMA] not in str(events)
     assert ID[TRADER] not in str(events)
 
 
@@ -61,7 +62,8 @@ def test_one_person_at_two_companies_is_one_person(register):
     events, _, _ = _run(register, ALPHA, BETA)
     people = {iri for kind, iri, _, _ in events if kind == "UpsertPerson"}
     directs = [p for kind, _, _, p in events if kind == "UpsertRelationship"]
-    assert len(people) == 1 and len(directs) == 2
+    assert len(people) == 1
+    assert len(directs) == 2
     assert {p["dst_iri"].rsplit("/")[-1] for p in directs} == {ID[ALPHA], ID[BETA]}
 
 
@@ -100,5 +102,7 @@ def test_which_companies_have_a_siren(payload, siren):
 
 
 def test_check_digits():
-    assert valid_siren("552081317") and valid_siren("775670417")
-    assert not valid_siren("552081318") and not valid_siren("000000000")
+    assert valid_siren("552081317")
+    assert valid_siren("775670417")
+    assert not valid_siren("552081318")
+    assert not valid_siren("000000000")

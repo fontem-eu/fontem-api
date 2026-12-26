@@ -92,7 +92,8 @@ def test_a_person_directs_a_company():
     assert link.payload["predicate"] == "directs"
     props = link.payload["properties"]
     assert props["role"] == "BOARD_MEMBER; EXECUTIVE_BOARD"
-    assert props["current"] is True and props["source_dataset"] == DS
+    assert props["current"] is True
+    assert props["source_dataset"] == DS
     assert link.payload["valid_from"] == "2016-01-21"
 
 
@@ -160,7 +161,8 @@ def test_the_first_run_emits_everything_it_minted(export):
     group = next(p for et, _, p in events
                  if et == "UpsertRelationship" and "/Company/existing-parent" in p["src_iri"])
     assert group["predicate"] == "owns"
-    assert summary["companies_new"] == 3 and summary["companies_matched"] == 1
+    assert summary["companies_new"] == 3
+    assert summary["companies_matched"] == 1
 
 
 def test_a_second_run_of_the_same_export_emits_nothing(export):
@@ -168,7 +170,8 @@ def test_a_second_run_of_the_same_export_emits_nothing(export):
     _run(export(RECORDS), state, Resolver())
     resolver = Resolver()
     summary, events = _run(export(RECORDS), state, resolver, force=True)
-    assert not events and not resolver.asked
+    assert not events
+    assert not resolver.asked
     assert summary["unchanged"] > 0
 
 
@@ -188,7 +191,8 @@ def test_a_loaded_version_is_not_read_again(export):
     state = MemoryState()
     _run(export(RECORDS), state, Resolver())
     summary, events = _run(export(RECORDS), state, Resolver())
-    assert summary == {"version": "v1", "unchanged_version": True} and not events
+    assert summary == {"version": "v1", "unchanged_version": True}
+    assert not events
 
 
 def test_a_slice_keeps_whole_links(export):
@@ -199,7 +203,8 @@ def test_a_slice_keeps_whole_links(export):
     ends = ({p["src_iri"].rsplit("/", 1)[1] for p in rels}
             | {p["dst_iri"].rsplit("/", 1)[1] for p in rels})
     nodes = {p["gmr_id"] for et, _, p in events if et in ("UpsertCompany", "UpsertPerson")}
-    assert rels and ends <= nodes | {"existing-parent"}
+    assert rels
+    assert ends <= nodes | {"existing-parent"}
     assert len(rels) < 4
 
 
@@ -236,10 +241,12 @@ def test_a_failed_commit_leaves_the_batch_unremembered(export):
     def failing():
         raise RuntimeError("commit failed")
 
+    path, resolver = export(RECORDS), Resolver()
     with pytest.raises(RuntimeError):
-        lv.load(export(RECORDS), "v1", state=state, resolve=Resolver(),
+        lv.load(path, "v1", state=state, resolve=resolver,
                 emit=lambda *_: None, checkpoint=failing)
-    assert not state.records and state.last_version(lv.DATASET) is None
+    assert not state.records
+    assert state.last_version(lv.DATASET) is None
 
 
 class _FakeLog:
@@ -327,7 +334,8 @@ def test_one_failed_resolve_is_retried_before_the_run_gives_up(monkeypatch):
     monkeypatch.setattr("src.etl.load_ftm.resolve_entity",
                         lambda **kw: flaky(kw))
     resolve = lv.consolidator_resolver(client=None)
-    assert resolve(SIA) is None and flaky.calls >= 2
+    assert resolve(SIA) is None
+    assert flaky.calls >= 2
 
 
 def test_a_resolver_that_keeps_failing_stops_the_run(monkeypatch):

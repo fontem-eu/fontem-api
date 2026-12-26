@@ -24,7 +24,8 @@ def test_selection_requires_a_discriminating_attribute():
     q = retract._FIND
     assert "postal_code" in q
     for prop in ("vat", "registered_as", "cik"):
-        assert f"a.{prop}" in q and f"b.{prop}" in q, f"{prop} not consulted"
+        assert f"a.{prop}" in q, f"{prop} not consulted"
+        assert f"b.{prop}" in q, f"{prop} not consulted"
     assert "legal_form" not in q, (
         "selecting on legal_form would re-introduce the very bug this "
         "cleanup exists to undo"
@@ -87,7 +88,8 @@ def test_reason_records_why_and_which_rule():
     payload = batch.upsert.call_args.kwargs["payload"]
     assert payload["retracted_method"] == "successor_lei_match"
     assert "legal_form" in payload["reason"]
-    assert "42015" in payload["reason"] and "56029" in payload["reason"]
+    assert "42015" in payload["reason"]
+    assert "56029" in payload["reason"]
     assert payload["a_iri"].endswith("/Company/a1")
     assert payload["b_iri"].endswith("/Company/b1")
 

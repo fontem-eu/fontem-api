@@ -74,7 +74,8 @@ def test_a_name_that_is_the_same_in_every_language_is_asked_for(monkeypatch):
                               request=httpx.Request("POST", "http://x"))
     monkeypatch.setattr(httpx, "post", post)
     item_labels("http://x", ["Q131889800"])
-    assert '"mul"' in asked[0] and '"pt"' in asked[0]
+    assert '"mul"' in asked[0]
+    assert '"pt"' in asked[0]
     assert "label_mul" in ITEMS.properties
 
 
@@ -119,8 +120,10 @@ def test_a_mirror_that_is_down_ends_the_run(monkeypatch):
 
     def read(*_):
         raise httpx.ConnectError("down")
+    driver = _Driver(list("123456789"))
+    kind = _kind(read)
     with pytest.raises(httpx.ConnectError):
-        copy_names(_Driver(list("123456789")), "x", _kind(read), 100, pause=0)
+        copy_names(driver, "x", kind, 100, pause=0)
 
 
 def test_the_two_kinds():

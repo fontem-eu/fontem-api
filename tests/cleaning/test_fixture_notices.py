@@ -23,7 +23,7 @@ class TestBeja646890:
     """A PRT award: bare NIFs and an integer EUR 24,474,133 for network
     switches (CPV 32420000)."""
 
-    @pytest.fixture()
+    @pytest.fixture
     def facts_(self):
         notice = _notice("646890-2026.xml")
         award = notice.awards[0]
@@ -66,7 +66,7 @@ class TestUdine184512:
     """A legacy TED_EXPORT notice whose <OFFICIALNAME> is the award
     decree, not a name."""
 
-    @pytest.fixture()
+    @pytest.fixture
     def facts_(self):
         notice = _notice("184512-2013.xml")
         award = notice.awards[0]
@@ -138,7 +138,7 @@ class TestComboiosDePortugal43688:
     """CP's 117-train award (EUR 746M): the tenderer organisation is the
     e-form's template, and only the winning bid names Alstom."""
 
-    @pytest.fixture()
+    @pytest.fixture
     def notice_(self):
         return _notice("43688-2026.xml")
 

@@ -202,7 +202,8 @@ def test_the_endpoint_serves_the_tab(api):
     resp = api(_Session(), _Stats([AMF_ROW])).get("/companies/dior/ownership")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["name"] == "CHRISTIAN DIOR" and body["records"] == ["dior", "dior-lei"]
+    assert body["name"] == "CHRISTIAN DIOR"
+    assert body["records"] == ["dior", "dior-lei"]
     assert [r["party"]["kind"] for r in body["owners"]["items"]] == ["company", "person"]
     assert body["declared_changes"][0]["notice"] == "226C2001"
     assert "_history_keys" not in body
@@ -215,7 +216,8 @@ def test_the_endpoint_serves_the_tab(api):
 
 def test_without_the_stats_store_the_tab_still_renders(api):
     body = api(_Session(), None).get("/companies/dior/ownership").json()
-    assert body["declared_changes"] == [] and body["owners"]["total"] == 2
+    assert body["declared_changes"] == []
+    assert body["owners"]["total"] == 2
 
 
 def test_an_unknown_company_is_404(api):

@@ -52,7 +52,7 @@ def _prices(path, close):
         f"{d},{close},{close},{close},{close},1000\n" for d in days), encoding="utf-8")
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(tmp_path):
     prices = tmp_path / "prices"
     (prices / "daily").mkdir(parents=True)
@@ -111,7 +111,8 @@ def test_a_company_lists_its_venues_home_first_with_their_last_close(client):
     assert body["name"] == "GALP ENERGIA, SGPS, S.A."
     quotes = body["listings"]
     assert [q["symbol"] for q in quotes] == ["GALP.LS", "GAL.F", "GALP.MC"]
-    assert quotes[0]["home"] is True and quotes[0]["venue"] == "EURONEXT - EURONEXT LISBON"
+    assert quotes[0]["home"] is True
+    assert quotes[0]["venue"] == "EURONEXT - EURONEXT LISBON"
     assert (quotes[0]["last_close"], quotes[1]["last_close"]) == (17.5, 17.4)
     assert "last_close" not in quotes[2]          # Madrid not fetched yet
 

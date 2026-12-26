@@ -113,7 +113,8 @@ def test_parser_populates_country_iso():
 def test_an_unknown_country_has_no_code_and_keeps_its_name():
     import xml.etree.ElementTree as ET  # pylint: disable=import-outside-toplevel
     parsed = _parse_entity(ET.fromstring(_entity_xml("ATLANTIS")))
-    assert parsed["country_iso"] is None and parsed["country"] == "ATLANTIS"
+    assert parsed["country_iso"] is None
+    assert parsed["country"] == "ATLANTIS"
 
 
 # ── disclosure emit ─────────────────────────────────────────
@@ -154,7 +155,8 @@ def test_emit_disclosure_leaves_out_what_is_not_stated_and_keeps_zeros():
     }]
     emit_lobbyist_disclosures(log, entities)
     details = emit.upsert.call_args.kwargs["payload"]["details"]
-    assert details["ep_passes"] == 0 and details["members_fte"] == 0.0
+    assert details["ep_passes"] == 0
+    assert details["members_fte"] == 0.0
     for absent in ("country_iso", "city", "category", "website", "goals", "interests"):
         assert absent not in details
 
@@ -260,7 +262,8 @@ def test_parser_normalises_transposed_cost_band():
 def test_parser_leaves_well_ordered_cost_band():
     import xml.etree.ElementTree as ET  # pylint: disable=import-outside-toplevel
     parsed = _parse_entity(ET.fromstring(_entity_xml_costs("10000", "50000")))
-    assert parsed["cost_min"] == 10000 and parsed["cost_max"] == 50000
+    assert parsed["cost_min"] == 10000
+    assert parsed["cost_max"] == 50000
 
 
 def test_parser_open_top_bracket_mirrors_lower_bound():
@@ -269,7 +272,8 @@ def test_parser_open_top_bracket_mirrors_lower_bound():
     # mirrored to [50000, 50000] so it's never inverted (cost_max=0 would
     # read as cost_max < cost_min).
     parsed = _parse_entity(ET.fromstring(_entity_xml_costs("50000", "")))
-    assert parsed["cost_min"] == 50000 and parsed["cost_max"] == 50000
+    assert parsed["cost_min"] == 50000
+    assert parsed["cost_max"] == 50000
     assert parsed["cost_max"] >= parsed["cost_min"]
 # ── deregistration (keep history, redact names) ──────────────────────
 
@@ -368,7 +372,8 @@ def test_prior_disclosure_ids_seeks_the_indexed_domain(monkeypatch):
 
     monkeypatch.setattr(load_eu_lobbying.psycopg, "connect", lambda *a, **k: _Conn())
     load_eu_lobbying._prior_disclosure_ids("postgresql://x")  # pylint: disable=protected-access
-    assert "domain = %s" in seen["sql"] and "producer = %s" in seen["sql"]
+    assert "domain = %s" in seen["sql"]
+    assert "producer = %s" in seen["sql"]
     assert seen["params"] == ("eu_lobbying", "load_eu_lobbying")
 
 
@@ -398,4 +403,5 @@ def test_emit_omits_cost_when_no_band_is_stated():
     log, emit = _mock_log()
     emit_lobbyist_disclosures(log, [{"tr_id": "10", "name": "No Cost Co", "interests": []}])
     details = emit.upsert.call_args.kwargs["payload"]["details"]
-    assert "cost_min" not in details and "cost_max" not in details
+    assert "cost_min" not in details
+    assert "cost_max" not in details

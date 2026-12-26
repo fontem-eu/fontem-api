@@ -156,8 +156,10 @@ def test_a_commissioner_has_a_role_and_no_member_page():
     person = politician_view({"person_id": "101463", "name": "Johannes Hahn", "is_member": False,
                               "role": "Member of the Commission"}, "pt")
     assert person["role"] == "Member of the Commission"
-    assert person["in_office"] is False and person["source_url"] is None
-    assert person["groups"] == [] and person["parties"] == []
+    assert person["in_office"] is False
+    assert person["source_url"] is None
+    assert person["groups"] == []
+    assert person["parties"] == []
 
 
 @pytest.mark.parametrize("role, office", [
@@ -213,7 +215,8 @@ def test_unknown_and_malformed_ids(client):
 def test_a_speech_keeps_the_original_beside_its_translation(client):
     body = client.get("/politicians/22858/speeches", params={"limit": 1, "lang": "pt"}).json()
     speech, = body["results"]
-    assert body["has_more"] is True and client.source.asked == [("22858", 2, 0)]
+    assert body["has_more"] is True
+    assert client.source.asked == [("22858", 2, 0)]
     assert (speech["language"], speech["text"]) == ("fr", "Monsieur le Président, …")
     assert speech["translation_origin"] == "machine"
     assert speech["debate"]["title"] == "Discurso de ódio político e mediático na Europa"
@@ -224,7 +227,8 @@ def test_votes_are_on_whole_texts_unless_asked_otherwise(client):
     vote, = client.get("/politicians/22858/votes").json()["results"]
     assert (vote["position"], vote["outcome"], vote["votes_for"]) == ("for", "adopted", 522)
     assert vote["title"] == "Combating violence against women and domestic violence"
-    assert vote["laws"][0]["celex"] == "32024L1385" and "voters_for" not in vote
+    assert vote["laws"][0]["celex"] == "32024L1385"
+    assert "voters_for" not in vote
     client.get("/politicians/22858/votes", params={"final": "false"})
     assert [asked[1] for asked in client.source.asked] == [True, False]
 
@@ -232,7 +236,8 @@ def test_votes_are_on_whole_texts_unless_asked_otherwise(client):
 def test_the_debates_list_and_one_debate(client):
     body = client.get("/debates", params={"lang": "en"}).json()
     row, = body["results"]
-    assert body["total"] == 2053 and (row["speeches"], row["speakers"]) == (73, 59)
+    assert body["total"] == 2053
+    assert (row["speeches"], row["speakers"]) == (73, 59)
     assert len(row["laws"]) == 1   # one act, though two procedures name it
     one = client.get(f"/debates/{DEBATE['debate_id']}").json()
     assert one["groups"] == [{"group": "Renew", "speakers": 2}, {"group": "PfE", "speakers": 1},
@@ -247,7 +252,8 @@ def test_the_debates_list_and_one_debate(client):
 def test_a_speaker_is_shown_as_they_were_that_day():
     commissioner = speaker_view(VIRKKUNEN, {
         "sitting_date": "2026-11-26", "speaker_role": "Executive Vice-President of the Commission"})
-    assert commissioner["group"] is None and commissioner["group_name"] is None
+    assert commissioner["group"] is None
+    assert commissioner["group_name"] is None
     assert commissioner["role"] == "Executive Vice-President of the Commission"
     member = speaker_view(VIRKKUNEN, {"sitting_date": "2024-11-30", "speaker_role": "Rapporteur:"})
     assert (member["group"], member["group_name"], member["role"]) == ("PPE", "EPP", "Rapporteur")
@@ -300,7 +306,8 @@ def test_a_title_in_another_language_is_cut_where_the_english_is():
     node = {"title_en": "7. Cost of living (debate)", "title_de": "7. Lebenshaltung (Aussprache)"}
     assert title_of(node, "de") == "Lebenshaltung"
     assert title_of(node, "fr") == "Cost of living"
-    assert title_of({}, "fr") is None and title_of(None, "fr") is None
+    assert title_of({}, "fr") is None
+    assert title_of(None, "fr") is None
 
 
 def test_the_parliament_today_has_its_term_seats_and_activity(client):
@@ -335,7 +342,8 @@ def test_members_by_group_country_and_name_accents_aside(client):
     assert names("country=FRA") == ["Fabienne Keller"]
     assert names("q=perez") == ["Ana Pérez"]
     page = client.get("/parliament/members?limit=1&offset=1").json()
-    assert page["total"] == 3 and [m["name"] for m in page["results"]] == ["Auke Zijlstra"]
+    assert page["total"] == 3
+    assert [m["name"] for m in page["results"]] == ["Auke Zijlstra"]
     assert client.get("/parliament/members?country=France").status_code == 422
 
 
@@ -343,7 +351,8 @@ def test_a_vote_shows_how_each_group_voted_that_day(client):
     body = client.get("/parliament/votes?limit=5").json()
     assert body["total"] == 2124
     vote = body["results"][0]
-    assert vote["outcome"] == "adopted" and vote["laws"][0]["celex"] == "32024L1385"
+    assert vote["outcome"] == "adopted"
+    assert vote["laws"][0]["celex"] == "32024L1385"
     # Pérez voted with ECR, the group she sat in on 2025-01-15; a voter the
     # graph does not know is counted apart, last.
     assert vote["groups"] == [

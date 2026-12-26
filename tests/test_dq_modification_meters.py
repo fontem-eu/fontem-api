@@ -49,15 +49,18 @@ def test_split_meter_does_not_count_a_back_link_the_sink_rejected():
 
 def test_a_rejected_back_link_must_join_nothing():
     a = catalog.by_id()["grain.rejected_back_link_still_joined"]
-    assert a.family == catalog.GRAIN and a.severity == catalog.WARN
+    assert a.family == catalog.GRAIN
+    assert a.severity == catalog.WARN
     # both ways two notices can still be joined: an edge, or a shared entity
     assert "(m)-[:MODIFIES]->(a)" in a.query
     assert "(m)-[:NOTICE_OF]->(:Contract)<-[:NOTICE_OF]-(a)" in a.query
-    assert " OR b" not in a.query and "ted_notice_id: ref_uuid" in a.query
+    assert " OR b" not in a.query
+    assert "ted_notice_id: ref_uuid" in a.query
     ok, _ = a.evaluate({"total": 362, "violations": 0})
     assert ok
     ok, obs = a.evaluate({"total": 362, "violations": 2})
-    assert not ok and "2" in str(obs)
+    assert not ok
+    assert "2" in str(obs)
 
 
 def test_doubtful_back_links_have_a_ceiling_not_a_zero():
@@ -65,4 +68,5 @@ def test_doubtful_back_links_have_a_ceiling_not_a_zero():
     assert a.evaluate({"doubtful": 0})[0]
     assert a.evaluate({"doubtful": 2000})[0]
     ok, obs = a.evaluate({"doubtful": 2001})
-    assert not ok and "2001" in str(obs)
+    assert not ok
+    assert "2001" in str(obs)

@@ -57,15 +57,18 @@ def test_the_sample_is_counted_by_name():
 def test_a_mirror_that_does_not_answer_is_not_agreement():
     def down(*_):
         raise OSError("down")
+    client = _Client([{"key": "Q1", "names": {}}])
+    kind = replace(ITEMS, read=down)
     with pytest.raises(OSError):
-        sample_agrees(_Client([{"key": "Q1", "names": {}}]), str, replace(ITEMS, read=down), "x")
+        sample_agrees(client, str, kind, "x")
 
 
 def test_no_mirror_configured_is_said(monkeypatch):
     monkeypatch.delenv("VIRTUOSO_SPARQL_URL", raising=False)
     from src.etl.mirror_names import ACTS  # pylint: disable=import-outside-toplevel
+    client = _Client([])
     with pytest.raises(RuntimeError):
-        sample_agrees(_Client([]), str, ACTS)
+        sample_agrees(client, str, ACTS)
 
 
 def test_indexes_missing_broken_or_short_of_a_language():
@@ -76,7 +79,8 @@ def test_indexes_missing_broken_or_short_of_a_language():
     rows[1]["properties"].remove("name_pt")
     found = search_indexes(_Client(rows[:-1]), str)
     assert found["violations"] == 3
-    assert "FAILED" in found["detail"] and "lacks name_pt" in found["detail"]
+    assert "FAILED" in found["detail"]
+    assert "lacks name_pt" in found["detail"]
 
 
 def test_the_share_of_nameless_items_the_loader_missed_would_have_failed():

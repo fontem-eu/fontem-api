@@ -307,7 +307,8 @@ def test_the_endpoint_is_annotated_as_an_agent_tool():
     cleanup_dishka()
     op = spec["paths"]["/schema/graph"]["get"]
     tool = op.get("x-agent-tool")
-    assert tool and tool["name"] == "get_schema"
+    assert tool
+    assert tool["name"] == "get_schema"
     assert tool["core"] is True
 
 

@@ -17,11 +17,15 @@ def _get(path):
 def test_every_division_in_the_readers_language():
     en = _get("/cpv/divisions?lang=en").json()
     pt = _get("/cpv/divisions?lang=pt-PT").json()
-    assert en["lang"] == "en" and pt["lang"] == "pt"
+    assert en["lang"] == "en"
+    assert pt["lang"] == "pt"
     codes = [d["code"] for d in en["divisions"]]
     # The 45 divisions of CPV 2008, two digits each, in code order.
-    assert len(codes) == 45 and codes == sorted(codes)
-    assert codes[0] == "03" and "45" in codes and codes[-1] == "98"
+    assert len(codes) == 45
+    assert codes == sorted(codes)
+    assert codes[0] == "03"
+    assert "45" in codes
+    assert codes[-1] == "98"
     assert [d["code"] for d in pt["divisions"]] == codes
     by_code = {d["code"]: d["label"] for d in en["divisions"]}
     assert "construction" in by_code["45"].lower()

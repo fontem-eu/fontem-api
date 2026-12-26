@@ -50,7 +50,9 @@ def test_every_kind_has_an_index_over_what_it_is_searched_by():
     assert len(statements) == len(graph.KINDS)
     assert not set(graph.RETIRED_INDEXES) & set(graph.expected_indexes())
     contract = next(s for s in statements if "search_contract" in s)
-    assert "n.title_pt" in contract and "n.nuts" in contract and "standard-folding" in contract
+    assert "n.title_pt" in contract
+    assert "n.nuts" in contract
+    assert "standard-folding" in contract
 
 
 def test_filters_are_part_of_the_lookup():
@@ -67,7 +69,9 @@ def test_a_country_takes_what_is_coded_with_the_country_alone():
 
 def test_a_word_that_reads_like_a_code_is_asked_of_the_names_only():
     asked = lucene(BY_TYPE["authority"], lucene_terms("prt"), Filters(), every=True)
-    assert "name:prt^4" in asked and "name_pt:prt^4" in asked and "country" not in asked
+    assert "name:prt^4" in asked
+    assert "name_pt:prt^4" in asked
+    assert "country" not in asked
 
 
 def test_a_companys_region_is_checked_after_the_index():
@@ -84,7 +88,8 @@ def test_any_word_will_do_when_hardly_anything_has_them_all():
                                       Filters())
     assert {h.id for h in found.hits} == {"all", "some"}
     # What has every word is what is counted.
-    assert found.counts == {"company": 1} and len(neo4j.log) == 2
+    assert found.counts == {"company": 1}
+    assert len(neo4j.log) == 2
 
 
 def test_a_full_page_is_counted_and_the_readers_country_asked_too():
@@ -143,7 +148,9 @@ def test_a_contract_two_registers_publish_is_teds():
 
 def test_a_greek_word_is_asked_of_greek_and_original_fields():
     asked = lucene(BY_TYPE["petition"], lucene_terms("ΔΗΜΟΣ ΑΘΗΝΑΙΩΝ"), Filters(), every=True)
-    assert "title_el:" in asked and "title:" in asked and "title_de:" not in asked
+    assert "title_el:" in asked
+    assert "title:" in asked
+    assert "title_de:" not in asked
 
 
 def test_no_query_passes_lucenes_clause_limit():
@@ -213,6 +220,8 @@ def test_votes_lead_to_the_procedure_they_were_on():
 
 def test_speeches_and_votes_are_not_results_of_their_own():
     for kind in ("speech", "vote"):
-        assert BY_TYPE[kind].leads and BY_TYPE[kind].to in BY_TYPE
+        assert BY_TYPE[kind].leads
+        assert BY_TYPE[kind].to in BY_TYPE
     asked = candidates_query(BY_TYPE["speech"], Filters())
-    assert "RETURN n.debate_id AS id" in asked and "AS found" in asked
+    assert "RETURN n.debate_id AS id" in asked
+    assert "AS found" in asked

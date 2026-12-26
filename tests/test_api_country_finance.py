@@ -136,8 +136,10 @@ def test_the_budget_is_the_newest_year_in_euros_and_of_gdp(client):
     budget = _get(client)["budget"]
     assert budget["year"] == 2025
     assert budget["expenditure_eur"] == 1_714_111_700_000
-    assert budget["expenditure_gdp"] == 0.573 and budget["revenue_gdp"] == 0.522
-    assert budget["balance_gdp"] == -0.051 and budget["balance_eur"] == -151_592_000_000
+    assert budget["expenditure_gdp"] == 0.573
+    assert budget["revenue_gdp"] == 0.522
+    assert budget["balance_gdp"] == -0.051
+    assert budget["balance_eur"] == -151_592_000_000
     assert budget["history"][0] == {"year": 1995, "expenditure_gdp": 0.544,
                                     "revenue_gdp": None, "balance_gdp": None}
 
@@ -155,7 +157,8 @@ def test_the_budget_year_has_spending_revenue_and_balance(client):
 
 def test_spending_lists_the_divisions_largest_first(client):
     spending = _get(client)["spending"]
-    assert spending["year"] == 2024 and spending["total_gdp"] == 0.573
+    assert spending["year"] == 2024
+    assert spending["total_gdp"] == 0.573
     assert [f["function"] for f in spending["functions"]] == ["GF10", "GF07"]
     assert spending["functions"][0] == {"function": "GF10", "eur": 693_028_800_000,
                                         "share": 0.415, "gdp": 0.237}
@@ -188,7 +191,8 @@ def test_a_levy_on_companies_is_not_a_wealth_tax_on_people(client):
 
 def test_tax_havens_from_the_three_files(client):
     havens = _get(client)["tax_havens"]
-    assert havens["offshore"]["year"] == 2022 and havens["offshore"]["total_usd_bn"] == 554.83
+    assert havens["offshore"]["year"] == 2022
+    assert havens["offshore"]["total_usd_bn"] == 554.83
     assert havens["offshore"]["by_location"]["swiss"] == 213.2
     shifting = havens["profit_shifting"]
     assert (shifting["year"], shifting["corp_tax_lost"]) == (2023, 0.21)
@@ -201,7 +205,8 @@ def test_tax_havens_from_the_three_files(client):
 def test_a_haven_shows_what_it_receives(client):
     shifting = _get(client, "IRL")["tax_havens"]["profit_shifting"]
     assert shifting["profits_received_usd_bn"] == 100.0
-    assert shifting["tax_gained_usd_bn"] == 12.0 and shifting["profits_shifted_usd_bn"] is None
+    assert shifting["tax_gained_usd_bn"] == 12.0
+    assert shifting["profits_shifted_usd_bn"] is None
 
 
 def test_headline_figures_are_ranked_among_recent_members(client):
@@ -243,4 +248,5 @@ def test_rank_members_breaks_ties_by_sharing_the_rank():
     points = [{"geo": g, "time": date(2025, 1, 1), "value": v, "dimensions": {}}
               for g, v in (("FR", 50.0), ("DE", 50.0), ("LU", 40.0))]
     ranks = cf.rank_members(points, cf._pct)  # pylint: disable=protected-access
-    assert ranks["FR"]["rank"] == ranks["DE"]["rank"] == 1 and ranks["LU"]["rank"] == 3
+    assert ranks["FR"]["rank"] == ranks["DE"]["rank"] == 1
+    assert ranks["LU"]["rank"] == 3

@@ -89,12 +89,14 @@ def test_a_speech_keeps_its_own_language_beside_the_translation(sitting):
     assert speech["text_en_origin"] == "machine"
     assert (speech["speaker_name"], speech["speaker_group"]) == ("Laurence Farreng", "Renew")
     assert speech["speaker_role"] == "on behalf of the Group Renew"
-    assert "Farreng" not in speech["text"] and "<" not in speech["text"]
+    assert "Farreng" not in speech["text"]
+    assert "<" not in speech["text"]
 
 
 def test_a_speech_made_in_english_has_no_translation(sitting):
     speech = _speech(sitting, "2017106130019")
-    assert speech["language"] == "en" and "text_en" not in speech
+    assert speech["language"] == "en"
+    assert "text_en" not in speech
 
 
 def test_a_blue_card_question_and_a_written_statement_are_told_apart(sitting):
@@ -162,7 +164,8 @@ def test_a_blended_agenda_puts_each_speech_under_its_own_debate(raw):
         assert _speech(sitting, "2017106165908")["debate_id"].endswith("ITM-16")
         debate = next(d for d in sitting.debates if d["debate_id"].endswith("ITM-16"))
         validate("UpsertDebate", 1, debate)
-        assert "start_time" not in debate and debate["end_time"]
+        assert "start_time" not in debate
+        assert debate["end_time"]
 
 
 def test_a_speech_two_items_claim_and_no_section_settles_has_no_debate(raw):
@@ -230,8 +233,10 @@ def test_a_number_two_procedures_share_names_both():
     }, None)
     validate("UpsertLegislativeProcedure", 1, payload)
     assert payload["label"] == "2025/0803(CNS) / 2025/0803(NLE)"
-    assert payload["procedure_type"] == "CNS / NLE" and payload["stage"] == "RDG1"
-    assert "Chief Prosecutor" in payload["titles"]["en"] and "ECB" in payload["titles"]["en"]
+    assert payload["procedure_type"] == "CNS / NLE"
+    assert payload["stage"] == "RDG1"
+    assert "Chief Prosecutor" in payload["titles"]["en"]
+    assert "ECB" in payload["titles"]["en"]
 
 
 def test_titles_are_text_not_markup(raw):
@@ -264,13 +269,15 @@ def test_a_document_two_procedures_share_decides_nothing():
 def test_a_member_is_their_office_and_no_private_detail():
     politician = records.parse_member(KELLER, {b["identifier"]: b for b in BODIES})
     validate("UpsertPolitician", 1, politician)
-    assert politician["name"] == "Fabienne Keller" and politician["country"] == "FRA"
+    assert politician["name"] == "Fabienne Keller"
+    assert politician["country"] == "FRA"
     assert [m["term"] for m in politician["mandates"]] == [9, 10]
     assert politician["groups"] == [
         {"code": "Renew", "name": "Renew Europe Group", "start_date": "2024-07-16"}]
     assert [p["name"] for p in politician["national_parties"]] == [
         "Agir - La Droite constructive", "Renaissance"]
-    assert "1959" not in json.dumps(politician) and "example.eu" not in json.dumps(politician)
+    assert "1959" not in json.dumps(politician)
+    assert "example.eu" not in json.dumps(politician)
 
 
 # ── Source ────────────────────────────────────────────────────────────
@@ -279,7 +286,8 @@ def test_a_member_is_their_office_and_no_private_detail():
 def _parliament(answer) -> Parliament:
     """A client whose every request gets `answer(url, params)`."""
     def get(url, *, params=None, timeout, follow_redirects):
-        assert timeout and follow_redirects
+        assert timeout
+        assert follow_redirects
         response = answer(url, params or {})
         response.request = httpx.Request("GET", url)
         return response
@@ -308,12 +316,14 @@ def _listing(served: int, listed: int):
 
 def test_speeches_the_source_cannot_serve_are_named_and_the_rest_loaded():
     raw = _listing(served=432, listed=434).sitting(DAY)
-    assert len(raw["speeches"]) == 432 and raw["broken"] == ["S-432", "S-433"]
+    assert len(raw["speeches"]) == 432
+    assert raw["broken"] == ["S-432", "S-433"]
 
 
 def test_a_sitting_missing_much_is_still_refused():
+    source = _listing(served=400, listed=434)
     with pytest.raises(SourceError, match="400 records, 434 announced"):
-        _listing(served=400, listed=434).sitting(DAY)
+        source.sitting(DAY)
 
 
 def test_a_sitting_with_unserved_speeches_is_tried_again_after_a_week():
@@ -331,8 +341,10 @@ def test_a_sitting_is_asked_for_whole_with_its_text():
     assert _parliament(answer).sitting(DAY) == {
         "speeches": [], "broken": [], "activities": [], "decisions": [], "votes": []}
     path, params = asked[0]
-    assert path == "speeches" and "offset" not in params
-    assert params["include-output"] == "xml_fragment" and params["limit"] == 1000
+    assert path == "speeches"
+    assert "offset" not in params
+    assert params["include-output"] == "xml_fragment"
+    assert params["limit"] == 1000
     assert params["sitting-date"] == params["sitting-date-end"] == "2026-11-24"
 
 
@@ -346,7 +358,8 @@ def test_ids_are_asked_for_in_addresses_the_api_accepts():
             for i in url.rsplit("/", 1)[1].split(",")]})
     ids = [f"2024-{n:04d}" for n in range(45)]
     assert [p["process_id"] for p in _parliament(answer).procedures(ids)] == ids
-    assert len(asked) == 3 and max(map(len, asked)) < 900
+    assert len(asked) == 3
+    assert max(map(len, asked)) < 900
 
 
 def test_a_procedure_the_api_has_as_an_id_alone_still_loads():
@@ -434,7 +447,8 @@ class _Log:
 
     @contextlib.contextmanager
     def batch(self, _batch_id, producer, *, chunk):
-        assert producer == "load_eu_parliament" and chunk > 1
+        assert producer == "load_eu_parliament"
+        assert chunk > 1
         self.batches.append([])
         yield self
 
@@ -471,7 +485,8 @@ def test_a_report_reissued_with_the_same_words_emits_nothing(raw, tmp_path):
     log = _Log()
     loader = lp.Loader(_Source(raw["sitting"]), None, log, str(tmp_path))
     loader.sitting(DAY, known_hash=same)
-    assert not log.batches and not list(tmp_path.iterdir())
+    assert not log.batches
+    assert not list(tmp_path.iterdir())
     assert loader.totals["unchanged"] == 1
     loader.sitting(DAY, known_hash="what it said before")
     assert len(log.batches) == 1
@@ -481,7 +496,8 @@ def test_a_sitting_without_text_yet_is_left_for_the_next_run(raw, tmp_path):
     log = _Log()
     loader = lp.Loader(_Source({**raw["sitting"], "speeches": []}), None, log, str(tmp_path))
     loader.sitting(DAY)
-    assert not log.batches and loader.totals["waiting"] == 1
+    assert not log.batches
+    assert loader.totals["waiting"] == 1
 
 
 class _Sittings(_Source):
@@ -519,7 +535,8 @@ def test_a_commissioner_is_loaded_from_what_the_report_prints():
     printed = {"name": "Johannes Hahn", "role": "Member of the Commission", "group": ""}
     payload = records.other_speaker("101463", printed)
     validate("UpsertPolitician", 1, payload)
-    assert payload["is_member"] is False and payload["role"] == "Member of the Commission"
+    assert payload["is_member"] is False
+    assert payload["role"] == "Member of the Commission"
 
 
 # ── Schedule ──────────────────────────────────────────────────────────
@@ -532,7 +549,8 @@ def test_both_jobs_are_scheduled_watched_and_credited():
     chart = (root / "deployment-etl/templates/cronjob-eu-parliament.yaml").read_text("utf-8")
     catalogue = (root / "src/catalogue/sources.yaml").read_text("utf-8")
     for job in ("etl-eu-parliament", "etl-eu-parliament-procedures"):
-        assert f'"name" "{job}"' in chart and job in catalogue
+        assert f'"name" "{job}"' in chart
+        assert job in catalogue
         assert job in SOURCE_CADENCE_HOURS
 
 
@@ -545,7 +563,8 @@ def test_a_replay_emits_from_the_artifact_and_keeps_no_other(raw, tmp_path):
     before, log = sorted(tmp_path.rglob("*")), _Log()
     source = _Source(None)   # the sitting must not be asked for again
     lp.Loader(source, None, log, str(tmp_path)).replay(DAY, str(path))
-    assert len(log.batches) == 1 and sorted(tmp_path.rglob("*")) == before
+    assert len(log.batches) == 1
+    assert sorted(tmp_path.rglob("*")) == before
 
 
 def test_tallies_count_each_side_and_zero_the_rest():

@@ -146,7 +146,8 @@ def test_a_mirror_counts_todays_members_only():
     Brexit would read as a 2021 fall in every partner's trade with it."""
     flt = c.TradeFilter({**COUNTRIES["RUS"], "reporter": False}, "export")
     assert "f.reporter IN $members" in flt.where
-    assert "GBR" not in flt.params["members"] and len(flt.params["members"]) == 27
+    assert "GBR" not in flt.params["members"]
+    assert len(flt.params["members"]) == 27
     assert flt.match() == "MATCH (f:TradeTotal) USING INDEX f:TradeTotal(partner)"
 
 
@@ -190,7 +191,8 @@ def test_a_partial_year_is_compared_with_the_same_months_before():
     assert nld["prev_value_eur"] == 3.0          # Jan+Feb, not the whole year
     assert nld["monthly_value_eur"] == [10.0, 20.0]
     assert nld["share"] == 0.75
-    assert out["row_count"] == 2 and len(out["rows"]) == 1
+    assert out["row_count"] == 2
+    assert len(out["rows"]) == 1
     assert out["total"] == {"value_eur": 40.0, "quantity_kg": 4, "prev_value_eur": 3.0}
 
 
@@ -227,7 +229,8 @@ def test_profile_of_a_mirror_country_swaps_the_flows(api):
     session = _Session(years=[{"y": 2025, "fl": "import", "v": 25.0, "q": 3}])
     d = api(session).get("/countries/RUS").json()
     assert d["perspective"] == "partner"
-    assert d["years"][0]["exports_eur"] == 25.0 and "imports_eur" not in d["years"][0]
+    assert d["years"][0]["exports_eur"] == 25.0
+    assert "imports_eur" not in d["years"][0]
     assert any("TradeTotal(partner)" in q for q, _ in session.queries)
 
 
@@ -259,7 +262,8 @@ def test_trade_table_defaults_to_the_latest_full_year(api):
     assert len(d["rows"][0]["monthly_value_eur"]) == 12
     # Partners over every product, this year and last: the totals.
     grouped = [q for q, _ in session.queries if "AS months" in q]
-    assert len(grouped) == 2 and all("MATCH (f:TradeTotal)" in q for q in grouped)
+    assert len(grouped) == 2
+    assert all("MATCH (f:TradeTotal)" in q for q in grouped)
 
 
 def test_trade_by_product_for_a_mirror_country_labels_headings(api):
@@ -270,7 +274,8 @@ def test_trade_by_product_for_a_mirror_country_labels_headings(api):
     assert d["rows"][0]["label"] == "Petroleum gas"
     assert "iso2" not in d["rows"][0]
     query, params = next((q, p) for q, p in session.queries if "AS months" in q)
-    assert params["flow"] == "import" and params["product"] == "27"
+    assert params["flow"] == "import"
+    assert params["product"] == "27"
     assert "WITH f.product AS k" in query
     assert "MATCH (f:TradeFlow) USING INDEX f:TradeFlow(partner, year)" in query
 
@@ -304,9 +309,11 @@ def test_a_member_states_whole_timeline_reads_its_totals(api):
 def test_list_marks_member_states(api):
     d = api(_Session()).get("/countries").json()
     by_code = {row["code"]: row for row in d["countries"]}
-    assert by_code["DEU"]["reporter"] and by_code["DEU"]["iso2"] == "DE"
+    assert by_code["DEU"]["reporter"]
+    assert by_code["DEU"]["iso2"] == "DE"
     assert by_code["RUS"]["iso2"] == "RU"
-    assert not by_code["RUS"]["reporter"] and not by_code["GBR"]["reporter"]
+    assert not by_code["RUS"]["reporter"]
+    assert not by_code["GBR"]["reporter"]
 
 
 def test_answers_are_cached(api):
@@ -349,7 +356,8 @@ def test_a_failed_refresh_keeps_the_stale_answer():
         raise RuntimeError("neo4j down")
     assert c._cached(("k",), boom) == "old"
     _drain()
-    assert c._cache[("k",)][1] == "old" and not c._refreshing
+    assert c._cache[("k",)][1] == "old"
+    assert not c._refreshing
 
 
 def test_an_answer_too_old_to_serve_is_computed_now():

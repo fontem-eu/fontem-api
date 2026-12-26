@@ -44,24 +44,34 @@ def test_a_siret_that_lost_its_leading_zero():
 
 def test_only_a_foreign_vat_names_a_foreign_company():
     assert v.foreign_vat("ESB62652854") == "ESB62652854"
-    assert v.foreign_vat("FR77757176100") is None and v.foreign_vat("00001") is None
+    assert v.foreign_vat("FR77757176100") is None
+    assert v.foreign_vat("00001") is None
 
 
 def test_dates_outside_the_register_are_not_dates():
     assert v.day(dt.date(2024, 3, 1), TODAY) == "2024-03-01"
     assert v.day(dt.datetime(2024, 3, 1, 12), TODAY) == "2024-03-01"
     assert v.day(dt.date(24, 3, 1), TODAY) is None
-    assert v.day(dt.date(2027, 1, 1), TODAY) is None and v.day("2024", TODAY) is None
+    assert v.day(dt.date(2027, 1, 1), TODAY) is None
+    assert v.day("2024", TODAY) is None
 
 
 def test_shares_counts_and_durations():
-    assert v.share(0.05) == 0.05 and v.share(30) == 0.3
-    assert v.share(713.93) is None and v.share(float("nan")) is None and v.share(-0.1) is None
-    assert v.tenders(3) == 3 and v.tenders(0) is None and v.tenders(999) is None
+    assert v.share(0.05) == 0.05
+    assert v.share(30) == 0.3
+    assert v.share(713.93) is None
+    assert v.share(float("nan")) is None
+    assert v.share(-0.1) is None
+    assert v.tenders(3) == 3
+    assert v.tenders(0) is None
+    assert v.tenders(999) is None
     # EDF's feed says 99 on every contract; elsewhere 99 is a count.
-    assert v.tenders(99, ["edf"]) is None and v.tenders(4, ["edf"]) == 4
+    assert v.tenders(99, ["edf"]) is None
+    assert v.tenders(4, ["edf"]) == 4
     assert v.tenders(99, ["megalis_bretagne"]) == 99
-    assert v.months(48) == 48 and v.months(32000) is None and v.number(True) is None
+    assert v.months(48) == 48
+    assert v.months(32000) is None
+    assert v.number(True) is None
 
 
 @pytest.mark.parametrize("amount,placeholder", [
@@ -75,8 +85,10 @@ def test_amounts_typed_to_fill_the_field(amount, placeholder):
 def test_clauses_drop_what_says_nothing():
     assert v.clause("Pas de considération environnementale, Clause environnementale") \
         == "Clause environnementale"
-    assert v.clause("Sans objet") is None and v.clause(None) is None
-    assert v.has_clause("Sans objet") is False and v.has_clause(None) is None
+    assert v.clause("Sans objet") is None
+    assert v.clause(None) is None
+    assert v.has_clause("Sans objet") is False
+    assert v.has_clause(None) is None
     assert v.has_clause("Critère environnemental") is True
 
 
@@ -91,8 +103,10 @@ def test_procedures_and_natures():
     assert v.procedure_type("Dialogue compétitif") == "comp-dial"
     assert v.procedure_type("Procédure adaptée") is None
     assert v.nature("MARCHE SUBSEQUENT") == "Marché subséquent"
-    assert v.nature("Concession de service") == "Concession de service" and v.nature(None) is None
-    assert v.is_framework("ACCORD-CADRE", None) and v.is_framework("Marché", "Accord-cadre")
+    assert v.nature("Concession de service") == "Concession de service"
+    assert v.nature(None) is None
+    assert v.is_framework("ACCORD-CADRE", None)
+    assert v.is_framework("Marché", "Accord-cadre")
     assert not v.is_framework("Marché subséquent", "Sans objet")
 
 
@@ -109,5 +123,6 @@ def test_places(code, kind, nuts):
 
 
 def test_text_is_one_line():
-    assert v.text(" Travaux&nbsp;de \n voirie ") == "Travaux de voirie" and v.text("") is None
+    assert v.text(" Travaux&nbsp;de \n voirie ") == "Travaux de voirie"
+    assert v.text("") is None
     assert v.fold("Réfection d’une école") == "refection d une ecole"

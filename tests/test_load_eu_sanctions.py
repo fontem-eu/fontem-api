@@ -411,7 +411,9 @@ def _load(monkeypatch):
                 return False
 
             def upsert(self, event_type, *, iri, domain, payload):
-                assert iri and domain and payload
+                assert iri
+                assert domain
+                assert payload
                 emitted.append(event_type)
 
             def control(self, event_type, payload):
@@ -420,7 +422,9 @@ def _load(monkeypatch):
 
         class _Log:
             def batch(self, batch_id, *, producer, chunk=None):
-                assert batch_id and producer and chunk != 0
+                assert batch_id
+                assert producer
+                assert chunk != 0
                 return _Batch()
 
         class _RunLog:
@@ -479,5 +483,6 @@ def test_a_day_already_loaded_is_not_loaded_again(load):
 
 def test_force_loads_a_loaded_day_again(load):
     code, requests, emitted = load(ONE_PERSON, "--force", loaded=True)
-    assert code == 0 and len(requests) == 1
+    assert code == 0
+    assert len(requests) == 1
     assert "UpsertSanctionedEntity" in emitted

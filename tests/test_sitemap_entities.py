@@ -192,7 +192,8 @@ def test_the_listed_companies_are_read_once_for_every_country():
     from src.data import sitemap_lists  # pylint: disable=import-outside-toplevel
     q = sitemap_lists._LISTED
     assert q.index("(l:Listing)") < q.index("(c:Company)")  # from the 26k listings
-    assert "l.active" in q and "$countries" in q
+    assert "l.active" in q
+    assert "$countries" in q
 
 
 def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
@@ -201,7 +202,8 @@ def test_authorities_come_from_the_nightly_list_once_it_exists(monkeypatch):
     c = _client(["graph-pick"], spy)
     try:
         body = c.get("/sitemap-authorities-MLT.xml").text
-        assert "/authority/m1</loc>" in body and "graph-pick" not in body
+        assert "/authority/m1</loc>" in body
+        assert "graph-pick" not in body
         assert "parameters" not in spy  # the graph was not asked
     finally:
         cleanup_dishka()
@@ -214,7 +216,8 @@ def test_contracts_are_advertised_again(monkeypatch):
     c = _client([])
     try:
         r = c.get("/sitemap-contracts-FRA.xml")
-        assert r.status_code == 200 and r.text.count("<url>") == 1
+        assert r.status_code == 200
+        assert r.text.count("<url>") == 1
     finally:
         cleanup_dishka()
 
@@ -252,7 +255,8 @@ def test_an_unreadable_list_degrades_to_an_empty_shard(monkeypatch):
     c = _client([])
     try:
         r = c.get("/sitemap-grants-DEU.xml")
-        assert r.status_code == 200 and r.text.count("<url>") == 0
+        assert r.status_code == 200
+        assert r.text.count("<url>") == 0
     finally:
         cleanup_dishka()
 
@@ -273,7 +277,8 @@ def test_the_new_page_kinds_each_have_a_shard():
         assert spy["parameters"]["min_ties"] == se.MIN_ACT_TIES
         for path in ("/sitemap-venues.xml", "/sitemap-funds-IRL.xml"):
             r = c.get(path)
-            assert r.status_code == 200 and r.text.count("<url>") == 0, path
+            assert r.status_code == 200, path
+            assert r.text.count("<url>") == 0, path
         assert c.get("/sitemap-funds-ZZZ.xml").status_code == 404
     finally:
         cleanup_dishka()

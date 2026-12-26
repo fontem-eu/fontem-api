@@ -40,7 +40,8 @@ def test_a_missing_country_or_year_is_bucketed_not_dropped():
     report = CleaningReport()
     _record(report, run_stage(facts(org(ITALIAN_JUNK))), country=None, year=None)
     out = report.as_dict()
-    assert "?" in out["by_country"] and "?" in out["by_year"]
+    assert "?" in out["by_country"]
+    assert "?" in out["by_year"]
 
 
 def test_examples_are_capped_per_rule():
@@ -69,5 +70,6 @@ def test_the_summary_line_names_the_rules():
     report = CleaningReport()
     _record(report, run_stage(facts(org(ITALIAN_JUNK), notice_language="ITA")))
     line = report.summary_line()
-    assert "1 notices" in line and "1 suppliers withheld" in line
+    assert "1 notices" in line
+    assert "1 suppliers withheld" in line
     assert "it.notice_text_in_supplier_name=1" in line

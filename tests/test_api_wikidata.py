@@ -168,8 +168,9 @@ def test_transport_failure_is_mirror_unavailable(monkeypatch):
         def post(self, *_a, **_k):
             raise httpx.ConnectError("refused")
     monkeypatch.setattr(wm.httpx, "Client", _Boom)
+    mirror = wm.WikidataMirror(sparql_endpoint="http://mirror.invalid/sparql")
     with pytest.raises(wm.MirrorUnavailable):
-        wm.WikidataMirror(sparql_endpoint="http://mirror.invalid/sparql").item("Q1")
+        mirror.item("Q1")
 
 
 def test_from_env_defaults_to_the_prod_mirror(monkeypatch):
@@ -252,8 +253,9 @@ def test_linked_qid_asks_the_entity_and_its_twins():
 
 
 def test_linked_qid_refuses_unknown_labels():
+    session = _Session(None)
     with pytest.raises(KeyError):
-        linked_qid(_Session(None), "Contract", "x")
+        linked_qid(session, "Contract", "x")
 
 
 def test_labels_fall_back_to_any_language_rather_than_the_bare_id():

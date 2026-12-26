@@ -29,7 +29,8 @@ def test_a_winner_is_its_organisation_of_that_name():
     held = [("ORG-1", "Buyer", ["buyer"]), ("ORG-2", "Trescal", ["winner"]),
             ("ORG-3", "TRESCAL SAS", ["winner"]), ("ORG-4", "Trescal", ["subcontractor"])]
     links, unmatched = profiles.link(held, [(TRESCAL, "Trescal"), (OTHER, "Elsewhere AB")])
-    assert links == [("ORG-2", TRESCAL)] and unmatched == 1
+    assert links == [("ORG-2", TRESCAL)]
+    assert unmatched == 1
 
 
 def test_a_name_spelt_otherwise_is_found_as_the_graph_compares_names():
@@ -57,7 +58,8 @@ def test_a_profile_holds_every_place_most_given_first():
             _row(postcode="94523", town="Rungis cedex", published=date(2023, 1, 1))]
     got = profiles.profile(rows)
     assert got["notice_postal_codes"] == ["31000", "94523"]  # a tie: the latest first
-    assert got["notice_cities"][0].casefold() == "toulouse" and len(got["notice_cities"]) == 3
+    assert got["notice_cities"][0].casefold() == "toulouse"
+    assert len(got["notice_cities"]) == 3
     assert got["notice_nuts"] == ["FR623"]
 
 
@@ -85,8 +87,10 @@ def test_a_natural_persons_websites_and_mail_domains_are_left_out():
     rows = [_row(website="jean-dupont.fr", email_domain="jean-dupont.fr", natural_person=True,
                  postcode="69001", town="Lyon")]
     got = profiles.profile(rows)
-    assert got["notice_websites"] is None and got["notice_email_domains"] is None
-    assert got["notice_postal_codes"] == ["69001"] and got["notice_natural_person"] is True
+    assert got["notice_websites"] is None
+    assert got["notice_email_domains"] is None
+    assert got["notice_postal_codes"] == ["69001"]
+    assert got["notice_natural_person"] is True
 
 
 def test_a_profile_is_a_valid_event():
@@ -149,7 +153,9 @@ def test_a_record_gets_the_places_of_all_its_notices_once(conn):
     graph = _Graph({"100-2025": [(TRESCAL, "Trescal")], "200-2026": [(TRESCAL, "TRESCAL")]},
                    held={TRESCAL})
     records, linked = job.link_notices(conn, graph, since=None)
-    assert records == {TRESCAL} and linked["links"] == 2 and linked["notices"] == 2
+    assert records == {TRESCAL}
+    assert linked["links"] == 2
+    assert linked["notices"] == 2
     log = DryRunEventLog()
     sent = job.emit_profiles(conn, graph, log, [sorted(records)])
     assert sent["emitted"] == 1
@@ -158,7 +164,8 @@ def test_a_record_gets_the_places_of_all_its_notices_once(conn):
     real = SimpleNamespace(batch=log.batch, close=log.close)  # notes what it emits
     job.emit_profiles(conn, graph, real, [sorted(records)])
     again = job.emit_profiles(conn, graph, real, [sorted(records)])
-    assert again["emitted"] == 0 and again["unchanged"] == 1
+    assert again["emitted"] == 0
+    assert again["unchanged"] == 1
 
 
 @needs_db
@@ -167,7 +174,9 @@ def test_a_record_the_graph_does_not_hold_is_not_made(conn):
     records, _ = job.link_notices(conn, graph, since=date(2025, 1, 1))
     log = DryRunEventLog()
     sent = job.emit_profiles(conn, graph, log, [sorted(records)])
-    assert sent["not_in_graph"] == 1 and sent["emitted"] == 0 and not log.sample
+    assert sent["not_in_graph"] == 1
+    assert sent["emitted"] == 0
+    assert not log.sample
 
 
 @needs_db

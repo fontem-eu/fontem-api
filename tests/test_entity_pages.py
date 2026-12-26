@@ -77,12 +77,14 @@ def test_filings_count_every_kind_and_page_the_one_asked():
     session = _filings_session()
     out = pages.company_filings(session, "lvmh", kind="Inside Information", lang="fr",
                                 limit=10, offset=0)
-    assert out["total"] == 3 and out["matching"] == 2
+    assert out["total"] == 3
+    assert out["matching"] == 2
     assert [k["kind"] for k in out["kinds"]][0] == "Inside Information"
     assert out["items"][0]["date"] == "2026-01-29"
     page_params = next(p for k, p in session.queries if k == "rows[$offset..$offset + $limit]")
     assert page_params["ids"] == ["e:1", "e:2"]          # the twins are read as one
-    assert page_params["kind"] == "Inside Information" and page_params["lang"] == "fr"
+    assert page_params["kind"] == "Inside Information"
+    assert page_params["lang"] == "fr"
     assert "NULL" in page_params["no_text"]               # DILA's missing English
 
 
@@ -104,7 +106,8 @@ def test_two_records_of_one_listing_read_as_one():
     out = pages.company_market(session, "lvmh")
     assert [r["mic"] for r in out["listings"]["rows"]] == ["XPAR", "XETR"]
     assert out["listings"]["total"] == 3
-    assert out["operated_venues"] == [] and out["sanctions"] == []
+    assert out["operated_venues"] == []
+    assert out["sanctions"] == []
 
 
 # ── venue, fund ───────────────────────────────────────────────────────
@@ -118,7 +121,8 @@ def test_a_venue_says_who_operates_it_and_lists_its_segments():
             {"mic": "ALXP", "name": "EURONEXT GROWTH PARIS", "listings": 4}],
     })
     out = pages.venue_profile(session, "XPAR")
-    assert out["operator"]["name"] == "EURONEXT PARIS SA" and out["listings"] == 31
+    assert out["operator"]["name"] == "EURONEXT PARIS SA"
+    assert out["listings"] == 31
     assert out["segments"][0]["mic"] == "ALXP"
 
 
@@ -175,7 +179,8 @@ def test_an_acts_procedure_and_votes_read_as_titles():
     assert procedure["title"] == "Artificial Intelligence Act"     # the ***I mark goes
     assert procedure["votes"][0]["title"] == "Artificial Intelligence Act"
     assert "title_en" not in procedure["votes"][0]
-    assert out["lobbyists"]["total"] == 183 and out["sanctions"]["total"] == 0
+    assert out["lobbyists"]["total"] == 183
+    assert out["sanctions"]["total"] == 0
 
 
 def test_an_unknown_act_is_none():
@@ -196,7 +201,8 @@ def test_a_sanctions_entry_carries_its_acts_and_matches():
         "countries": [{"code": "RUS", "name": "Russia"}],
         "matched": [{"kind": "company", "id": "rosbank", "name": "ROSBANK"}]}]})
     out = pages.sanction_entry(session, "s1", "en")
-    assert out["name"] == "Rosbank" and out["matched"][0]["id"] == "rosbank"
+    assert out["name"] == "Rosbank"
+    assert out["matched"][0]["id"] == "rosbank"
     assert out["acts"][0]["celex"] == "32014R0269"
     assert pages.sanction_entry(_Session({}), "nobody") is None
 
@@ -222,7 +228,8 @@ def test_the_filings_endpoint_serves_a_page(api):
     resp = api(_filings_session()).get("/companies/lvmh/filings?limit=2&lang=en")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["total"] == 3 and len(body["items"]) == 2
+    assert body["total"] == 3
+    assert len(body["items"]) == 2
     assert body["source"]["url"].startswith("https://www.info-financiere.gouv.fr")
 
 
@@ -248,5 +255,6 @@ def test_a_mic_is_read_in_upper_case(api):
     session = _Session({"MATCH (v:Venue {mic: $mic})": [{
         "venue": {"mic": "XPAR"}, "operator": None, "operating_venue": None, "listings": 0}]})
     resp = api(session).get("/venues/xpar")
-    assert resp.status_code == 200 and resp.json()["mic"] == "XPAR"
+    assert resp.status_code == 200
+    assert resp.json()["mic"] == "XPAR"
     assert session.queries[0][1]["mic"] == "XPAR"

@@ -535,7 +535,8 @@ def test_a_sync_that_lost_a_deadlock_is_tried_once_more():
         SyncResult("migr_asyappctzm", "success", rows_total=10),
     )
     result = _sync_retrying_deadlock(loader, "migr_asyappctzm", force=True)
-    assert result.status == "success" and loader.sync.call_count == 2
+    assert result.status == "success"
+    assert loader.sync.call_count == 2
     loader.sync.assert_called_with("migr_asyappctzm", force=True, recent_years=None)
 
 
@@ -574,7 +575,8 @@ def test_each_dataset_is_synced_by_the_client_of_its_source():
             patch("src.stats_etl.loader.WidSource", return_value=wid) as ws:
         results = sync_many(["nama_10_gdp", "wid_hweal_dist", "wid_macro"])
     assert [r.status for r in results] == ["success"] * 3
-    assert es.call_count == 1 and ws.call_count == 1
+    assert es.call_count == 1
+    assert ws.call_count == 1
     assert [c.args[0] for c in wid.iter_observations.call_args_list] == [
         "wid_hweal_dist", "wid_macro"]
 
@@ -587,7 +589,8 @@ def test_a_dataset_whose_source_has_no_client_fails_by_name():
         update_freq="1 year", enabled=True)
     with patch("src.stats_etl.loader.StatsDatabase", return_value=db):
         (result,) = sync_many(["x"])
-    assert result.status == "failed" and "no client for source 'nowhere'" in result.error
+    assert result.status == "failed"
+    assert "no client for source 'nowhere'" in result.error
 
 
 def test_an_ecb_dataset_is_synced_by_the_ecb_client():

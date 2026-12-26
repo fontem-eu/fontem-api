@@ -42,7 +42,7 @@ def _graph():
     return graph
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(tmp_path):
     graph = _graph()
     yield make_test_client(data_source=GraphDataSource(

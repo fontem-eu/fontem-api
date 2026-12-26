@@ -19,4 +19,5 @@ def test_month_within_days_counts_from_the_month_end():
     assert ev({"latest": recent})[0]
     assert not ev({"latest": stale})[0]
     ok, obs = ev({"latest": None})
-    assert not ok and "nothing loaded" in obs
+    assert not ok
+    assert "nothing loaded" in obs

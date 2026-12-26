@@ -201,8 +201,9 @@ def test_confidential_chapter_buckets_are_kept():
 def test_a_file_whose_products_miss_its_totals_is_refused():
     rows = [("HU", "RU", "27090090", 1, 1, 90.0, 1),
             ("HU", "RU", "TOTAL", 1, 1, 1000.0, 0)]
+    csv = _csv(rows)
     with pytest.raises(m.TotalsMismatch):
-        m.aggregate_month(_csv(rows), "2026-08")
+        m.aggregate_month(csv, "2026-08")
 
 
 def test_year_table_places_each_month_in_its_column():
@@ -216,7 +217,8 @@ def test_year_table_places_each_month_in_its_column():
     exp = table[table["flow"] == "export"].iloc[0]
     assert [imp[f"v{i}"] for i in (1, 2, 3)] == [10.0, 0.0, 30.0]
     assert [imp[f"q{i}"] for i in (1, 2, 3)] == [100, 0, 300]
-    assert exp["v3"] == 7.0 and exp["v1"] == 0.0
+    assert exp["v3"] == 7.0
+    assert exp["v1"] == 0.0
     assert len(table) == 2
 
 
@@ -238,7 +240,8 @@ class FakeLog:
         self.batches = 0
 
     def batch(self, _batch_id, producer, chunk=1):
-        assert producer == "load_eu_trade" and chunk >= 1
+        assert producer == "load_eu_trade"
+        assert chunk >= 1
         log = self
 
         class _Ctx:
@@ -313,7 +316,8 @@ def test_first_load_emits_every_flow_as_a_valid_event():
                     "http://data.fontem.eu/id/TradeFlow/HUN-RUS-2709-import-2026"]
     crude = next(e[3] for e in _flow_events(log) if e[3]["product"] == "2709")
     assert crude["monthly_value_eur"] == [10.0] + [0.0] * 11
-    assert crude["value_eur"] == 10.0 and crude["source"] == "eurostat-comext"
+    assert crude["value_eur"] == 10.0
+    assert crude["source"] == "eurostat-comext"
     assert all(e[2] == "eu_trade" for e in log.events)
 
 
@@ -339,7 +343,8 @@ def test_a_flow_the_source_dropped_is_zeroed_once():
     result = m.emit_year(log, FakeGraph(flows=held), _table(), 2026)
     assert result.zeroed == 1  # 8472 is already zero: nothing to say
     zero = next(e[3] for e in _flow_events(log) if e[3]["product"] == "8471")
-    assert zero["value_eur"] == 0 and zero["flow"] == "export"
+    assert zero["value_eur"] == 0
+    assert zero["flow"] == "export"
 
 
 def test_dry_run_compares_but_emits_nothing():
@@ -365,8 +370,10 @@ def test_totals_sum_a_pairs_products_and_ride_with_its_flows():
     assert set(totals) == {"HUN-RUS-import-2026", "HUN-NOR-import-2026"}
     russia = totals["HUN-RUS-import-2026"]
     assert russia["monthly_value_eur"] == [14.25] + [0.0] * 11
-    assert russia["value_eur"] == 14.25 and russia["quantity_kg"] == 103
-    assert "product" not in russia and russia["source"] == "eurostat-comext"
+    assert russia["value_eur"] == 14.25
+    assert russia["quantity_kg"] == 103
+    assert "product" not in russia
+    assert russia["source"] == "eurostat-comext"
     # Every euro of the flows is in a total, and the reporter's flows and
     # totals commit together.
     flows = _flow_events(log)
@@ -396,7 +403,8 @@ def test_totals_only_backfills_totals_without_reading_the_flows():
     log = FakeLog()
     result = m.emit_year(log, NoFlows(), _two_products_table(), 2026, totals_only=True)
     assert (result.emitted, result.totals_emitted) == (0, 2)
-    assert not _flow_events(log) and len(_total_events(log)) == 2
+    assert not _flow_events(log)
+    assert len(_total_events(log)) == 2
 
 
 def test_totals_only_is_a_flag_of_the_cli():
@@ -470,8 +478,10 @@ def test_taxonomy_emits_countries_headings_chapters_and_nuts_links():
     assert by_code["GRC"]["description"] == "EU member state"
     assert by_code["GRC"]["label"] == "Greece"
     assert "not a country" in by_code["QS"]["description"]
-    assert by_code["2709"]["parent_code"] == "27" and by_code["2709"]["level"] == 1
-    assert by_code["27"]["label"] == "Mineral fuels" and by_code["27"]["level"] == 0
+    assert by_code["2709"]["parent_code"] == "27"
+    assert by_code["2709"]["level"] == 1
+    assert by_code["27"]["label"] == "Mineral fuels"
+    assert by_code["27"]["level"] == 0
     link = next(e for e in log.events if e[0] == "UpsertRelationship")
     # Greece is GRC in the graph and EL in NUTS. The event IRI is not the
     # Country's own, so Virtuoso's subject wipe cannot take its labels.
@@ -525,10 +535,13 @@ def test_api_check_counts_mismatches_and_skips_unreachable_cells():
 
     def fetch(reporter, partner, product, _flow, period):
         # The API speaks Eurostat's alpha-2, not the graph's alpha-3.
-        assert (reporter, period) == ("HU", "2026-01") and len(partner) == 2
+        assert (reporter, period) == ("HU", "2026-01")
+        assert len(partner) == 2
         return answers[product]
     checked, bad = m.verify_against_api(table, 2026, 1, 2, fetch=fetch)
-    assert checked == 2 and len(bad) == 1 and "HUN-NOR-2711-import" in bad[0]
+    assert checked == 2
+    assert len(bad) == 1
+    assert "HUN-NOR-2711-import" in bad[0]
 
     def down(*_a):
         raise m.httpx.ConnectError("down")
@@ -589,7 +602,8 @@ def test_main_loads_the_window_and_moves_the_watermark(wired, monkeypatch):
     flows = [e for e in log.events if e[0] == "UpsertTradeFlow"]
     assert len(flows) == 1
     assert flows[0][3]["monthly_quantity_kg"][6:8] == [198022000, 198022000]
-    assert "latest=2026-08" in m.LAST_SUMMARY and "mismatches=0" in m.LAST_SUMMARY
+    assert "latest=2026-08" in m.LAST_SUMMARY
+    assert "mismatches=0" in m.LAST_SUMMARY
 
 
 def test_main_reads_the_historical_listing_and_loads_newest_year_first(
@@ -655,4 +669,5 @@ def test_main_fails_when_the_newest_month_is_too_old(wired, monkeypatch):
 def test_main_dry_run_moves_nothing(wired):
     graph, log, tmp = wired
     assert m.main(["--since", "2026-01", "--dry-run", "--workdir", str(tmp)]) == 0
-    assert graph.saved is None and log.events == []
+    assert graph.saved is None
+    assert log.events == []

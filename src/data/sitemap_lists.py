@@ -247,14 +247,13 @@ def read(entity_type: str, country: str = "") -> list[str] | None:
     target = dsn()
     if not target:
         return None
-    with psycopg.connect(target, connect_timeout=5) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('search.sitemap_entry') IS NOT NULL")
-            if not cur.fetchone()[0]:
-                return None
-            cur.execute(
-                "SELECT entity_id FROM search.sitemap_entry "
-                "WHERE entity_type = %s AND country = %s ORDER BY pos",
-                (entity_type, country),
-            )
-            return [r[0] for r in cur.fetchall()]
+    with psycopg.connect(target, connect_timeout=5) as conn, conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('search.sitemap_entry') IS NOT NULL")
+        if not cur.fetchone()[0]:
+            return None
+        cur.execute(
+            "SELECT entity_id FROM search.sitemap_entry "
+            "WHERE entity_type = %s AND country = %s ORDER BY pos",
+            (entity_type, country),
+        )
+        return [r[0] for r in cur.fetchall()]

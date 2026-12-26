@@ -39,7 +39,8 @@ def test_the_owner_checks_compare_holders_within_one_source():
 
 def test_one_chair_may_leave_but_not_two():
     name = "golden.boards_everyone_knows"
-    assert _verdict(name, {"found": 5}) and _verdict(name, {"found": 4})
+    assert _verdict(name, {"found": 5})
+    assert _verdict(name, {"found": 4})
     assert not _verdict(name, {"found": 3})
 
 

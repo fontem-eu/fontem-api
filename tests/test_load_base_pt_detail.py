@@ -66,8 +66,10 @@ def test_every_event_of_a_full_record_validates():
 
 def test_the_procedure_notice_and_lots_are_on_the_contract():
     c = _events()[-1][3]
-    assert c["legal_basis"].startswith("Artigo 20.º") and c["legal_regime"].startswith("Código")
-    assert c["is_green"] is True and c["is_centralised"] is False
+    assert c["legal_basis"].startswith("Artigo 20.º")
+    assert c["legal_regime"].startswith("Código")
+    assert c["is_green"] is True
+    assert c["is_centralised"] is False
     assert (c["notice_publication_date"], c["submission_deadline"], c["submission_days"]) == (
         "2025-03-01", "2025-03-31", 30)
     assert c["notice_url"] == "https://example.invalid/dr.pdf"
@@ -75,18 +77,21 @@ def test_the_procedure_notice_and_lots_are_on_the_contract():
     assert (c["tenders_received"], c["award_criterion_type"]) == (3, "meat")
     assert c["lot_title"] == "Lote 1 - Lavandaria"
     assert (c["framework_id"], c["framework_id_source"]) == ("base-pt:5715196", "base-pt")
-    assert c["closing_date"] == "2025-12-31" and c["end_reason"] == "Cumprimento"
+    assert c["closing_date"] == "2025-12-31"
+    assert c["end_reason"] == "Cumprimento"
 
 
 def test_a_zero_price_is_not_a_price():
     c = _events()[-1][3]
     assert c["base_price_eur"] == 250000.0
-    assert "estimated_value_eur" not in c and "effective_price_eur" not in c
+    assert "estimated_value_eur" not in c
+    assert "effective_price_eur" not in c
 
 
 def test_modifications_restate_the_value():
     c = _events()[-1][3]
-    assert c["value_eur"] == 236343.29 and c["current_value"] == 251000.0
+    assert c["value_eur"] == 236343.29
+    assert c["current_value"] == 251000.0
     assert c["modification_count"] == 2
     assert c["modification_dates"] == ["2025-07-01", "2025-09-01"]
     assert c["modification_values"] == [240000.0, 251000.0]
@@ -113,12 +118,14 @@ def test_a_supplier_without_a_nif_is_keyed_in_its_own_country():
     assert s.gmr_id == gmr_id.from_name("ESP", "Rolls-Royce Solutions Iberica SL")
     assert b.supplier("-", "Acme SL", BUYER_NIF, "xx").gmr_id == gmr_id.from_name("PRT", "Acme SL")
     person = b.supplier("-", "Ana Lima", BUYER_NIF, "ESP")
-    assert person.natural_person and person.country == "ESP"
+    assert person.natural_person
+    assert person.country == "ESP"
 
 
 def test_without_companion_files_the_contract_is_as_before():
     c = b.events_for(_full(), {}, set())[-1][3]
-    assert "notice_url" not in c and "modification_count" not in c
+    assert "notice_url" not in c
+    assert "modification_count" not in c
     assert "current_value" not in c  # the sink makes the award value current
 
 
@@ -146,7 +153,8 @@ def test_the_modification_index_orders_by_date_and_reads_wrapped_files(tmp_path)
     mods = companions.modification_index([tmp_path / "m.json"])["7"]
     assert [(m.date, m.price, m.ground) for m in mods] == [
         ("2025-07-01", None, "A"), ("2025-09-01", 200.0, "B")]
-    assert mods[0].subcontractors == (("509257585", "Sub, SA"),) and mods[1].days == 30
+    assert mods[0].subcontractors == (("509257585", "Sub, SA"),)
+    assert mods[1].days == 30
 
 
 def test_a_companion_file_without_records_yields_none(tmp_path):

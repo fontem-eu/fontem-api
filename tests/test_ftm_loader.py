@@ -223,7 +223,8 @@ class TestIdentity:
     def test_fuzzy_candidates_are_never_taken(self):
         res = ftm.resolve_org(_org(), resolver=lambda **_: _result(
             "ambiguous", candidates=[_match("a", "fuzzy"), _match("b", "fuzzy")]))
-        assert res.created and res.tier == "new_name"
+        assert res.created
+        assert res.tier == "new_name"
 
     def test_unreachable_resolver_is_marked(self):
         assert ftm.resolve_org(_org(), resolver=lambda **_: None).tier == "new_name_unresolved"
@@ -247,7 +248,8 @@ class TestIdentity:
         res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
                               derived_vat="LV40003353498")
         assert (res.gmr_id, res.tier, res.created) == ("vat-node", "vat_from_register", False)
-        assert calls[0].get("vat") is None and len(calls) == 2
+        assert calls[0].get("vat") is None
+        assert len(calls) == 2
         # The derived number is a lookup only: it never reaches a minted id.
         assert ftm.mint(_org(registered_as="40003353498"))[1] == "new_national_id"
 
@@ -261,7 +263,8 @@ class TestIdentity:
             return _result("matched", _match("minted-earlier", "registered_as"))
         res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
                               derived_vat="LV40003353498")
-        assert res.gmr_id == "minted-earlier" and len(calls) == 1
+        assert res.gmr_id == "minted-earlier"
+        assert len(calls) == 1
 
     def test_only_a_vat_match_is_taken_from_the_derived_lookup(self):
         def resolver(**kw):
@@ -270,7 +273,8 @@ class TestIdentity:
             return _result("no_match")
         res = ftm.resolve_org(_org(registered_as="40003353498"), resolver=resolver,
                               derived_vat="LV40003353498")
-        assert res.created and res.tier == "new_national_id"
+        assert res.created
+        assert res.tier == "new_national_id"
 
 
 class TestEmit:
@@ -292,8 +296,10 @@ class TestEmit:
         for call in calls:
             validate(call.args[0], 1, call.kwargs["payload"])
         company = calls[0].kwargs["payload"]
-        assert company["registered_as"] == "40003021786" and company["country"] == "LVA"
-        assert "address" not in company and "legal_form" not in company
+        assert company["registered_as"] == "40003021786"
+        assert company["country"] == "LVA"
+        assert "address" not in company
+        assert "legal_form" not in company
         own = calls[2].kwargs["payload"]
         assert own["predicate"] == "owns"
         assert own["src_iri"].endswith("Company/11111111-1111-1111-1111-111111111111")
@@ -327,7 +333,8 @@ def test_only_linked_resolves_just_the_endpoints(tmp_path, monkeypatch):
         return _result("no_match")
     monkeypatch.setattr(ftm, "resolve_entity", resolver)
     summary = ftm.run(path, "lv_business_register", only_linked=True, dry_run=True)
-    assert summary["orgs"] == 8 and summary["edges_kept"] == 4
+    assert summary["orgs"] == 8
+    assert summary["edges_kept"] == 4
     assert not {'IK "Jānis Paraugs"', "Anna Paraugs", 'SIA "Bez Saitēm"'} & set(seen)
 
 

@@ -18,7 +18,8 @@ def test_month_windows_half_open_and_year_rollover():
 def test_work_list_query_is_windowed_and_paged():
     q = mc.work_list_query("2024-05-01", "2024-06-01", 400)
     assert 'cdm:resource_legal' in q
-    assert '"2024-05-01"' in q and '"2024-06-01"' in q
+    assert '"2024-05-01"' in q
+    assert '"2024-06-01"' in q
     assert f"LIMIT {mc.WORK_PAGE} OFFSET 400" in q
 
 
@@ -33,7 +34,8 @@ def test_closure_queries_walk_frbr_without_reshaping_or_union():
     assert "expression_belongs_to_work" in qs[1]
     assert "manifestation_manifests_expression" in qs[2]
     for q in qs:
-        assert "UNION" not in q and "FILTER(?s" not in q
+        assert "UNION" not in q
+        assert "FILTER(?s" not in q
         assert "<http://x/w1> <http://x/w2>" in q
         assert "eli:" not in q
 
@@ -43,7 +45,8 @@ def test_write_artifact_manifest_and_checksum(tmp_path):
     m = mc.write_artifact(iter(lines), tmp_path, "2024-05")
     assert m["triples"] == 3
     art = tmp_path / m["artifact"]
-    assert art.exists() and m["bytes"] == art.stat().st_size
+    assert art.exists()
+    assert m["bytes"] == art.stat().st_size
     with gzip.open(art, "rt") as gz:
         assert len(gz.read().splitlines()) == 3
     manifest = json.loads((tmp_path / "cellar-cdm-2024-05.manifest.json").read_text())

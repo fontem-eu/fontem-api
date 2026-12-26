@@ -86,7 +86,8 @@ def test_load_tags_places_with_nuts_and_reduces_areas_to_points(db, tmp_path):
     geom_type, area = db.execute(
         "SELECT GeometryType(geom), area_m2 FROM osm.place WHERE osm_type = 'w'").fetchone()
     # A point, and the outline's size: 0.01 x 0.01 deg at the equator.
-    assert geom_type == "POINT" and 1.2e6 < area < 1.3e6
+    assert geom_type == "POINT"
+    assert 1.2e6 < area < 1.3e6
 
 
 def test_cafes_counted_in_the_municipality_and_per_nuts_region(db, tmp_path):

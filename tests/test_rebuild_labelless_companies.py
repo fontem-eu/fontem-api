@@ -75,7 +75,8 @@ def test_selection_is_a_label_lookup():
     q = v.queries[0]
     assert f"FILTER NOT EXISTS {{ ?s <{rsc._RDFS_LABEL}> ?l }}" in q
     assert "!=" not in q
-    assert "COUNT(" not in q and "GROUP BY" not in q
+    assert "COUNT(" not in q
+    assert "GROUP BY" not in q
 
 
 def test_both_subject_kinds_are_selected_and_nothing_else():
@@ -207,7 +208,8 @@ def test_a_company_rebuild_is_never_held_back():
 
 
 def test_what_a_rebuild_writes_back_excludes_edges_and_equivalences():
-    assert rsc._RDFS_LABEL in rsc._REWRITTEN and rsc._RDF_TYPE in rsc._REWRITTEN
+    assert rsc._RDFS_LABEL in rsc._REWRITTEN
+    assert rsc._RDF_TYPE in rsc._REWRITTEN
     assert _SAME_AS not in rsc._REWRITTEN
     assert _SUBSIDIARY_OF not in rsc._REWRITTEN
 

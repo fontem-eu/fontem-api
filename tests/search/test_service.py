@@ -131,7 +131,8 @@ def test_a_filter_leaves_data_sets_out():
 def test_a_snippet_shows_where_the_word_is():
     text = "Lorem ipsum dolor sit amet " * 20 + "climate action now " + "consectetur elit " * 20
     quoted = snippet("climate", text)
-    assert "climate action" in quoted and len(quoted) < 170
+    assert "climate action" in quoted
+    assert len(quoted) < 170
 
 
 def test_counts_are_the_stores_whatever_is_listed():

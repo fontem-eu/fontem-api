@@ -233,7 +233,8 @@ def test_write_entity_small_graph_uses_single_combined_update() -> None:
     write_entity("Q42", g, client, "http://v/sparql-auth")
     assert len(captured) == 1
     body = captured[0]
-    assert "DELETE" in body and "INSERT+DATA" in body.replace("%20", "+")
+    assert "DELETE" in body
+    assert "INSERT+DATA" in body.replace("%20", "+")
 
 
 def test_write_entity_large_graph_chunks_into_multiple_updates(
@@ -275,7 +276,8 @@ def test_write_entity_raises_on_500_response() -> None:
         write_entity("Q42", g, client, "http://v/sparql-auth")
         raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
-        assert "Q42" in str(exc) and "500" in str(exc)
+        assert "Q42" in str(exc)
+        assert "500" in str(exc)
 
 
 def test_write_entity_stops_chunking_when_first_update_fails(

@@ -72,4 +72,5 @@ def test_the_chunk_size_is_one_the_library_accepts():
     assert chunks, "no chunked batches left -- delete this test or restore them"
     for path, line, value in chunks:
         assert isinstance(value, ast.Constant), f"{path}:{line} chunk is not a literal"
-        assert isinstance(value.value, int) and value.value >= 1, f"{path}:{line}"
+        assert isinstance(value.value, int), f"{path}:{line}"
+        assert value.value >= 1, f"{path}:{line}"

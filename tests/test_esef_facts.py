@@ -201,8 +201,9 @@ def test_a_report_in_a_new_format_is_replaced_whole(db, tmp_path):
 @needs_db
 def test_a_file_shorter_than_its_header_loads_nothing(db, tmp_path):
     """A truncated file is refused whole: no report, no facts."""
+    path = write_file(tmp_path, LVMH_FACTS, claimed=len(LVMH_FACTS) + 5)
     with pytest.raises(ValueError):
-        store.load_file(db, write_file(tmp_path, LVMH_FACTS, claimed=len(LVMH_FACTS) + 5))
+        store.load_file(db, path)
     assert db.execute("SELECT count(*) FROM esef.report").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM esef.fact").fetchone()[0] == 0
 

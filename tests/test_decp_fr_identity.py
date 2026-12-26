@@ -14,7 +14,8 @@ def _groups(*versions) -> list[set[str]]:
 
 def test_a_modification_stays_with_its_contract():
     found = chains([version(), version(day="2024-09-01", number=1, montant=120_000.0)])
-    assert len(found) == 1 and len(found[0].versions) == 2
+    assert len(found) == 1
+    assert len(found[0].versions) == 2
 
 
 def test_a_cut_id_shared_by_other_holders_is_other_contracts():

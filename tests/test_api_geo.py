@@ -276,7 +276,8 @@ def test_nuts_regions_returns_flat_list_all_levels():
         r = client.get("/geo/nuts-regions")
         assert r.status_code == 200
         regions = r.json()["regions"]
-        assert isinstance(regions, list) and len(regions) >= 30
+        assert isinstance(regions, list)
+        assert len(regions) >= 30
         # each row is a lightweight name record (no geometry)
         row = regions[0]
         assert set(row) == _ROW_FIELDS
@@ -368,7 +369,8 @@ def test_nuts_regions_names_are_clean():
         for row in rows.values():
             for field in ("name", "name_latn", "name_native"):
                 value = row[field]
-                assert value == value.strip() and "  " not in value
+                assert value == value.strip()
+                assert "  " not in value
     finally:
         cleanup_dishka()
 
@@ -457,7 +459,8 @@ def test_search_index_is_folded():
     client = make_test_client(geo_source=_mock_geo_source([]))
     try:
         terms = client.get("/geo/nuts-search-index").json()["terms"]
-        assert "bergstrasse" in terms["DE715"] and "ß" not in terms["DE715"]
+        assert "bergstrasse" in terms["DE715"]
+        assert "ß" not in terms["DE715"]
         for value in list(terms.values())[:200]:
             assert value == value.lower()
             assert "  " not in value

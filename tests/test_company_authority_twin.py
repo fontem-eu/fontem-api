@@ -61,7 +61,8 @@ def test_the_lookup_walks_the_identity_class_and_keeps_the_authority():
     assert authority_twin(graph, "c-1") == "a-1"
     assert len(graph.asked) == 1
     query, kwargs = graph.asked[0]
-    assert "apoc.path.subgraphNodes" in query and "relationshipFilter: 'SAME_AS'" in query
+    assert "apoc.path.subgraphNodes" in query
+    assert "relationshipFilter: 'SAME_AS'" in query
     assert "WITH me WHERE me:Authority" in query
     assert kwargs == {"gid": "c-1"}
 

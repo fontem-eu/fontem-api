@@ -39,8 +39,9 @@ def test_off_peak_is_outside_7_to_20_paris(hour, minute, free):
 
 
 def test_the_guard_refuses_the_working_day_unless_forced():
+    ten = paris(10)
     with pytest.raises(ftp.BusyHours, match="--force-hours"):
-        ftp.require_off_peak(False, paris(10))
+        ftp.require_off_peak(False, ten)
     ftp.require_off_peak(True, paris(10))
     ftp.require_off_peak(False, paris(2))
 
@@ -120,7 +121,8 @@ class FakeServer:
         self.logins: list[tuple[str, str]] = []
 
     def connect(self, host: str, timeout: int = 0) -> FakeFtp:
-        assert host == CREDS.host and timeout
+        assert host == CREDS.host
+        assert timeout
         self.connections += 1
         self.open_now += 1
         self.max_open = max(self.max_open, self.open_now)
@@ -182,7 +184,8 @@ def test_fetch_keeps_a_new_stock_once_with_its_manifest(tmp_path: Path):
     assert (tmp_path / STOCK).read_bytes() == data
     assert not (tmp_path / f"{STOCK}.part").exists()
     manifest = ftp.read_manifest(tmp_path / STOCK)
-    assert manifest["bytes"] == len(data) and manifest["server_mdtm"] == "20260320140000"
+    assert manifest["bytes"] == len(data)
+    assert manifest["server_mdtm"] == "20260320140000"
     assert manifest["sha256"] == ftp.sha256(tmp_path / STOCK)
     assert "s3cret-pw" not in json.dumps(manifest)
     assert server.max_open == 1  # the listing's connection closed before the transfer's
@@ -218,9 +221,10 @@ def test_a_partial_file_from_an_earlier_run_is_resumed(tmp_path: Path):
 
 def test_the_guard_runs_before_any_connection(tmp_path: Path):
     server = FakeServer({STOCK: b"x"})
+    wanted = ftp.wanted(*ftp.ACCOUNTS_STOCK)
+    at_nine = transfer(server, Clock(), lambda: paris(9))
     with pytest.raises(ftp.BusyHours):
-        ftp.fetch(CREDS, tmp_path, ftp.wanted(*ftp.ACCOUNTS_STOCK),
-                  transfer=transfer(server, Clock(), lambda: paris(9)))
+        ftp.fetch(CREDS, tmp_path, wanted, transfer=at_nine)
     assert server.connections == 0
     got = ftp.fetch(CREDS, tmp_path, ftp.wanted(*ftp.ACCOUNTS_STOCK),
                     transfer=transfer(server, Clock(), lambda: paris(9)), force_hours=True)
@@ -234,12 +238,14 @@ def test_a_run_that_reaches_the_working_day_leaves_the_rest(tmp_path: Path):
     got = ftp.fetch(CREDS, tmp_path, ftp.wanted(*ftp.ACCOUNTS_STOCK),
                     transfer=transfer(server, Clock(), lambda: next(moments)))
     assert (got["fetched"], got["deferred"]) == (1, 1)
-    assert (tmp_path / STOCK).exists() and not (tmp_path / other).exists()
+    assert (tmp_path / STOCK).exists()
+    assert not (tmp_path / other).exists()
 
 
 def test_only_plain_names_with_the_prefix_and_suffix_are_wanted():
     want = ftp.wanted(*ftp.ACCOUNTS_STOCK)
     assert want(STOCK)
     assert not want("stock_RNE_formalites_NIVEAU1_20260304_1400.zip")
-    assert not want(f"../{STOCK}") and not want(f"sub/{STOCK}")
+    assert not want(f"../{STOCK}")
+    assert not want(f"sub/{STOCK}")
     assert not want(STOCK + ".part")

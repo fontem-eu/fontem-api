@@ -37,17 +37,22 @@ def test_one_contract_with_its_buyer_and_clauses():
         marcheInnovant=False, idAccordCadre="2021 AC-04", origineUE=float("nan"),
         procedure="Appel d’offres ouvert"))
     buyer = _payloads(events, "UpsertAuthority")[0]
-    assert buyer["national_id"] == BUYER and buyer["nuts"] == "FR101"
+    assert buyer["national_id"] == BUYER
+    assert buyer["nuts"] == "FR101"
     contract = _payloads(events, "UpsertContract")[0]
     assert contract["contract_key"] == f"decp-fr:{BUYER}2024M01200_45233141"
     assert contract["authority_id"] == buyer["authority_id"]
     assert (contract["value_eur"], contract["framework_max_value_eur"]) == (100_500.0, 100_500.0)
     assert (contract["signed_date"], contract["publication_date"]) == ("2024-03-01", "2024-03-09")
     assert (contract["nuts"], contract["cpv"]) == ("FR101", "45233141")
-    assert contract["procedure_type"] == "open" and contract["execution_days"] == 1461
-    assert contract["is_green"] is True and contract["is_framework"] is True
-    assert "social_considerations" not in contract and "eu_origin_share" not in contract
-    assert contract["is_innovative"] is False and contract["advance_rate"] == 0.05
+    assert contract["procedure_type"] == "open"
+    assert contract["execution_days"] == 1461
+    assert contract["is_green"] is True
+    assert contract["is_framework"] is True
+    assert "social_considerations" not in contract
+    assert "eu_origin_share" not in contract
+    assert contract["is_innovative"] is False
+    assert contract["advance_rate"] == 0.05
     assert contract["framework_id"] == f"decp-fr:{SIREN}:2021AC-04"
     assert contract["parties"] == [{
         "company_gmr_id": gmr_id.from_national_id("FRA", COLAS[:9]),
@@ -69,7 +74,8 @@ def test_a_foreign_holder_is_a_company_under_its_vat():
     company = _payloads(events, "UpsertCompany")[0]
     assert (company["country"], company["vat"]) == ("ESP", "ESB62652854")
     party = _payloads(events, "UpsertContract")[0]["parties"][0]
-    assert party["company_gmr_id"] == company["gmr_id"] and "sme" not in party
+    assert party["company_gmr_id"] == company["gmr_id"]
+    assert "sme" not in party
 
 
 def test_modifications_and_a_call_offs_nature():
@@ -77,7 +83,8 @@ def test_modifications_and_a_call_offs_nature():
                      version(day="2024-09-01", number=1, montant=120_000.0, dureeMois=12))
     contract = _payloads(events, "UpsertContract")[0]
     assert contract["contract_type"] == "Travaux (marché subséquent)"
-    assert contract["current_value"] == 120_000.0 and contract["modification_count"] == 1
+    assert contract["current_value"] == 120_000.0
+    assert contract["modification_count"] == 1
     assert contract["modification_dates"] == ["2024-09-01"]
     assert contract["modified_execution_days"] == 365
 
@@ -86,7 +93,8 @@ def test_an_unchanged_contract_is_not_emitted_again():
     shard = d.Shard({})
     assert _events(shard, version())
     again = d.Shard(shard.contracts)
-    assert not _events(again, version()) and not d.withdrawn(again)
+    assert not _events(again, version())
+    assert not d.withdrawn(again)
 
 
 def test_a_contract_keeps_its_key_when_a_feed_joins():
@@ -96,7 +104,8 @@ def test_a_contract_keeps_its_key_when_a_feed_joins():
                      version("0024M012", sourceDataset="arnia"))
     contract = _payloads(joined, "UpsertContract")[0]
     assert contract["contract_key"] == first["contract_key"]
-    assert len(contract["source_ids"]) == 2 and not _payloads(joined, "RetireRegisterContract")
+    assert len(contract["source_ids"]) == 2
+    assert not _payloads(joined, "RetireRegisterContract")
 
 
 def test_two_contracts_that_turn_out_to_be_one():
@@ -108,8 +117,10 @@ def test_two_contracts_that_turn_out_to_be_one():
     events = _events(merged, version("2024M01200"), version("77AB", sourceDataset="arnia"))
     retired = _payloads(events, "RetireRegisterContract")
     kept = _payloads(events, "UpsertContract")[0]["contract_key"]
-    assert [r["superseded_by"] for r in retired] == [kept] and retired[0]["contract_key"] != kept
-    assert [t for t, *_ in events][-1] == "RetireRegisterContract" and len(merged.contracts) == 1
+    assert [r["superseded_by"] for r in retired] == [kept]
+    assert retired[0]["contract_key"] != kept
+    assert [t for t, *_ in events][-1] == "RetireRegisterContract"
+    assert len(merged.contracts) == 1
 
 
 def test_a_withdrawn_contract_goes_but_a_failed_feed_does_not_empty_the_graph(caplog):
@@ -117,10 +128,12 @@ def test_a_withdrawn_contract_goes_but_a_failed_feed_does_not_empty_the_graph(ca
     shard = d.Shard(dict(held))
     shard.seen = set(held) - {"k7"}
     event = d.withdrawn(shard)[0]
-    assert event[0] == "RetireRegisterContract" and event[3]["reason"] == "no_longer_published"
+    assert event[0] == "RetireRegisterContract"
+    assert event[3]["reason"] == "no_longer_published"
     validate(event[0], 1, event[3])
     assert "k7" not in shard.contracts
-    assert not d.withdrawn(d.Shard(dict(held))) and "kept" in caplog.text
+    assert not d.withdrawn(d.Shard(dict(held)))
+    assert "kept" in caplog.text
 
 
 def test_ids_a_url_cannot_carry():
@@ -137,7 +150,8 @@ def test_a_file_that_shrank_is_refused():
 
 
 def test_shards():
-    assert d.parse_shards("0-1") == range(2) and d.parse_shards("7") == range(7, 8)
+    assert d.parse_shards("0-1") == range(2)
+    assert d.parse_shards("7") == range(7, 8)
     with pytest.raises(Exception, match="0-99"):
         d.parse_shards("5-100")
 
@@ -212,14 +226,17 @@ def test_a_whole_run_over_a_file_then_a_second_one(tmp_path):
     assert {e["payload"]["national_id"] for e in log.sample
             if e["event_type"] == "UpsertAuthority"} == {BUYER, other}
     eiffage = next(e["payload"] for e in log.sample if e["payload"].get("name") == "Eiffage Route")
-    assert eiffage["registered_as"] == "398762211" and "nuts" not in eiffage
-    assert eiffage["activity_code"] == "42.11Z" and eiffage["size_category"] == "GE"
+    assert eiffage["registered_as"] == "398762211"
+    assert "nuts" not in eiffage
+    assert eiffage["activity_code"] == "42.11Z"
+    assert eiffage["size_category"] == "GE"
 
     second = DryRunEventLog()
     emitter = d.Emitter(second)
     d.load_companies(path, range(100), state, emitter)
     counts = d.load_contracts(path, range(100), state, emitter, {}, TODAY, tmp_path)
-    assert second.total == 0 and counts["unchanged"] == 2
+    assert second.total == 0
+    assert counts["unchanged"] == 2
 
     # A slice reads only its buyers: Paris's SIREN ends in 16.
     sliced = DryRunEventLog()

@@ -14,7 +14,8 @@ def test_register_link_checks_block_and_cover_every_edge_type():
            "keys.ftm_edges_have_source")
     for aid in ids:
         a = by_id()[aid]
-        assert a.severity == BLOCK and a.engine == "cypher", aid
+        assert a.severity == BLOCK, aid
+        assert a.engine == "cypher", aid
         assert "OWNS|CONTROLS|DIRECTOR_OF|REPRESENTATIVE_OF|DIRECTS" in a.query, aid
 
 
@@ -25,12 +26,15 @@ def test_people_are_allowed_and_held_to_their_register():
     for aid in ("keys.person_has_register", "values.person_has_name", "refs.person_no_stub",
                 "refs.register_directs_person_to_company"):
         a = by_id()[aid]
-        assert a.severity == BLOCK and a.engine == "cypher" and "Person" in a.query, aid
+        assert a.severity == BLOCK, aid
+        assert a.engine == "cypher", aid
+        assert "Person" in a.query, aid
 
 
 def test_a_person_may_own_or_direct_but_only_a_company():
     query = by_id()["refs.ftm_edges_between_legal_entities"].query
-    assert "a:Person" in query and "b:Person" not in query
+    assert "a:Person" in query
+    assert "b:Person" not in query
 
 
 def test_latvian_band_passes_where_not_loaded_and_bounds_a_load():

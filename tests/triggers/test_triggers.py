@@ -153,7 +153,8 @@ def test_a_dry_run_sends_and_marks_nothing():
     queue = Queue([Task("1", {})])
     trigger = Numbered([Step([_company("a")], [Done("1", "loaded")])])
     assert cli.run_trigger(trigger, queue, None, until=1e12)["loaded"] == 1
-    assert not queue.ended and not queue.asked_again
+    assert not queue.ended
+    assert not queue.asked_again
 
 
 def test_a_sample_queues_no_more_than_it_runs():

@@ -52,9 +52,11 @@ def stores(monkeypatch):
 def test_the_envelope_is_the_one_the_page_reads(stores):
     client, _ = stores
     body = client.get("/search/results", params={"q": "rape", "lang": "pt"}).json()
-    assert body["mode"] == "stores" and body["partial"] == ["contract"]
+    assert body["mode"] == "stores"
+    assert body["partial"] == ["contract"]
     assert [r["id"] for r in body["results"]] == ["crim_off_cat", "c1", "p1"]
-    assert body["counts"] == {"company": 1} and body["has_more"] is False
+    assert body["counts"] == {"company": 1}
+    assert body["has_more"] is False
     assert body["results"][2]["title"] == "Proibir"
     assert body["results"][2]["title_original"] == "Ban it"
 
@@ -77,7 +79,8 @@ def test_what_is_asked(stores):
     assert asked.types == ("company", "contract")
     assert asked.filters == Filters(country="PRT", nuts="PT", nuts_country="PRT",
                                     date_from="2024-01-01")
-    assert asked.near.country == "PRT" and "PT170" in asked.near.level3
+    assert asked.near.country == "PRT"
+    assert "PT170" in asked.near.level3
 
 
 def test_a_country_that_is_no_code_cannot_reach_the_query(stores):
@@ -143,7 +146,8 @@ def test_health_dates_the_ranks(stores, monkeypatch):
     answer = client.get("/search/health")
     body = answer.json()
     assert answer.headers["cache-control"] == "no-store"
-    assert body["ranks_computed_at"] == at and body["ranks_age_hours"] == pytest.approx(5, abs=0.1)
+    assert body["ranks_computed_at"] == at
+    assert body["ranks_age_hours"] == pytest.approx(5, abs=0.1)
     assert set(body["steps"]) == {"ranks", "sitemaps"}
 
 

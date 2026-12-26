@@ -158,7 +158,8 @@ def test_near_the_reader(graph):
 def test_parliament(graph):
     assert _ids(_find(graph, "animal welfare", ["debate"])) == {("debate", "d1")}
     said = _find(graph, "følende", ["debate"])
-    assert _ids(said) == {("debate", "d1")} and said.counts == {"debate": 1}
+    assert _ids(said) == {("debate", "d1")}
+    assert said.counts == {"debate": 1}
     for query in ("ajustamento carbonico", "2025/0419(COD)"):
         assert _ids(_find(graph, query, ["procedure"])) == {("procedure", "2025-0419")}
     # By the vote's date: a procedure has none of its own.

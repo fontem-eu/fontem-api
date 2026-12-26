@@ -32,18 +32,21 @@ def test_events_are_counted_by_type_and_nothing_is_written():
 
 def test_an_invalid_payload_is_refused_just_like_the_real_log():
     log = DryRunEventLog()
+    batch = log.batch(uuid.uuid4(), "test")
     with pytest.raises(Exception):
-        with log.batch(uuid.uuid4(), "test") as emit:
+        with batch as emit:
             emit.upsert("UpsertCompany", iri="urn:c:1", domain="company",
                         payload={"not": "a company"})
 
 
 def test_a_failed_batch_contributes_nothing():
     log = DryRunEventLog()
+    batch = log.batch(uuid.uuid4(), "test")
+    boom = RuntimeError("boom")
     with pytest.raises(RuntimeError):
-        with log.batch(uuid.uuid4(), "test") as emit:
+        with batch as emit:
             _upsert(emit)
-            raise RuntimeError("boom")
+            raise boom
     assert log.total == 0
     assert log.batches == 0
 

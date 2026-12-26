@@ -237,9 +237,8 @@ def digest(body: dict) -> str:
 
 def record_emitted(conn: psycopg.Connection, rows: list[tuple[str, str, str, str | None]]) -> None:
     """Note (agent, uin, digest, company) as emitted."""
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO infofin.emitted (agent, uin, digest, company) VALUES (%s, %s, %s, %s) "
-                "ON CONFLICT (agent, uin) DO UPDATE SET digest = excluded.digest, "
-                "company = excluded.company, emitted_at = now()", rows)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO infofin.emitted (agent, uin, digest, company) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (agent, uin) DO UPDATE SET digest = excluded.digest, "
+            "company = excluded.company, emitted_at = now()", rows)

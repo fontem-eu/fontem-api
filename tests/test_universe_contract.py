@@ -63,7 +63,7 @@ def _bars(path, close, days=5):
         f"{d},{close},{close},{close},{close},100\n" for d in rows), encoding="utf-8")
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(tmp_path):
     prices = tmp_path / "prices"
     (prices / "daily").mkdir(parents=True)

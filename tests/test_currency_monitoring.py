@@ -70,14 +70,16 @@ def test_the_price_layer_names_currencies_that_do_not_convert(tmp_path, monkeypa
     assert body["listing_currencies_unconvertible"] == ["KWF"]
     check = by_id()["pipeline.listing_currencies_convertible"]
     ok, observed = check.evaluate(body)
-    assert not ok and "KWF" in observed
+    assert not ok
+    assert "KWF" in observed
 
 
 def test_the_convertible_check_passes_when_every_currency_converts():
     check = by_id()["pipeline.listing_currencies_convertible"]
     ok, observed = check.evaluate({"listing_currencies": ["EUR", "GBp"],
                                    "listing_currencies_unconvertible": []})
-    assert ok and "2 currencies" in observed
+    assert ok
+    assert "2 currencies" in observed
 
 
 def test_recent_financial_years_need_a_currency():
@@ -96,7 +98,8 @@ def test_known_filers_currencies_are_a_canary():
     check = by_id()["golden.filing_currencies"]
     assert check.evaluate({"found": 5})[0]
     ok, observed = check.evaluate({"found": 4})
-    assert not ok and "4" in observed
+    assert not ok
+    assert "4" in observed
 
 
 def test_mixed_currency_filings_stay_in_one_currency():
@@ -108,8 +111,10 @@ def test_mixed_currency_filings_stay_in_one_currency():
 def test_the_last_fiscal_year_must_be_loaded():
     esef = by_id()["coverage.esef_previous_fiscal_year_loaded"]
     edgar = by_id()["coverage.edgar_previous_fiscal_year_loaded"]
-    assert esef.evaluate({"found": 2341})[0] and not esef.evaluate({"found": 12})[0]
-    assert edgar.evaluate({"found": 4125})[0] and not edgar.evaluate({"found": 98})[0]
+    assert esef.evaluate({"found": 2341})[0]
+    assert not esef.evaluate({"found": 12})[0]
+    assert edgar.evaluate({"found": 4125})[0]
+    assert not edgar.evaluate({"found": 98})[0]
 
 
 def test_home_listings_must_mostly_say_their_currency(tmp_path):
@@ -124,7 +129,8 @@ def test_home_listings_must_mostly_say_their_currency(tmp_path):
     assert (stats["home_symbols_with_data"], stats["home_symbols_with_currency"]) == (3, 2)
     check = by_id()["pipeline.home_listing_currency_known"]
     ok, observed = check.evaluate(stats)
-    assert not ok and "2 of 3" in observed
+    assert not ok
+    assert "2 of 3" in observed
 
 
 def test_eps_scale_breaks_must_stay_rare():

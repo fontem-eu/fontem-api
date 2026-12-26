@@ -40,23 +40,30 @@ def unit(name: str) -> dict:
 def test_a_release_filed_under_two_types_keeps_both():
     u = unit("press")
     assert (u["agent"], u["uin"]) == ("MKW", "117523_20261216")
-    assert u["type_codes"] == ["001006", "001007"] and u["type_code"] == "001006"
-    assert u["lei"] == "969500A4R8HLXMZQDT80" and u["isin"] == "FR0013482791"
-    assert u["language"] == "en" and u["format"] == "pdf"
+    assert u["type_codes"] == ["001006", "001007"]
+    assert u["type_code"] == "001006"
+    assert u["lei"] == "969500A4R8HLXMZQDT80"
+    assert u["isin"] == "FR0013482791"
+    assert u["language"] == "en"
+    assert u["format"] == "pdf"
     assert u["file"] == "MKW/2026/12/FCMKW117523_20261216.pdf"
-    assert "Bloomberg" in u["distribution"] and u["status"] == "NEW"
+    assert "Bloomberg" in u["distribution"]
+    assert u["status"] == "NEW"
     assert json.loads(u["raw"]) == record("press")
 
 
 def test_an_annual_report_is_an_esef_zip():
     u = unit("esef")
-    assert u["issuer"] == "CHRISTIAN DIOR SE" and u["lei"] == "969500WESYQMQ1F2C272"
-    assert u["type_code"] == "003000" and u["format"] == "zip"
+    assert u["issuer"] == "CHRISTIAN DIOR SE"
+    assert u["lei"] == "969500WESYQMQ1F2C272"
+    assert u["type_code"] == "003000"
+    assert u["format"] == "zip"
 
 
 def test_a_correction_names_the_unit_it_corrects():
     u = unit("rectif")
-    assert u["status"] == "REC" and u["amends"] == "BWR/170210_20261110"
+    assert u["status"] == "REC"
+    assert u["amends"] == "BWR/170210_20261110"
 
 
 @pytest.mark.parametrize("rel, agent, want", [
@@ -72,8 +79,10 @@ def test_an_amended_unit_is_read_from_its_metadata_file_name(rel, agent, want):
 
 def test_an_old_unit_without_dates_or_lei_is_kept():
     u = unit("old")
-    assert u["sent_to_amf"] is None and u["transmitted"]
-    assert u["lei"] is None and u["issuer"] == "IPSOGEN"
+    assert u["sent_to_amf"] is None
+    assert u["transmitted"]
+    assert u["lei"] is None
+    assert u["issuer"] == "IPSOGEN"
 
 
 def test_placeholders_are_no_values():
@@ -81,7 +90,9 @@ def test_placeholders_are_no_values():
            "identificationsociete_iso_code_tkr_iso_cd_tkr": "99999999",
            "uin_dat_mar": "9999-01-01T00:00:00+00:00"}
     u = dict(zip(index.COLUMNS, index.row(rec)))
-    assert u["isin"] is None and u["ticker"] is None and u["sent_to_market"] is None
+    assert u["isin"] is None
+    assert u["ticker"] is None
+    assert u["sent_to_market"] is None
 
 
 def test_a_unit_without_its_agent_code_takes_it_from_its_file():
@@ -100,7 +111,8 @@ def test_a_unit_kept_from_the_market_is_dated_by_its_sending_to_the_amf():
     stored = {**u, "sent_to_market": datetime(8887, 12, 31, 23, tzinfo=timezone.utc)}
     body = graph.payload(stored, None)
     validate("UpsertDisclosure", 1, body)
-    assert body["year"] == 2026 and "sent_to_market" not in body["details"]
+    assert body["year"] == 2026
+    assert "sent_to_market" not in body["details"]
 
 
 def test_a_record_without_its_keys_is_not_a_unit():
@@ -111,9 +123,12 @@ def test_a_unit_becomes_a_disclosure_with_every_field():
     body = graph.payload({**unit("press"), "digest": None},
                          graph.Filer("5a0c3f9e-46a4-5d5b-9a43-1d1c6b2a0001"))
     validate("UpsertDisclosure", 1, body)
-    assert body["system"] == "fr-info-financiere" and body["disclosure_id"] == "MKW/117523_20261216"
-    assert body["filed_date"] == "2026-12-16" and body["year"] == 2026
-    assert body["title_lang"] == "en" and body["disclosure_type"] == "001006"
+    assert body["system"] == "fr-info-financiere"
+    assert body["disclosure_id"] == "MKW/117523_20261216"
+    assert body["filed_date"] == "2026-12-16"
+    assert body["year"] == 2026
+    assert body["title_lang"] == "en"
+    assert body["disclosure_type"] == "001006"
     assert body["url"].endswith("/OPENDATA/AMF/MKW/2026/12/FCMKW117523_20261216.pdf")
     details = body["details"]
     assert details["type_codes"] == "001006,001007"
@@ -124,7 +139,8 @@ def test_a_unit_becomes_a_disclosure_with_every_field():
 def test_a_unit_is_dated_by_its_release_to_the_market():
     body = graph.payload(unit("old"), None)  # no date of sending to the AMF
     validate("UpsertDisclosure", 1, body)
-    assert body["filed_date"] == "2012-01-05" and "company_gmr_id" not in body
+    assert body["filed_date"] == "2012-01-05"
+    assert "company_gmr_id" not in body
     assert body["details"]["transmitted"].startswith("2012-01-04")
 
 
@@ -339,7 +355,8 @@ class _Store:
 def test_files_are_fetched_once_esef_first(conn):
     index.write(conn, [record(n) for n in ALL])
     paths = cache.missing(conn, limit=10)
-    assert paths[0].endswith(".zip") and len(paths) == 5
+    assert paths[0].endswith(".zip")
+    assert len(paths) == 5
     store = _Store()
     answers = _Answers((200, b"PK zip"), (404, b""), *[(200, b"%PDF")] * 3)
     counts = cache.fetch(conn, store, answers, paths, pause=0, sleep=lambda _s: None)
@@ -392,10 +409,12 @@ def test_the_graph_is_told_once_and_again_when_a_company_appears(conn):
     index.write(conn, [record(n) for n in ALL])
     log = _Log()
     first = job.step_graph(conn, _Graph(), log)
-    assert first["emitted"] == 5 and first["without_company"] == 5
+    assert first["emitted"] == 5
+    assert first["without_company"] == 5
     assert job.step_graph(conn, _Graph(), log)["emitted"] == 0
     third = job.step_graph(conn, _Graph({"969500WESYQMQ1F2C272": DIOR}), log)
-    assert third["emitted"] == 1 and log.events[-1]["company_gmr_id"] == DIOR
+    assert third["emitted"] == 1
+    assert log.events[-1]["company_gmr_id"] == DIOR
     nolei = _Graph({"969500WESYQMQ1F2C272": DIOR}, {unit("nolei")["isin"]: "c-isin"})
     assert job.step_graph(conn, nolei, DryRunEventLog())["emitted"] == 1
     assert job.step_graph(conn, nolei, log)["emitted"] == 1  # the dry run noted nothing
@@ -450,8 +469,9 @@ def test_an_export_cut_short_is_read_again_then_fails_the_run(conn):
     api = _Api([record(n) for n in ALL], cut=1)
     counts = job.step_index(conn, api, full=True, sample=None)
     assert (counts["read"], api.exports) == (5, 2)
+    short = _Api([record(n) for n in ALL], cut=9)
     with pytest.raises(RuntimeError, match="short after 3 reads"):
-        job.step_index(conn, _Api([record(n) for n in ALL], cut=9), full=True, sample=None)
+        job.step_index(conn, short, full=True, sample=None)
 
 
 @needs_db

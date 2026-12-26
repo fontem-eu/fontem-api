@@ -70,7 +70,8 @@ def test_entity_kind_is_never_sent():
          "cik": None, "active": True, "legal_form": None,
          "postal_code": None},
     ]), ["a"])
-    assert payloads and "entity_kind" not in payloads[0]
+    assert payloads
+    assert "entity_kind" not in payloads[0]
     # ...and not smuggled in through the identity block either, which is
     # where load_gleif sends it.
     assert "entity_kind" not in payloads[0]["identity"]

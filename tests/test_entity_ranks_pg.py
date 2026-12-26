@@ -112,7 +112,8 @@ def test_a_cluster_is_ranked_by_all_its_records(ranked):
 
 def test_only_what_says_something_is_kept(ranked):
     ranks = _ranks(ranked)
-    assert "c4" not in ranks and ranks["c5"][3] == "DEU"
+    assert "c4" not in ranks
+    assert ranks["c5"][3] == "DEU"
     assert {"l1", "l2"} <= set(ranks)  # every lobbyist
 
 

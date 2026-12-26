@@ -165,7 +165,8 @@ def test_a_company_of_the_same_name_is_not_it():
     answer = _resolve_match("an-lei-record", "name_country", 0.95)
     for vat in (None, "FR32831133772"):
         result, _ = _matched(answer, vat=vat)
-        assert result.layer == 5 and result.created_new
+        assert result.layer == 5
+        assert result.created_new
         assert result.gmr_id != "an-lei-record"
 
 
@@ -176,7 +177,8 @@ def test_a_name_alone_joins_a_record_that_is_a_name_alone():
     assert (result.gmr_id, result.layer, result.resolver_tier) == ("a-name", 2, "name_country")
     # But not for an organization that has a number: that says more.
     result, matcher = _matched(answer, vat="FR32831133772")
-    assert result.layer == 5 and result.created_new
+    assert result.layer == 5
+    assert result.created_new
     assert matcher.match_company("AMARANTE", "FR", vat="FR32831133772").gmr_id == result.gmr_id
 
 
@@ -184,7 +186,8 @@ def test_a_similar_name_is_never_it():
     """"Virgile Baudrot" is not "Virgile", however well it scores."""
     for conf in (0.5, 0.92, 0.94):
         result, _ = _matched(_resolve_ambiguous(top_conf=conf), name="Virgile Baudrot")
-        assert result.layer == 5 and result.created_new
+        assert result.layer == 5
+        assert result.created_new
 
 
 def test_an_older_resolver_that_does_not_say_is_read_as_identified():

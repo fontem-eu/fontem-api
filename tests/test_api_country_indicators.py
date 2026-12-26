@@ -121,7 +121,8 @@ def test_gdp_per_person_falls_back_to_the_newest_year_with_a_population(client):
     assert el["gdp_eur"]["year"] == THIS_YEAR - 1
     assert el["gdp_per_person_eur"] == {
         "value": pytest.approx(236_000e6 / 10_400_000, abs=0.01), "year": THIS_YEAR - 2}
-    assert "hdi" not in el and "area_km2" not in el
+    assert "hdi" not in el
+    assert "area_km2" not in el
 
 
 def test_only_the_stores_countries_are_answered(client):

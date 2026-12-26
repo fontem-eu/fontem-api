@@ -436,14 +436,16 @@ _TITLE_HEADER = ("Operation_Unique_Identifier,CountryCode,"
 def test_an_english_name_is_stated_as_english():
     row = "https://linkedopendata.eu/entity/Q7,LT,Fund of Funds,Fondų fondas\n"
     rec = list(parse_kohesio_csv((_TITLE_HEADER + row).encode(), since=None))[0]
-    assert rec["title"] == "Fund of Funds" and rec["title_lang"] == "en"
+    assert rec["title"] == "Fund of Funds"
+    assert rec["title_lang"] == "en"
 
 
 def test_a_programme_language_fallback_claims_no_language():
     """Kohesio does not say which language the programme's name is in."""
     row = "https://linkedopendata.eu/entity/Q8,PL,,Opieka nad dziećmi do lat 3\n"
     rec = list(parse_kohesio_csv((_TITLE_HEADER + row).encode(), since=None))[0]
-    assert rec["title"] == "Opieka nad dziećmi do lat 3" and rec["title_lang"] is None
+    assert rec["title"] == "Opieka nad dziećmi do lat 3"
+    assert rec["title_lang"] is None
 
 
 def test_the_disclosure_payload_carries_the_title_language():
@@ -461,7 +463,8 @@ def test_greece_is_fetched_under_its_iso_code():
     EL-… does not. Its gateway answers the missing one with a 504, so "EL"
     read as an outage and Greece was skipped on every run."""
     from src.etl.load_eu_knowledge_graph import EU_COUNTRIES  # pylint: disable=import-outside-toplevel
-    assert "GR" in EU_COUNTRIES and "EL" not in EU_COUNTRIES
+    assert "GR" in EU_COUNTRIES
+    assert "EL" not in EU_COUNTRIES
     assert len(EU_COUNTRIES) == len(set(EU_COUNTRIES)) == 27
 
 
@@ -480,7 +483,8 @@ def test_a_5xx_is_retried_before_the_country_counts_as_failed(monkeypatch):
     monkeypatch.setattr(_http_retry.httpx, "get", fake_get)
     monkeypatch.setattr(_http_retry.time, "sleep", lambda _s: None)
     assert load_eu_knowledge_graph.download_country_csv("GR") == b"csv"
-    assert len(calls) == 2 and "GR-pp21-27-latest.csv" in calls[0]
+    assert len(calls) == 2
+    assert "GR-pp21-27-latest.csv" in calls[0]
 
 
 def test_a_failed_country_fails_the_run_after_the_rest_are_emitted(monkeypatch):

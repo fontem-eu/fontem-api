@@ -336,14 +336,13 @@ def _write_rows(conn: psycopg.Connection, rows: list[tuple]) -> int:
 def write_types(conn: psycopg.Connection, records: Iterable[dict]) -> int:
     """Replace the document types."""
     rows = [r for r in map(type_row, records) if r]
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO infofin.type (code, type_fr, subtype_fr, type_en, subtype_en, raw) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (code) DO UPDATE SET "
-                "type_fr = excluded.type_fr, subtype_fr = excluded.subtype_fr, "
-                "type_en = excluded.type_en, subtype_en = excluded.subtype_en, raw = excluded.raw",
-                rows)
+    with conn.transaction(), conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO infofin.type (code, type_fr, subtype_fr, type_en, subtype_en, raw) "
+            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (code) DO UPDATE SET "
+            "type_fr = excluded.type_fr, subtype_fr = excluded.subtype_fr, "
+            "type_en = excluded.type_en, subtype_en = excluded.subtype_en, raw = excluded.raw",
+            rows)
     return len(rows)
 
 

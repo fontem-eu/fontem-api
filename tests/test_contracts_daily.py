@@ -44,7 +44,8 @@ def test_days_newest_first_and_the_newest_days_biggest():
     # The biggest is looked for on the newest day with publications only.
     assert second.kwargs == {"day": "2026-12-04", "next": "2026-12-05"}
     # In the reader's language, with the stored original beside it.
-    assert "title_pt" in second.args[0] and "name_pt" in second.args[0]
+    assert "title_pt" in second.args[0]
+    assert "name_pt" in second.args[0]
 
 
 def test_a_window_with_no_publication_has_no_biggest_to_look_for():

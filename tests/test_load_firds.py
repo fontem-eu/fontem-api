@@ -362,7 +362,8 @@ def test_download_zip_writes_cache_on_miss_and_reads_on_hit(tmp_path, monkeypatc
 
     # Miss → network + cache write.
     buf = load_firds.download_zip(url)
-    assert buf is not None and buf.getvalue() == body
+    assert buf is not None
+    assert buf.getvalue() == body
     assert calls["n"] == 1
     cached = tmp_path / "DLTINS_20260527_01of01.zip"
     assert cached.read_bytes() == body
@@ -370,7 +371,8 @@ def test_download_zip_writes_cache_on_miss_and_reads_on_hit(tmp_path, monkeypatc
 
     # Hit → cache read, no network.
     buf2 = load_firds.download_zip(url)
-    assert buf2 is not None and buf2.getvalue() == body
+    assert buf2 is not None
+    assert buf2.getvalue() == body
     assert calls["n"] == 1, "second call must NOT re-fetch on cache hit"
 
 

@@ -54,8 +54,10 @@ def _fields(found):
 
 def test_a_pair_that_agrees_is_one_contract_with_nothing_flagged():
     out = unify(_detail(), [TED, BASE])
-    assert out["conflicts"] == [] and out["sources"] == ["ted", "base-pt"]
-    assert out["value_eur"] == 1000.0 and out["authority"]["authority_id"] == "a-ted"
+    assert out["conflicts"] == []
+    assert out["sources"] == ["ted", "base-pt"]
+    assert out["value_eur"] == 1000.0
+    assert out["authority"]["authority_id"] == "a-ted"
     assert [w["gmr_id"] for w in out["winners"]] == ["g-ted"]
     assert out["register"]["legal_basis"] == "Art. 20.º"
     assert out["register"]["source_url"].endswith("type=contratos&id=11486932")
@@ -64,7 +66,9 @@ def test_a_pair_that_agrees_is_one_contract_with_nothing_flagged():
 
 def test_a_contract_with_no_twin_is_left_as_it_is():
     out = unify(_detail(), [])
-    assert out["sources"] == ["ted"] and out["conflicts"] == [] and out["lots"] == []
+    assert out["sources"] == ["ted"]
+    assert out["conflicts"] == []
+    assert out["lots"] == []
     assert unify(_detail(source="base-pt"), None)["sources"] == ["base-pt"]
     assert unify(_detail(), [TED])["value_eur"] == 1000.0
 
@@ -89,14 +93,16 @@ def test_a_disputed_value_shows_the_registers_and_keeps_teds_beside_it():
 
 def test_a_value_only_the_register_states_fills_the_gap():
     out = unify(_detail(value_eur=None), [{**TED, "value_eur": None}, _lot()])
-    assert out["value_eur"] == 1000.0 and out["conflicts"] == []
+    assert out["value_eur"] == 1000.0
+    assert out["conflicts"] == []
 
 
 def test_the_registers_price_is_shown_even_where_the_two_agree():
     """Lists and totals read the register's price (_value_quality, point 4);
     the page names the same figure, flagged or not."""
     out = unify(_detail(), [TED, _lot(value_eur=1005.0)])
-    assert out["value_eur"] == 1005.0 and out["conflicts"] == []
+    assert out["value_eur"] == 1005.0
+    assert out["conflicts"] == []
 
 
 def test_teds_marks_about_its_own_value_go_with_it():
@@ -111,10 +117,12 @@ def test_a_list_row_takes_the_registers_price_and_drops_teds_marks():
            "value_quarantined": False, "estimated_value_eur": 900.0, "title": "x"}
     out = register_priced(dict(row), 1000.0)
     assert out["value_eur"] == 1000.0
-    assert out["value_low_confidence"] is None and out["value_currency"] is None
+    assert out["value_low_confidence"] is None
+    assert out["value_currency"] is None
     assert out["value_quarantined"] is None
     # Not a mark about TED's award value: the estimate stays, labelled as one.
-    assert out["estimated_value_eur"] == 900.0 and out["title"] == "x"
+    assert out["estimated_value_eur"] == 900.0
+    assert out["title"] == "x"
     assert register_priced(dict(row), None) == row
 
 
@@ -183,7 +191,8 @@ def test_a_disputed_buyer_shows_the_registers_buyer():
     ted = {**TED, "buyers": [_a("Hospital do Espírito Santo de Évora, E. P. E.", "a-hese")]}
     out = unify(_detail(), [ted, base])
     assert [c["field"] for c in out["conflicts"]] == ["buyer"]
-    assert out["authority"]["authority_id"] == "a-uls" and out["authority"]["name_original"] is None
+    assert out["authority"]["authority_id"] == "a-uls"
+    assert out["authority"]["name_original"] is None
 
 
 def test_procedure_tenders_criterion_and_cpv_disagreements():
@@ -202,14 +211,18 @@ def test_disputed_integrity_fields_show_the_registers_and_the_flags_follow():
                                 "is_price_only": True, "integrity_red_flags": 2})
     out = unify(detail, [ted, _lot(tenders_received=4)])
     integrity = out["integrity"]
-    assert integrity["tenders_received"] == 4 and integrity["award_criterion_type"] == "meat"
-    assert integrity["is_single_bidder"] is False and integrity["is_price_only"] is False
+    assert integrity["tenders_received"] == 4
+    assert integrity["award_criterion_type"] == "meat"
+    assert integrity["is_single_bidder"] is False
+    assert integrity["is_price_only"] is False
     assert integrity["integrity_red_flags"] == 0
 
 
 def test_cpv_granularity_is_not_a_disagreement():
-    assert cpv_related("45000000", "45233140") and cpv_related("45233140-7", "45200000")
-    assert not cpv_related("34351100", "50100000") and not cpv_related(None, "45000000")
+    assert cpv_related("45000000", "45233140")
+    assert cpv_related("45233140-7", "45200000")
+    assert not cpv_related("34351100", "50100000")
+    assert not cpv_related(None, "45000000")
     assert not conflicts(TED, [_lot(cpv="45233140")])
 
 
@@ -230,7 +243,8 @@ def test_the_register_says_whether_there_was_a_call_where_ted_does_not():
     detail = _detail(procedure_type="oth-single", integrity={"procedure_type": "oth-single"})
     ted = {**TED, "procedure_type": "oth-single"}
     out = unify(detail, [ted, _lot(procedure_type="open")])
-    assert out["procedure_type"] == "open" and not out["conflicts"]
+    assert out["procedure_type"] == "open"
+    assert not out["conflicts"]
     assert _flags(out) == {"is_no_call": False, "is_non_open": False}
     detail = _detail(procedure_type="oth-single", integrity={"procedure_type": "oth-single"})
     out = unify(detail, [ted, _lot(procedure_type=None)])
@@ -244,7 +258,8 @@ def test_several_lots_keep_what_they_share_on_the_procedure_and_the_rest_per_lot
                  winners=[_w("Meo, SA", "g-base")])]
     out = unify(_detail(), [TED, *lots])
     assert out["register"]["legal_basis"] == "Art. 20.º"
-    assert out["register"]["lot_title"] is None and out["register"]["source_url"] is None
+    assert out["register"]["lot_title"] is None
+    assert out["register"]["source_url"] is None
     assert [(lot["lot_title"], lot["value_eur"]) for lot in out["lots"]] == [
         ("Lote 1", 400.0), ("Lote 2", 600.0)]
     assert out["lots"][1]["source_url"].endswith("id=2")
@@ -255,8 +270,10 @@ def test_the_register_block_is_only_for_a_register_contract():
     assert register_block({"title": "a TED contract"}) is None
     block = register_block({"source": "base-pt", "legal_basis": "Art. 20.º",
                             "modification_values": (1.0, 2.0)})
-    assert block["legal_basis"] == "Art. 20.º" and block["modification_values"] == [1.0, 2.0]
-    assert block["closing_date"] is None and block["source_url"] is None
+    assert block["legal_basis"] == "Art. 20.º"
+    assert block["modification_values"] == [1.0, 2.0]
+    assert block["closing_date"] is None
+    assert block["source_url"] is None
 
 
 def _source(row):
@@ -281,8 +298,10 @@ def test_a_base_contracts_link_opens_the_pairs_one_page():
     out = src.get_contract_detail("base-pt:1")
     assert session.run.call_args.kwargs["nids"] == ["base-pt:1"]
     assert "COVERED_BY]->(up:Contract)" in session.run.call_args.args[0]
-    assert out["ted_notice_id"] == "069439-2024" and out["sources"] == ["ted", "base-pt"]
-    assert out["value_eur"] == 1000.0 and out["register"]["legal_basis"] == "Art. 20.º"
+    assert out["ted_notice_id"] == "069439-2024"
+    assert out["sources"] == ["ted", "base-pt"]
+    assert out["value_eur"] == 1000.0
+    assert out["register"]["legal_basis"] == "Art. 20.º"
     assert [c["field"] for c in out["conflicts"]] == ["value_eur"]
 
 
@@ -292,8 +311,11 @@ def test_a_base_contract_alone_is_its_own_page():
     src, _ = _source({"ct": ct, "a": {"name": "Câmara", "authority_id": "a-1"},
                       "c": None, "cpv": None, "twins": []})
     out = src.get_contract_detail("base-pt:9")
-    assert out["ted_notice_id"] is None and out["contract_key"] == "base-pt:9"
-    assert out["sources"] == ["base-pt"] and out["conflicts"] == [] and out["lots"] == []
+    assert out["ted_notice_id"] is None
+    assert out["contract_key"] == "base-pt:9"
+    assert out["sources"] == ["base-pt"]
+    assert out["conflicts"] == []
+    assert out["lots"] == []
     assert out["register"]["source_url"].endswith("id=9")
 
 
@@ -304,7 +326,8 @@ def test_decps_page_goes_by_the_id_as_published():
     assert source_url(ct) == (
         "https://colibre.fr/marches/217102025%2ACLR13%2A06_45")
     block = register_block(ct)
-    assert block["source_ids"] == ct["source_ids"] and block["price_form"] is None
+    assert block["source_ids"] == ct["source_ids"]
+    assert block["price_form"] is None
     assert source_url({"source": "decp-fr"}) is None
 
 
@@ -319,8 +342,10 @@ def test_decp_lots_leave_teds_price_and_winners_alone():
     out = unify(_detail(value_confidence=0.9),
                 [ted, _decp(winners=[_w("Colas France", "g1")]),
                  _decp(contract_key="decp-fr:2", winners=[_w("Vinci", "g9")])])
-    assert out["sources"] == ["ted", "decp-fr"] and out["conflicts"] == []
-    assert out["value_eur"] == 1000.0 and out["value_confidence"] == 0.9
+    assert out["sources"] == ["ted", "decp-fr"]
+    assert out["conflicts"] == []
+    assert out["value_eur"] == 1000.0
+    assert out["value_confidence"] == 0.9
     assert [w["name"] for w in out["winners"]] == ["Colas", "Eiffage", "Eurovia"]
     assert [lot["value_eur"] for lot in out["lots"]] == [400.0, 400.0]
 
@@ -330,7 +355,8 @@ def test_decp_prices_an_award_ted_does_not_or_does_not_trust():
     assert unify(_detail(value_eur=None), [unpriced, _decp()])["value_eur"] == 400.0
     doubted = unify(_detail(value_eur=9e12, value_low_confidence=True),
                     [{**TED, "value_eur": 9e12}, _decp()])
-    assert doubted["value_eur"] == 400.0 and doubted["value_low_confidence"] is None
+    assert doubted["value_eur"] == 400.0
+    assert doubted["value_low_confidence"] is None
     ceiling = _decp(value_eur=5e9, value_low_confidence=True)
     assert unify(_detail(value_eur=None), [unpriced, ceiling])["value_eur"] is None
 

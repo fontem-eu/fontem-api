@@ -62,10 +62,11 @@ def test_connecting_without_a_dsn_is_an_explicit_error():
 def test_the_connection_is_closed_even_when_the_body_raises():
     src = FontemStatsSource(DSN)
     conn = MagicMock()
+    boom = ValueError("boom")
     with patch.object(psycopg, "connect", return_value=conn):
         with pytest.raises(ValueError):
             with src._connect():
-                raise ValueError("boom")
+                raise boom
     conn.close.assert_called_once()
 
 
@@ -77,7 +78,8 @@ def test_health_is_ok_and_timed_when_the_database_answers():
     with patched:
         h = src.health()
     assert h.status == "ok"
-    assert h.latency_ms is not None and h.latency_ms >= 0
+    assert h.latency_ms is not None
+    assert h.latency_ms >= 0
     cur.execute.assert_called_once_with("SELECT 1")
 
 
@@ -218,7 +220,8 @@ def test_availability_narrows_to_one_level_and_one_slice_through_the_key():
     assert "nuts_level = %s" in sql
     # slice_key is md5(dimensions::text); jsonb normalises the key order.
     assert "slice_key = md5(%s::jsonb::text)" in sql
-    assert params[0] == "migr_imm1ctz" and params[1] == 0
+    assert params[0] == "migr_imm1ctz"
+    assert params[1] == 0
     assert json.loads(params[2]) == {"sex": "T", "age": "TOTAL"}
 
 
@@ -229,7 +232,8 @@ def test_slice_stats_keep_the_slices_present_at_a_level_richest_first():
         src.fetch_slice_stats("migr_imm1ctz", nuts_level=0, limit=500)
     sql, params = cur.execute.call_args[0]
     assert "EXISTS (SELECT 1 FROM fontem_stats.dataset_year_availability a" in sql
-    assert "ORDER BY s.observation_count DESC" in sql and "LIMIT %s" in sql
+    assert "ORDER BY s.observation_count DESC" in sql
+    assert "LIMIT %s" in sql
     assert list(params) == ["migr_imm1ctz", 0, 500]
 
 

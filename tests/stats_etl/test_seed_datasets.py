@@ -54,7 +54,9 @@ def test_public_finance_inputs_are_country_level_seeds():
     for code in ("gov_10a_main", "gov_10a_exp", "gov_10a_taxag", "nama_10_gdp",
                  "nasa_10_f_bs", "nama_10_nfa_bs", "prc_hicp_aind"):
         d = find(code)
-        assert d is not None and d.source == "eurostat" and d.nuts_levels == [0], code
+        assert d is not None, code
+        assert d.source == "eurostat", code
+        assert d.nuts_levels == [0], code
 
 
 def test_oecd_and_tax_observatory_seeds_match_their_sources_and_credit_them():
@@ -63,9 +65,11 @@ def test_oecd_and_tax_observatory_seeds_match_their_sources_and_credit_them():
     assert {d.code for d in oecd} == set(OECD_DATASETS)
     assert {d.code for d in taxobs} == set(TAXOBS_DATASETS)
     for d in oecd:
-        assert "Source: OECD" in (d.notes or "") and "CC BY 4.0" in (d.notes or "")
+        assert "Source: OECD" in (d.notes or "")
+        assert "CC BY 4.0" in (d.notes or "")
     for d in taxobs:
-        assert "EU Tax Observatory" in (d.notes or "") and d.nuts_levels == [0]
+        assert "EU Tax Observatory" in (d.notes or "")
+        assert d.nuts_levels == [0]
 
 
 
@@ -73,13 +77,15 @@ def test_undp_seeds_match_the_source_and_credit_it():
     undp = [d for d in SEED_DATASETS if d.source == "undp"]
     assert {d.code for d in undp} == set(UNDP_DATASETS)
     for d in undp:
-        assert "Source: UNDP" in (d.notes or "") and "3.0 IGO" in (d.notes or "")
+        assert "Source: UNDP" in (d.notes or "")
+        assert "3.0 IGO" in (d.notes or "")
         assert d.nuts_levels == [0]
 
 def test_every_source_with_its_own_job_has_seeds_and_a_job_name():
     sources = {d.source for d in SEED_DATASETS}
     for source, job in OWN_JOB_SOURCES.items():
-        assert source in sources and job.startswith("etl-"), source
+        assert source in sources, source
+        assert job.startswith("etl-"), source
 
 
 def test_every_ecb_seed_is_an_ecb_dataset_credited_to_the_ecb():
@@ -101,7 +107,8 @@ def test_every_wid_seed_is_a_wid_dataset_credited_to_wid():
     assert {d.code for d in wid} == set(WID_DATASETS)
     for d in wid:
         assert d.source_url == "https://wid.world/bulk_download/"
-        assert "WID.world" in (d.notes or "") and d.nuts_levels == [0]
+        assert "WID.world" in (d.notes or "")
+        assert d.nuts_levels == [0]
 
 
 def test_housing_answers_price_trends_and_where_housing_weighs():
@@ -119,7 +126,8 @@ def test_housing_answers_price_trends_and_where_housing_weighs():
     assert any(max(d.nuts_levels) >= 2 for d in housing.values()), \
         "no regional housing series"
     for d in housing.values():
-        assert d.source == "eurostat" and d.notes, d.code
+        assert d.source == "eurostat", d.code
+        assert d.notes, d.code
 
 
 def test_find_returns_known_dataset():
@@ -189,7 +197,8 @@ def test_every_headline_names_a_seeded_dataset_and_whole_codes():
     Eurostat files when written: the slice exists.)"""
     for code, slice_ in HEADLINES.items():
         assert find(code) is not None, code
-        assert slice_ and all(k and v for k, v in slice_.items()), code
+        assert slice_, code
+        assert all(k and v for k, v in slice_.items()), code
     assert HEADLINES["ilc_peps01n"]["age"] == "Y_LT18"
 
 

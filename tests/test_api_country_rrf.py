@@ -113,7 +113,8 @@ def test_a_recipient_whose_class_holds_an_authority_is_a_public_body():
     assert out["ted_winners"] == {"recipients": 1, "eur": 300.0}
     assert out["cohesion"] == {"recipients": 1, "eur": 600.0}
     first = out["recipients"][0]
-    assert first["authority_id"] == "a-1" and first["ted_notices"] == 4
+    assert first["authority_id"] == "a-1"
+    assert first["ted_notices"] == 4
 
 
 def test_the_headline_share_is_the_ten_largest_or_fewer():
@@ -134,7 +135,9 @@ def test_the_endpoint_answers_for_a_member_state(api):
     resp = api(session).get("/countries/lva/rrf-recipients")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["code"] == "LVA" and body["iso2"] == "LV" and session.codes == ["LVA"]
+    assert body["code"] == "LVA"
+    assert body["iso2"] == "LV"
+    assert session.codes == ["LVA"]
     assert body["recipients_count"] == 3
     assert body["sources"]
 

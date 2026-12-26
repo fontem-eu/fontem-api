@@ -43,7 +43,8 @@ def test_the_home_market_check_fails_when_prices_move_abroad():
     ok, obs = check.evaluate({"universe_home_own_country_ratio": 0.935,
                               "universe_home_own_country": 21085,
                               "universe_symbols": 22540})
-    assert ok and "21085 of 22540" in obs
+    assert ok
+    assert "21085 of 22540" in obs
     assert not check.evaluate({"universe_home_own_country_ratio": 0.6})[0]
     # An export older than the home pick has no ratio: nothing to judge yet.
     assert check.evaluate({"universe_home_own_country_ratio": None})[0]
@@ -83,5 +84,6 @@ def test_the_currency_check_fails_when_the_fetcher_stops_saying():
     ok, obs = check.evaluate({"listing_currency_ratio": 0.97,
                               "listing_symbols_with_currency": 970,
                               "listing_symbols_with_data": 1000})
-    assert ok and "970 of 1000" in obs
+    assert ok
+    assert "970 of 1000" in obs
     assert not check.evaluate({"listing_currency_ratio": 0.0})[0]

@@ -29,7 +29,8 @@ def test_post_rescan_assertions_are_registered_and_cypher(aid):
     a = by_id()[aid]
     assert a.engine == "cypher"
     assert a.severity in (BLOCK, WARN)
-    assert a.rationale and len(a.rationale) > 80
+    assert a.rationale
+    assert len(a.rationale) > 80
 
 
 @pytest.mark.parametrize("aid,expected", [
@@ -88,7 +89,8 @@ def test_quarantine_assertions_are_two_not_one():
     a = by_id()["grain.entity_quarantine_follows_canonical_notice"]
     b = by_id()["grain.canonical_quarantine_reaches_the_entity"]
     assert a.query != b.query
-    assert "CALL () {" not in a.query and "CALL () {" not in b.query
+    assert "CALL () {" not in a.query
+    assert "CALL () {" not in b.query
 
 
 def test_withheld_rate_tripwire_would_have_caught_the_heuristic():
@@ -96,7 +98,8 @@ def test_withheld_rate_tripwire_would_have_caught_the_heuristic():
     a = by_id()["values.supplier_withheld_rate_is_sane"]
     assert a.evaluate({"total": 12128, "hits": 1})[0]
     ok, obs = a.evaluate({"total": 23814, "hits": 1250})
-    assert not ok and "5.25%" in obs
+    assert not ok
+    assert "5.25%" in obs
     # an empty window is not a failure
     assert a.evaluate({"total": 0, "hits": 0})[0]
 
@@ -111,7 +114,8 @@ def test_framework_key_coverage_bar():
 def test_vat_assertion_is_a_green_guard_today():
     a = by_id()["values.company_vat_is_country_prefixed"]
     ok, obs = a.evaluate({"total": 67641, "violations": 0})
-    assert ok and "67641" in obs
+    assert ok
+    assert "67641" in obs
     assert not a.evaluate({"total": 67641, "violations": 1})[0]
 
 
@@ -128,10 +132,12 @@ def test_notice_home_assertion_counts_notices_not_edges():
     both entities surface as duplicate contracts today, so counting
     notices — not the visible duplicates — is what measures the cause."""
     a = by_id()["grain.notice_belongs_to_one_contract"]
-    assert "count(r) AS k" in a.query and "k > 1" in a.query
+    assert "count(r) AS k" in a.query
+    assert "k > 1" in a.query
     assert a.evaluate({"violations": 0})[0]
     ok, obs = a.evaluate({"violations": 2673})
-    assert not ok and "2673" in obs
+    assert not ok
+    assert "2673" in obs
 
 
 def test_notice_home_assertion_skips_only_the_verified_exceptions():

@@ -101,7 +101,8 @@ class _ConnCtx:
 
 def test_the_dry_run_counts_the_same_rows():
     sql = mig.events_sql("contract", dry_run=True)
-    assert sql.startswith("SELECT count(*)") and "UPDATE" not in sql
+    assert sql.startswith("SELECT count(*)")
+    assert "UPDATE" not in sql
     assert "NOT (e.payload ? 'title_lang')" in sql
 
 
@@ -206,8 +207,10 @@ def test_events_run_window_by_window_from_the_saved_cursor(monkeypatch):
     conn = _Conn(max_seq=50, progress={"events:contract": "10"})
     changed = mig.migrate_events(conn, "contract", batch=20, pause_s=0.1, dry_run=False)
     windows = [(p["lo"], p["hi"]) for sql, p in conn.executed if sql.startswith("UPDATE")]
-    assert windows == [(10, 30), (30, 50)] and changed == 4
-    assert conn.progress["events:contract"] == "50" and len(slept) == 2
+    assert windows == [(10, 30), (30, 50)]
+    assert changed == 4
+    assert conn.progress["events:contract"] == "50"
+    assert len(slept) == 2
 
 
 def test_an_events_dry_run_writes_nothing_but_still_ends_each_transaction(monkeypatch):
@@ -215,7 +218,8 @@ def test_an_events_dry_run_writes_nothing_but_still_ends_each_transaction(monkey
     conn = _Conn(max_seq=40)
     assert mig.migrate_events(conn, "contract", batch=20, pause_s=1, dry_run=True) == 6
     assert not any(sql.startswith("UPDATE") for sql, _ in conn.executed)
-    assert "events:contract" not in conn.progress and conn.commits == 2
+    assert "events:contract" not in conn.progress
+    assert conn.commits == 2
 
 
 def test_the_graph_takes_each_ids_latest_language_from_the_events():
@@ -269,7 +273,8 @@ def test_the_raw_store_yields_every_notice_in_key_order_decompressed():
 
     class _Client:
         def list_objects(self, _bucket, recursive, start_after):
-            assert recursive and start_after is None
+            assert recursive
+            assert start_after is None
             return [_Obj(object_name=k) for k in sorted(blobs)]
 
         def get_object(self, _bucket, name):

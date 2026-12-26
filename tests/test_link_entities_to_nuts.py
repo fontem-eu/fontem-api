@@ -368,4 +368,5 @@ def test_link_label_country_paginates_until_empty():
     # every candidate read is a bounded LIMIT page (limit kwarg present)
     fetch_calls = [c for c in session.run.call_args_list
                    if "RETURN elementId(e)" in c.args[0]]
-    assert fetch_calls and all("limit" in c.kwargs for c in fetch_calls)
+    assert fetch_calls
+    assert all("limit" in c.kwargs for c in fetch_calls)

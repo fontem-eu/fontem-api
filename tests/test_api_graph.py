@@ -793,7 +793,8 @@ def test_the_twin_renders_as_the_center_not_as_a_second_node():
     assert "comp-aaa" in ids
     # and the twin's edge now points at the center
     awarded = [e for e in body["edges"] if e["type"] == "AWARDED_TO"]
-    assert awarded and all(e["target"] == "comp-aaa" for e in awarded)
+    assert awarded
+    assert all(e["target"] == "comp-aaa" for e in awarded)
 
 
 def test_member_to_member_edges_are_not_drawn():

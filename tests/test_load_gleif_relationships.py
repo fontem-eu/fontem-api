@@ -46,7 +46,8 @@ def test_ensures_both_endpoints_exist_before_the_edge():
     # Minimal stub: carries gmr_id + lei, nothing fabricated.
     for c in companies:
         pay = c.kwargs["payload"]
-        assert pay["gmr_id"] and pay["lei"]
+        assert pay["gmr_id"]
+        assert pay["lei"]
         assert "name" not in pay
     # The companies are emitted BEFORE the relationship so the edge's
     # MATCH finds them.

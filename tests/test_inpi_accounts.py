@@ -120,14 +120,18 @@ def test_a_complete_account_reads_into_columns():
     f = filing("C")
     r = row(f)
     ident = f["bilanSaisi"]["bilan"]["identite"]
-    assert r["account_id"] == f["id"] and r["siren"] == f["siren"]
+    assert r["account_id"] == f["id"]
+    assert r["siren"] == f["siren"]
     assert r["date_cloture"] == f["dateCloture"]
-    assert r["type_bilan"] == "C" and r["code_type_bilan"] == "C"
+    assert r["type_bilan"] == "C"
+    assert r["code_type_bilan"] == "C"
     assert r["code_confidentialite"] == 0
-    assert r["code_greffe"] == ident["codeGreffe"] and r["code_activite"] == ident["codeActivite"]
+    assert r["code_greffe"] == ident["codeGreffe"]
+    assert r["code_activite"] == ident["codeActivite"]
     assert r["duree_exercice_n"] == int(ident["dureeExerciceN"])
     assert r["code_devise"] == ident["codeDevise"]
-    assert r["stock_file"] == STOCK and r["deleted"] is False
+    assert r["stock_file"] == STOCK
+    assert r["deleted"] is False
     assert r["updated_at"].startswith(f["updatedAt"][:19])
     assert obj(r["items"]) == accounts.read_items(f).items
 
@@ -135,7 +139,8 @@ def test_a_complete_account_reads_into_columns():
 def test_each_account_type_reads():
     for type_bilan in ("C", "S", "K"):
         r = row(filing(type_bilan))
-        assert r["type_bilan"] == type_bilan and obj(r["items"]), type_bilan
+        assert r["type_bilan"] == type_bilan, type_bilan
+        assert obj(r["items"]), type_bilan
 
 
 def test_a_partly_confidential_filing_has_no_income_statement():
@@ -146,8 +151,10 @@ def test_a_partly_confidential_filing_has_no_income_statement():
         r = row(f)
         assert r["code_confidentialite"] == 2
         assert r["confidentiality"] == "Partiellement confidentiel"
-        assert r["siren"] == f["siren"] and r["date_cloture"]
-        assert 1 in r["pages"] and not withheld & set(r["pages"])
+        assert r["siren"] == f["siren"]
+        assert r["date_cloture"]
+        assert 1 in r["pages"]
+        assert not withheld & set(r["pages"])
     assert row(filing("C", "2"))["num_depot"] == "B2017/004159"  # an older numbering
 
 
@@ -156,7 +163,8 @@ def test_fields_without_a_column_are_kept_in_extra():
     f["newField"] = "x"
     f["bilanSaisi"]["bilan"]["identite"]["autre"] = 1
     extra = obj(row(f)["extra"])
-    assert extra["newField"] == "x" and extra["identite.autre"] == 1
+    assert extra["newField"] == "x"
+    assert extra["identite.autre"] == 1
 
 
 def test_values_that_are_not_amounts_are_kept_aside():
@@ -185,7 +193,8 @@ def test_the_tally_counts_types_and_codes():
     assert sum(v for k, v in outcome.items() if k.startswith("type_")) == len(filings())
     assert (outcome["type_C"], outcome["type_S"], outcome["type_K"]) == (2, 2, 1)
     assert (outcome["confidentiality_0"], outcome["confidentiality_2"]) == (3, 2)
-    assert outcome["deleted"] == 0 and outcome["odd_values"] == 0
+    assert outcome["deleted"] == 0
+    assert outcome["odd_values"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -198,21 +207,25 @@ def _entry(items: list[dict]) -> str:
 
 def test_a_whole_entry_decodes_as_is():
     got, recovered = accounts.decode_entry(_entry(filings()))
-    assert got == filings() and not recovered
+    assert got == filings()
+    assert not recovered
 
 
 def test_an_entry_without_its_closing_bracket_is_recovered():
     """40 entries of the 2026-03-20 stock end '...},' (stock_000050...)."""
     text = _entry(filings())[:-1] + ","
     got, recovered = accounts.decode_entry(text)
-    assert got == filings() and recovered
+    assert got == filings()
+    assert recovered
 
 
 def test_a_filing_cut_short_at_the_end_is_dropped():
     whole = _entry(filings())
     cut = whole[:whole.rindex('{"updatedAt"') + 40]
     got, recovered = accounts.decode_entry(cut)
-    assert recovered and got == filings()[:len(got)] and len(got) == len(filings()) - 1
+    assert recovered
+    assert got == filings()[:len(got)]
+    assert len(got) == len(filings()) - 1
 
 
 def _stock(tmp_path: Path, entries: dict[str, str]) -> Path:
@@ -291,9 +304,11 @@ def test_the_inpi_assertions_are_guarded():
 def test_the_newest_year_check():
     ev = catalog.by_id()["stats.inpi_accounts_recent"].evaluate
     this = catalog.date.today().year
-    assert ev({"newest_year": this - 1})[0] and ev({"newest_year": this - 2})[0]
+    assert ev({"newest_year": this - 1})[0]
+    assert ev({"newest_year": this - 2})[0]
     ok, observed = ev({"newest_year": this - 3})
-    assert not ok and "3 years back" in observed
+    assert not ok
+    assert "3 years back" in observed
     assert ev({"newest_year": 0}) == (True, "newest closing year held: not loaded in this "
                                             "environment")
 
@@ -307,7 +322,8 @@ def test_the_catalogue_entry_points_at_the_loader():
     built = catalogue.build(catalogue.read())
     source = built.by_id["fr-annual-accounts"]
     assert source["producer"] == "load_inpi_accounts"
-    assert source["status"] == "planned" and source["cronjobs"] == ["etl-inpi-accounts"]
+    assert source["status"] == "planned"
+    assert source["cronjobs"] == ["etl-inpi-accounts"]
     assert (source["country"], source["category"]) == ("FRA", "annual_accounts")
     assert source["licence"] == "Licence Ouverte 2.0"
 
@@ -329,8 +345,9 @@ def test_the_cli_reads_its_slices():
         ["--siren", "314685454, 775670417", "--entries", "3", "--limit", "10", "--no-fetch"])
     assert args.siren == frozenset({"314685454", "775670417"})
     assert (args.entries, args.limit, args.fetch, args.no_fetch) == (3, 10, False, True)
+    parser = load_inpi_accounts._parser()  # pylint: disable=protected-access
     with pytest.raises(SystemExit):
-        load_inpi_accounts._parser().parse_args(["--fetch", "--no-fetch"])  # pylint: disable=protected-access
+        parser.parse_args(["--fetch", "--no-fetch"])
 
 
 def test_the_busy_hours_stop_a_fetch_run(monkeypatch):
@@ -441,7 +458,8 @@ def test_load_stock_takes_slices(tmp_path: Path):
     assert (one["filings"], one["new"]) == (1, 1)
     capped = accounts.load_stock(FakeConn(), path, accounts.Slice(limit=3))
     assert (capped["filings"], capped["entries"]) == (3, 2)
-    assert not accounts.Slice(limit=3).whole and accounts.Slice().whole
+    assert not accounts.Slice(limit=3).whole
+    assert accounts.Slice().whole
 
 
 def test_ensure_schema_sends_the_schema():
@@ -457,7 +475,8 @@ def test_the_loader_on_a_stand_in(tmp_path: Path, monkeypatch):
 
     @contextmanager
     def connect(dsn, autocommit=False):
-        assert dsn.startswith("postgresql://") and autocommit
+        assert dsn.startswith("postgresql://")
+        assert autocommit
         yield conn
     monkeypatch.setattr(load_inpi_accounts.psycopg, "connect", connect)
     monkeypatch.setenv("STATS_DATABASE_URL", "postgresql+asyncpg://u@h/db")
@@ -583,7 +602,8 @@ def test_the_loader_reads_a_stock_once(tmp_path: Path, monkeypatch, conn):
     assert load_inpi_accounts.main(args) == 0
     summary = load_inpi_accounts.LAST_SUMMARY
     assert f"{STOCK}: 2 entries (1 recovered), {len(fs)} filings: {len(fs)} new" in summary
-    assert "confidentiality {0: " in summary and "types {C: " in summary
+    assert "confidentiality {0: " in summary
+    assert "types {C: " in summary
     assert load_inpi_accounts.main(args) == 0
     assert "loaded whole already" in load_inpi_accounts.LAST_SUMMARY
     assert load_inpi_accounts.main([*args, "--reload"]) == 0

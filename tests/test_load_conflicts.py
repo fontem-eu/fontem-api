@@ -119,8 +119,10 @@ def test_territorial_changes(crosswalk):
     crimea = changes[890]
     assert (crimea["year"], crimea["month"], crimea["procedure"]) == (2014, 3, 1)
     assert (crimea["gainer"], crimea["loser"]) == ("RUS", "UKR")
-    assert crimea["area_km2"] == 27000.0 and crimea["population"] == 2400000
-    assert crimea["military_conflict"] is True and crimea["independence"] is False
+    assert crimea["area_km2"] == 27000.0
+    assert crimea["population"] == 2400000
+    assert crimea["military_conflict"] is True
+    assert crimea["independence"] is False
     assert crimea["version"] == "6"          # the data set's, not the row's
 
 
@@ -128,9 +130,12 @@ def test_a_change_from_a_former_state_has_only_the_gainer(crosswalk):
     """Slovenia's secession from Yugoslavia (1991): Yugoslavia has no ISO
     code, so only Slovenia gets a country; the COW code and name stay."""
     slovenia = _changes(crosswalk)[840]
-    assert slovenia["gainer"] == "SVN" and "loser" not in slovenia
-    assert slovenia["loser_code"] == 345 and slovenia["loser_name"] == "Yugoslavia"
-    assert slovenia["procedure"] == 4 and slovenia["independence"] is True
+    assert slovenia["gainer"] == "SVN"
+    assert "loser" not in slovenia
+    assert slovenia["loser_code"] == 345
+    assert slovenia["loser_name"] == "Yugoslavia"
+    assert slovenia["procedure"] == 4
+    assert slovenia["independence"] is True
 
 
 def test_newest_release_is_the_highest_linked():
@@ -178,8 +183,10 @@ ACD_URL = "https://ucdp.uu.se/downloads/ucdpprio/ucdp-prio-acd-261-csv.zip"
 def test_load_reads_the_three_sources(monkeypatch):
     _sources(monkeypatch)
     run = lc.load()
-    assert len(run.conflicts) == 5 and len(run.changes) == 2
-    assert run.stats["acd"] == ACD_URL and run.stats["changes_without_country"] == 0
+    assert len(run.conflicts) == 5
+    assert len(run.changes) == 2
+    assert run.stats["acd"] == ACD_URL
+    assert run.stats["changes_without_country"] == 0
 
 
 def test_each_source_runs_alone(monkeypatch):
@@ -187,11 +194,14 @@ def test_each_source_runs_alone(monkeypatch):
     with their own run records: one source's job never fetches the other."""
     fetched = _sources(monkeypatch)
     run = lc.load(("cow",))
-    assert not run.conflicts and len(run.changes) == 2
-    assert ACD_URL not in fetched and lc.UCDP_DOWNLOADS not in fetched
+    assert not run.conflicts
+    assert len(run.changes) == 2
+    assert ACD_URL not in fetched
+    assert lc.UCDP_DOWNLOADS not in fetched
     fetched.clear()
     run = lc.load(("ucdp",))
-    assert len(run.conflicts) == 5 and not run.changes
+    assert len(run.conflicts) == 5
+    assert not run.changes
     assert lc.COW_TC_URL not in fetched
 
 
@@ -214,7 +224,8 @@ class _Log:
         self.events, self.producers = [], []
 
     def batch(self, batch_id, *, producer, chunk=1):
-        assert batch_id and chunk > 0
+        assert batch_id
+        assert chunk > 0
         self.producers.append(producer)
         self.events.append(("--batch--", None, None, None))
         return _Batch(self.events)

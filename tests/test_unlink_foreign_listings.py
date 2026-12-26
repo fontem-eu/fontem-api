@@ -56,8 +56,10 @@ def test_the_unlink_names_the_venue_the_way_the_listing_is_keyed():
                            "exchange": "GR", "isin": "GB0002869419",
                            "reason": "isin_owned_by_other_lei",
                            "owner_leis": [BIG_YELLOW["lei"]]}
-    assert by_mic["mic"] == "XETR" and "exchange" not in by_mic
-    assert "mic" not in no_venue and "exchange" not in no_venue
+    assert by_mic["mic"] == "XETR"
+    assert "exchange" not in by_mic
+    assert "mic" not in no_venue
+    assert "exchange" not in no_venue
     for payload in (by_exchange, by_mic, no_venue):
         validate("UnlinkListing", 1, payload)
 

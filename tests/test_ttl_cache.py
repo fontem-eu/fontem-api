@@ -101,14 +101,17 @@ def test_country_codes_are_counted_from_the_index():
     (504); an index scan grouped by code plus the count store is ~1.5 s."""
     neo4j = _Neo4j()
     out = GraphDataQualitySource(neo4j).get_country_code_consistency()
-    assert out["alpha2_count"] == 5 and out["alpha3_count"] == 90
-    assert out["other_count"] == 2 and out["no_country_count"] == 3
+    assert out["alpha2_count"] == 5
+    assert out["alpha3_count"] == 90
+    assert out["other_count"] == 2
+    assert out["no_country_count"] == 3
     assert out["top_alpha2_codes"] == [{"code": "PT", "n": 5}]
     assert len(neo4j.s.queries) == 2
     per_code, total = neo4j.s.queries[0], neo4j.s.queries[1]
     # Index-friendly: an IS NOT NULL predicate and a plain count, no size()
     # over the nodes (which forces a property read per company).
-    assert "c.country IS NOT NULL" in per_code and "size(" not in per_code
+    assert "c.country IS NOT NULL" in per_code
+    assert "size(" not in per_code
     assert total.strip() == "MATCH (c:Company) RETURN count(c) AS n"
 
 
