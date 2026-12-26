@@ -145,9 +145,10 @@ ORDER BY links DESC
 """
 
 
-#: Registers a loader of their own brings, by dataset: their source is that
-#: loader's, not an OpenSanctions export.
-_OWN_REGISTERS = {"inpi-rne": "register_fr"}
+#: Registers (and filings) a loader of their own brings, by dataset: their source
+#: is that loader's, not an OpenSanctions export. The owners' tables of French
+#: annual reports came out "fr-info-financiere, via OpenSanctions" before.
+_OWN_REGISTERS = {"inpi-rne": "register_fr", "fr-info-financiere": "load_info_financiere"}
 
 
 @functools.lru_cache(maxsize=1)

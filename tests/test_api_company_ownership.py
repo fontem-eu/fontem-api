@@ -5,6 +5,7 @@ from __future__ import annotations
 # pylint: disable=missing-function-docstring,redefined-outer-name,protected-access
 
 import datetime as dt
+import json
 
 import psycopg
 import pytest
@@ -21,6 +22,15 @@ MARTINS = {"kind": "person", "id": "p-1", "name": "Mārtiņš Balodis", "country
 AMF_STAKE = {"pct_capital": 96.65, "pct_votes": 97.76, "shares": 174.0, "votes": None,
              "as_of": "2026-11-26", "current": True, "source_dataset": "amf-bdif",
              "notice": "226C2001"}
+INFOFIN_STAKES = [
+    {"as_of": "2020-12-31", "year_only": True, "shares": 1000.0, "pct_capital": 5.1,
+     "file": "MAN/2021/04/FCMAN1_20210414.pdf", "page": 95},
+    {"as_of": "2021-12-31", "year_only": False, "shares": 1200.0, "pct_capital": 6.0,
+     "pct_votes": 6.2, "file": "MAN/2022/04/FCMAN2_20220420.pdf", "page": 164}]
+INFOFIN_STAKE = {"pct_capital": 6.0, "pct_votes": 6.2, "shares": 1200.0, "as_of": "2021-12-31",
+                 "year_only": False, "current": True, "source_dataset": "fr-info-financiere",
+                 "stakes": json.dumps(INFOFIN_STAKES), "groups": ["Concert Y"],
+                 "file": "MAN/2022/04/FCMAN2_20220420.pdf", "page": 164}
 LV_STAKE = {"pct_capital": None, "shares": 600.0, "shares_value": "600",
             "shares_currency": "EUR", "role": "OWNER", "valid_from": "2016-02-03",
             "current": True, "source_dataset": "lv_business_register"}
@@ -144,6 +154,31 @@ def test_stakes_read_both_spellings_and_skip_twins():
     assert "h:Person THEN 'person'" in own.OWNERS
 
 
+def test_an_owners_table_stake_gives_its_history_and_pages():
+    row = own._with_history({"party": AGACHE, "stake": dict(INFOFIN_STAKE), "via": "dior"})
+    stake = row["stake"]
+    assert stake["url"] == ("https://echanges.dila.gouv.fr/OPENDATA/AMF/"
+                            "MAN/2022/04/FCMAN2_20220420.pdf#page=164")
+    assert [h["as_of"] for h in stake["history"]] == ["2021-12-31", "2020-12-31"]  # newest first
+    assert stake["history"][1] == {
+        "as_of": "2020-12-31", "year_only": True, "shares": 1000.0, "pct_capital": 5.1,
+        "votes": None, "pct_votes": None,
+        "url": "https://echanges.dila.gouv.fr/OPENDATA/AMF/MAN/2021/04/FCMAN1_20210414.pdf#page=95"}
+    assert stake["groups"] == ["Concert Y"]
+    assert not {"stakes", "file", "page"} & stake.keys()
+
+
+def test_other_stakes_and_bad_history_pass_through():
+    assert own._with_history({"party": AGACHE, "stake": None}) == {"party": AGACHE, "stake": None}
+    plain = own._with_history({"party": AGACHE, "stake": {**AMF_STAKE, "stakes": None,
+                                                         "file": None, "page": None}})
+    assert not {"history", "url"} & plain["stake"].keys()
+    broken = own._with_history({"party": AGACHE, "stake": {**INFOFIN_STAKE, "stakes": "{nope"}})
+    assert broken["stake"]["history"] == []
+    assert own.report_url(None, 3) is None
+    assert own.report_url("a.pdf", None) == "https://echanges.dila.gouv.fr/OPENDATA/AMF/a.pdf"
+
+
 # ── declared changes ──────────────────────────────────────────────
 
 def test_amf_notices_come_back_in_the_common_shape():
@@ -212,6 +247,19 @@ def test_the_endpoint_serves_the_tab(api):
     assert router._GLEIF["name"] in names                      # the group is shown
     assert any("lv_business_register" in (s.get("url") or "") or "Latvia" in s["name"]
                for s in body["sources"])
+
+
+def test_owners_tables_are_credited_to_the_filings_not_opensanctions(api):
+    session = _Session()
+    session.answers["MATCH (h)-[r:OWNS]->(m)"] = [{"total": 1, "rows": [
+        {"party": AGACHE, "stake": dict(INFOFIN_STAKE), "via": "dior"}]}]
+    body = api(session, None).get("/companies/dior/ownership").json()
+    owner = body["owners"]["items"][0]["stake"]
+    assert len(owner["history"]) == 2
+    assert owner["url"].endswith("#page=164")
+    names = [s["name"] for s in body["sources"]]
+    assert any("Info-financière" in n for n in names), names
+    assert not any(n.startswith("fr-info-financiere") for n in names), names
 
 
 def test_without_the_stats_store_the_tab_still_renders(api):

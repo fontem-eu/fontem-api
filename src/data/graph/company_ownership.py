@@ -18,11 +18,15 @@ Sources write their own property names: the registers' FollowTheMoney export
 (``load_ftm``, ``registers.lv``) says ``percentage``, ``shares_count``,
 ``valid_from``; AMF says ``pct_capital``, ``pct_votes``, ``shares``,
 ``votes``, ``as_of``. The reads below return one set, the canonical one a new
-source should write.
+source should write. An annual report's owners' table (info-financière) also
+gives every dated stake (``history``) and the page it is printed on (``url``).
 """
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from src.infofin.index import FILES
 
 #: Rows per list at most; the totals say how many there are.
 LIMIT = 500
@@ -45,7 +49,8 @@ _STAKE = (
     "shares_value: r.shares_value, shares_currency: r.shares_currency, role: r.role, "
     "valid_from: toString(r.valid_from), valid_to: toString(r.valid_to), "
     "as_of: toString(r.as_of), current: coalesce(r.current, r.valid_to IS NULL), "
-    "source_dataset: r.source_dataset, notice: r.notice}"
+    "source_dataset: r.source_dataset, notice: r.notice, "
+    "year_only: r.year_only, stakes: r.stakes, groups: r.groups, file: r.file, page: r.page}"
 )
 
 #: DIRECTS / DIRECTOR_OF: a board seat.
@@ -138,9 +143,42 @@ RETURN [x IN collect(DISTINCT l.isin) WHERE x IS NOT NULL] AS isins,
 """
 
 
+def report_url(file: str | None, page: int | None) -> str | None:
+    """An annual report's PDF on DILA's server, at the page a stake is printed on."""
+    if not file:
+        return None
+    return f"{FILES}{file}" + (f"#page={page}" if page else "")
+
+
+def _with_history(row: dict[str, Any]) -> dict[str, Any]:
+    """An owners' table stake (info-financière) with every dated stake the reports give,
+    each linked to its page; ``file``/``page`` become the latest one's ``url``."""
+    if not row.get("stake"):
+        return row
+    stake = dict(row["stake"])
+    raw, file, page = stake.pop("stakes", None), stake.pop("file", None), stake.pop("page", None)
+    if file:
+        stake["url"] = report_url(file, page)
+    if raw:
+        try:
+            dated = json.loads(raw)
+        except (TypeError, ValueError):
+            dated = []
+        stake["history"] = [
+            {**{k: d.get(k) for k in ("as_of", "year_only", "shares", "pct_capital", "votes",
+                                      "pct_votes")},
+             "url": report_url(d.get("file"), d.get("page"))}
+            for d in reversed(dated)]
+    return {**row, "stake": stake}
+
+
 def _listed(session, query: str, ids: list[str], limit: int) -> dict[str, Any]:
     row = session.run(query, ids=ids, limit=limit).single()
     return {"total": row["total"], "items": row["rows"]} if row else {"total": 0, "items": []}
+
+
+def _stakes(listed: dict[str, Any]) -> dict[str, Any]:
+    return {**listed, "items": [_with_history(r) for r in listed["items"]]}
 
 
 def company_ownership(session, gmr_id: str) -> dict[str, Any] | None:
@@ -156,8 +194,8 @@ def company_ownership(session, gmr_id: str) -> dict[str, Any] | None:
         "name": cls["name"],
         "country": cls["country"],
         "records": cls["gids"],
-        "owners": _listed(session, OWNERS, ids, LIMIT),
-        "holdings": _listed(session, HOLDINGS, ids, LIMIT),
+        "owners": _stakes(_listed(session, OWNERS, ids, LIMIT)),
+        "holdings": _stakes(_listed(session, HOLDINGS, ids, LIMIT)),
         "directors": _listed(session, DIRECTORS, ids, LIMIT),
         "board_seats": _listed(session, BOARD_SEATS, ids, LIMIT),
         "group": {

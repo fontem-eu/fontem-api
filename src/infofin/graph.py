@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS infofin.emitted (
     emitted_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (agent, uin)
 );
+-- company pages read a company's units (src/data/company_capital.py)
+CREATE INDEX IF NOT EXISTS emitted_company_idx ON infofin.emitted (company);
 """
 
 #: Units loaded since they were last emitted, or never emitted; with
