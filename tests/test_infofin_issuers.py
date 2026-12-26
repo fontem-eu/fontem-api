@@ -50,13 +50,14 @@ def conn():
         yield connection
 
 
-def filed(conn, issuer: str, *documents: list[str], country="FRA", page=1) -> None:
+def filed(conn, issuer: str, *documents: list[str], country="FRA", page=1, lei=None) -> None:
     """Units of an issuer, one per document, each printing these numbers there."""
     for i, sirens in enumerate(documents):
         file = f"MKW/{issuer}/{i}.pdf"
         index.write(conn, [{**record("old"), "uin_idt_uin": f"{issuer}-{i}",
                             "identificationsociete_iso_nom_soc": issuer,
                             "identificationsociete_iso_cd_isi": None,
+                            "identificationsociete_iso_cd_lei": lei,
                             "fichierdecontenu_inf_fic_nom": file}])
         conn.execute("INSERT INTO infofin.doc_read (file, reader, status) VALUES (%s, 1, 'read')",
                      (file,))
@@ -161,3 +162,64 @@ def test_the_graph_step_files_every_unit_of_a_named_issuer(conn):
     assert (counts["by_printed_number"], counts["with_company"]) == (2, 2)
     assert {e["company_gmr_id"] for e in log.events} == {"rocamat"}
     assert job.step_graph(conn, held, log)["emitted"] == 0
+
+
+SCI_LEI = "969500BCDBDK42PWJA29"
+ATLAND = company("598500775", "atland", "ATLAND")
+SCI = ("sci", "799 090 204")
+
+
+def overruled(conn, *registered, held=SCI) -> dict[str, tuple[str, str]]:
+    """{lei: (company, number)} of the LEIs the issuers' documents overrule."""
+    found = issuers.documents(conn, _Graph({SCI_LEI: held}, registered=registered)).overruled
+    return {lei: (n.gmr_id, n.number) for lei, n in found.items()}
+
+
+@needs_db
+def test_an_lei_whose_company_no_document_prints_gives_way_to_the_one_they_name(conn):
+    """FONCIERE ATLAND's documents print ATLAND's SIREN; none of its or ATLAND's
+    print the SCI's, whose LEI DILA gave both."""
+    filed(conn, "FONCIERE ATLAND", *[["598500775"]] * 3, lei=SCI_LEI)
+    filed(conn, "ATLAND", ["377751425"], [], lei=SCI_LEI)
+    assert overruled(conn, ATLAND) == {SCI_LEI: ("atland", "FRA 598500775")}
+
+
+@needs_db
+def test_an_lei_any_of_whose_issuers_print_its_companys_number_stands(conn):
+    filed(conn, "FONCIERE ATLAND", *[["598500775"]] * 3, lei=SCI_LEI)
+    filed(conn, "SCI FONCIERE ATLAND STAINS", ["799090204"], lei=SCI_LEI)
+    assert not overruled(conn, ATLAND)
+
+
+@needs_db
+def test_an_lei_two_issuers_overrule_toward_two_companies_stands(conn):
+    filed(conn, "FONCIERE ATLAND", *[["598500775"]] * 3, lei=SCI_LEI)
+    filed(conn, "ATLAND STAINS", *[["802000000"]] * 3, lei=SCI_LEI)
+    assert not overruled(conn, ATLAND, company("802000000", "stains", "ATLAND STAINS"))
+
+
+@needs_db
+def test_an_lei_whose_company_has_no_number_stands(conn):
+    filed(conn, "FONCIERE ATLAND", *[["598500775"]] * 3, lei=SCI_LEI)
+    assert not overruled(conn, ATLAND, held="sci")
+
+
+@needs_db
+def test_an_lei_whose_company_one_document_names_otherwise_stands(conn):
+    """PARFUMS JACQUES BOGART: one document prints another Bogart company's
+    SIREN on page 31."""
+    filed(conn, "PARFUMS JACQUES BOGART", ["304396047"], lei=SCI_LEI, page=31)
+    assert not overruled(conn, company("304396047", "bogart", "PARFUMS JACQUES BOGART"))
+
+
+@needs_db
+def test_a_number_is_printed_whatever_its_spelling_or_country(conn):
+    """AKKA TECHNOLOGIES prints its Belgian number with dots; the graph holds
+    CACIB's SIREN under the country of its London branch."""
+    filed(conn, "FONCIERE ATLAND", *[["598500775"]] * 3, lei=SCI_LEI)
+    filed(conn, "ATLAND", ["0799.090.204"], lei=SCI_LEI, country="BEL")
+    assert not overruled(conn, ATLAND)
+    held = issuers.company_of({"gmr_id": "cacib", "registered_as": "304187701", "country": "GBR",
+                         "company_lei": None})
+    printed = issuers.Documents(printed={"CACIB": frozenset({("register", "304187701")})})
+    assert printed.prints("CACIB", held)

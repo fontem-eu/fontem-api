@@ -151,8 +151,15 @@ class _Graph:
         if cypher in (issuers.BY_LEI, issuers.BY_REGISTER):
             return [r for r in self.registered if r["value"] in params["values"]]
         if cypher is graph.COMPANIES_BY_LEI:
-            return [{"lei": k, "gmr_id": v} for k, v in self.by_lei.items() if k in params["leis"]]
-        return [{"isin": k, "gmr_id": v} for k, v in self.by_isin.items() if k in params["isins"]]
+            return [{"lei": k, **_held(v)} for k, v in self.by_lei.items() if k in params["leis"]]
+        return [{"isin": k, **_held(v)} for k, v in self.by_isin.items() if k in params["isins"]]
+
+
+def _held(company) -> dict:
+    """A company the graph holds: its id, or (id, French register number)."""
+    gmr_id, registered_as = company if isinstance(company, tuple) else (company, None)
+    return {"gmr_id": gmr_id, "registered_as": registered_as,
+            "country": "FRA" if registered_as else None, "company_lei": None}
 
 
 def test_a_company_is_found_by_lei_else_by_isin():
@@ -182,7 +189,7 @@ def test_an_older_unit_is_filed_by_the_only_lei_its_issuer_gives():
 def test_a_unit_is_filed_last_by_the_number_its_issuers_documents_print():
     old = unit("old")
     key = (old["agent"], old["uin"])
-    named = {"IPSOGEN": issuers.Named("c-printed", "FRA 424462935")}
+    named = issuers.Documents(named={"IPSOGEN": issuers.Named("c-printed", "FRA 424462935")})
     assert graph.companies(_Graph(), [old], {}, named) == {
         key: graph.Filer("c-printed", printed="FRA 424462935")}
     assert graph.companies(_Graph({IPSOGEN_LEI: "c-ipso"}), [old], {"IPSOGEN": IPSOGEN_LEI},
@@ -192,6 +199,58 @@ def test_a_unit_is_filed_last_by_the_number_its_issuers_documents_print():
     validate("UpsertDisclosure", 1, body)
     assert body["details"]["issuer_number_printed"] == "FRA 424462935"
     assert "issuer_number_printed" not in graph.payload(old, graph.Filer("c"))["details"]
+
+
+SCI_LEI, ATLAND = "969500BCDBDK42PWJA29", issuers.Named("c-atland", "FRA 598500775", 31)
+SCI = ("c-sci", "799 090 204")
+
+
+def test_an_lei_the_documents_overrule_files_by_the_company_they_name():
+    """2019-2026: DILA gave Atland's units the LEI of its subsidiary SCI
+    Foncière Atland Stains; the older ones took it as their issuer's only LEI."""
+    given = {**unit("nolei"), "issuer": "ATLAND", "lei": SCI_LEI}
+    older = {**unit("old"), "issuer": "FONCIERE ATLAND"}
+    documents = issuers.Documents(overruled={SCI_LEI: ATLAND})
+    found = graph.companies(_Graph({SCI_LEI: SCI}), [given, older],
+                            {"FONCIERE ATLAND": SCI_LEI}, documents)
+    want = graph.Filer("c-atland", printed="FRA 598500775", overruled="lei")
+    assert found == {(u["agent"], u["uin"]): want for u in (given, older)}
+    body = graph.payload(given, want)
+    validate("UpsertDisclosure", 1, body)
+    assert (body["company_gmr_id"], body["details"]["issuer_lei"],
+            body["details"]["issuer_overruled"]) == ("c-atland", SCI_LEI, "lei")
+    assert "issuer_overruled" not in graph.payload(given, graph.Filer("c"))["details"]
+
+
+CDN = issuers.Named("c-cdn", "FRA 456504851", 20)
+CDN_PRINTS = frozenset({("register", "456504851")})
+
+
+def test_an_isin_the_documents_overrule_files_by_the_company_they_name():
+    """CREDIT DU NORD's units, 2008-2012, listed under a regional Crédit
+    Agricole's ISIN; their documents print Crédit du Nord's SIREN, never its."""
+    cdn = {**unit("nolei"), "issuer": "CREDIT DU NORD"}
+    key = (cdn["agent"], cdn["uin"])
+    held = _Graph(by_isin={cdn["isin"]: ("c-crca", "440676559")})
+    documents = issuers.Documents(named={"CREDIT DU NORD": CDN},
+                                  printed={"CREDIT DU NORD": CDN_PRINTS})
+    assert graph.companies(held, [cdn], {}, documents) == {
+        key: graph.Filer("c-cdn", printed="FRA 456504851", overruled="isin")}
+
+
+@pytest.mark.parametrize("held, printed, named", [
+    (("c-crca", "440676559"), CDN_PRINTS | {("register", "440676559")}, CDN),
+    ("c-crca", CDN_PRINTS, CDN),          # no number of its own to look for: it stays
+    (("c-cdn", "456504851"), CDN_PRINTS, CDN),
+    # PARFUMS JACQUES BOGART: another Bogart company's SIREN, on page 31 of one document
+    (("c-crca", "440676559"), CDN_PRINTS, issuers.Named("c-cdn", "FRA 456504851", 2)),
+])
+def test_a_company_whose_number_the_documents_print_keeps_its_units(held, printed, named):
+    cdn = {**unit("nolei"), "issuer": "CREDIT DU NORD"}
+    documents = issuers.Documents(named={"CREDIT DU NORD": named},
+                                  printed={"CREDIT DU NORD": printed})
+    found = graph.companies(_Graph(by_isin={cdn["isin"]: held}), [cdn], {}, documents)
+    assert found[(cdn["agent"], cdn["uin"])].overruled is None
 
 
 def test_an_lei_issuers_lei_files_nothing():
@@ -340,6 +399,18 @@ def test_the_graph_is_told_once_and_again_when_a_company_appears(conn):
     nolei = _Graph({"969500WESYQMQ1F2C272": DIOR}, {unit("nolei")["isin"]: "c-isin"})
     assert job.step_graph(conn, nolei, DryRunEventLog())["emitted"] == 1
     assert job.step_graph(conn, nolei, log)["emitted"] == 1  # the dry run noted nothing
+
+
+@needs_db
+def test_again_every_unit_is_checked_and_only_a_changed_one_is_emitted(conn):
+    index.write(conn, [record(n) for n in ALL])
+    log = _Log()
+    job.step_graph(conn, _Graph({"969500WESYQMQ1F2C272": DIOR}), log)
+    moved = _Graph({"969500WESYQMQ1F2C272": "c-other"})
+    assert job.step_graph(conn, moved, log)["emitted"] == 0
+    again = job.step_graph(conn, moved, log, again=True)
+    assert (again["emitted"], again["unchanged"]) == (1, 4)
+    assert log.events[-1]["company_gmr_id"] == "c-other"
 
 
 class _Api:
