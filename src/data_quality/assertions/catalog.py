@@ -1829,7 +1829,8 @@ ASSERTIONS: list[Assertion] = [
         "values.lobbying_organisation_has_record", VALUES,
         "Every registered organisation's entry is filed under its record", WARN, "cypher",
         "MATCH (d:Disclosure {system:'eu-lobbying'}) "
-        "WHERE coalesce(d.detail_active, true) AND d.detail_category <> 'Self-employed individuals' "
+        "WHERE coalesce(d.detail_active, true) "
+        "AND d.detail_category <> 'Self-employed individuals' "
         "AND NOT (d)-[:FILED_BY]->(:Company) "
         "RETURN count(*) AS violations",
         zero_violations("organisations' entries with no record"),
