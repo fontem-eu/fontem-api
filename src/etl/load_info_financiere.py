@@ -1,6 +1,6 @@
 """France's regulated information (AMF, DILA "info-financière"), whole.
 
-Five steps, each resumable; a run does them in order:
+Six steps, each resumable; a run does them in order:
 
 1. index: the metadata of every information unit, in bulk from DILA's
    Opendatasoft export, into the stats store's ``infofin`` schema
@@ -21,9 +21,13 @@ Five steps, each resumable; a run does them in order:
    number its issuer's documents print (src/infofin/issuers.py), which also
    outrank an LEI or ISIN whose company they never print; only what changed is
    emitted (``--again``: every unit is checked, after a change of rule).
+6. holders: each company an owners' table names, a record of its issuer with
+   an ``owns`` edge carrying its stakes (src/infofin/holders.py); persons and
+   families stay in the tables. Only what changed is emitted; a record no
+   table names any more is taken back.
 
 ``--sample N`` (shared): the N newest units and the 20 newest ESEF reports
-only, through all five steps.
+only, through all six steps.
 
 Usage::
 
@@ -53,7 +57,7 @@ from neo4j import GraphDatabase
 
 from src.etl.data_description import DataDescription
 from src.etl.dry_run_log import DryRunEventLog
-from src.infofin import cache, facts, graph, index, issuers, reading
+from src.infofin import cache, facts, graph, holders, index, issuers, reading
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +335,21 @@ def step_graph(conn, driver, log, again: bool = False) -> Counter:
     return counts
 
 
+def step_holders(conn, log) -> Counter:
+    """Emit the company holders of the owners' tables that changed, take back those no
+    table names any more (src/infofin/holders.py)."""
+    facts.ensure_schema(conn)
+    holders.ensure_schema(conn)
+    done = holders.plan(conn)
+    if done.events:
+        holders.send(log, done.events, producer=PRODUCER)
+    if not isinstance(log, DryRunEventLog):
+        holders.record_emitted(conn, done)
+    counts = Counter(holders.counted(done))
+    logger.info("holders: %s", dict(counts))
+    return counts
+
+
 def _graph_driver():
     uri = os.environ.get("NEO4J_URI", "bolt://neo4j:7687")
     auth = (os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", ""))
@@ -344,8 +363,8 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
     parser.add_argument("--all", action="store_true", help="read the whole index")
     parser.add_argument("--sample", type=int, default=None,
                         help="the N newest units and the 20 newest ESEF reports only (shared)")
-    parser.add_argument("--steps", default="index,files,numbers,facts,graph",
-                        help="which steps, comma-separated (default all five)")
+    parser.add_argument("--steps", default="index,files,numbers,facts,graph,holders",
+                        help="which steps, comma-separated (default all six)")
     parser.add_argument("--kinds", default=",".join(facts.KINDS),
                         help="which facts the facts step reads (default all)")
     parser.add_argument("--max-files", type=int, default=5000,
@@ -383,13 +402,18 @@ def main(argv=None) -> int:  # pylint: disable=too-many-locals
         if "facts" in steps:
             summary["facts"] = step_facts(conn, kinds=args.kinds.split(","),
                                           max_reads=args.max_reads, readers=args.readers)
-        if "graph" in steps:
-            driver = _graph_driver()
+        if steps & {"graph", "holders"}:
             log = EventLog.from_env() if not args.dry_run else DryRunEventLog()
             try:
-                summary["graph"] = step_graph(conn, driver, log, again=args.again)
+                if "graph" in steps:
+                    driver = _graph_driver()
+                    try:
+                        summary["graph"] = step_graph(conn, driver, log, again=args.again)
+                    finally:
+                        driver.close()
+                if "holders" in steps:
+                    summary["holders"] = step_holders(conn, log)
             finally:
-                driver.close()
                 log.close()
     LAST_SUMMARY = "; ".join(f"{k}: {dict(v)}" for k, v in summary.items())
     logger.info("done in %.0f s: %s", time.monotonic() - started, LAST_SUMMARY)

@@ -99,7 +99,7 @@ def _shareholders(document: Document, _title: str) -> dict[str, list[tuple]]:
                        Jsonb(dict(table.notes)) if table.notes else None))
         rows.extend((seq, row_no, h.name, h.kind, h.group, h.shares, h.pct_capital, h.votes,
                      h.pct_votes, h.votes_gross, h.pct_votes_gross, h.votes_net, h.pct_votes_net,
-                     list(h.notes) or None, h.consistent, h.page, h.text)
+                     list(h.notes) or None, h.consistent, h.page, h.text, h.party)
                     for row_no, h in enumerate(table.rows))
     return {"shareholder_table": tables, "shareholder": rows}
 
@@ -137,14 +137,14 @@ KINDS: dict[str, Kind] = {
         tables={"share_count": ("seq", "count_date", "page", "shares", "votes_gross", "votes_net",
                                 "votes", "shares_without_votes", "consistent")}),
     "shareholder": Kind(
-        version=1, types=("003000", "300005"), read=read_shareholders, pages=(20, 100_000),
+        version=2, types=("003000", "300005"), read=read_shareholders, pages=(20, 100_000),
         patience=300,
         tables={"shareholder_table": ("seq", "table_date", "table_year", "page", "title",
                                       "total_shares", "checks", "notes"),
                 "shareholder": ("seq", "row_no", "name", "kind", "grp", "shares", "pct_capital",
                                 "votes", "pct_votes", "votes_gross", "pct_votes_gross",
                                 "votes_net", "pct_votes_net", "notes", "consistent", "page",
-                                "text")}),
+                                "text", "party")}),
     "buyback": Kind(
         version=4, read=read_buybacks, patience=120,
         types=("013001", "013002", "013003", "013004", "013005", "013006", "013007", "016000"),
@@ -221,18 +221,21 @@ CREATE TABLE IF NOT EXISTS infofin.shareholder (
     text             text,
     PRIMARY KEY (file, seq, row_no)
 );
+ALTER TABLE infofin.shareholder ADD COLUMN IF NOT EXISTS party text;
 COMMENT ON TABLE infofin.shareholder IS
     'Who owns a company, row by row, from the share-ownership tables of its annual reports '
     '(info-financiere-parser). kind: holder, group, public, treasury, employees, other or total; '
     'grp names the group or concert a member is counted in: add only rows whose grp is null. '
-    'consistent: the shares over the table''s total give the printed percentage.';
+    'consistent: the shares over the table''s total give the printed percentage. party: who a '
+    'named row is, person, family or company, as its words show (null: they show none); '
+    'persons and families never go to the graph.';
 CREATE OR REPLACE VIEW infofin.company_shareholder AS
 SELECT DISTINCT ON (e.company, coalesce(t.table_date, make_date(t.table_year, 12, 31)), lower(h.name))
        e.company, coalesce(t.table_date, make_date(t.table_year, 12, 31)) AS as_of,
        t.table_date IS NULL AS year_only, h.name, h.kind, h.grp, h.shares, h.pct_capital,
        coalesce(h.votes_gross, h.votes) AS votes, coalesce(h.pct_votes_gross, h.pct_votes) AS pct_votes,
        h.votes_net, h.pct_votes_net, h.consistent, t.checks, t.total_shares,
-       h.file, h.page, u.agent, u.uin, u.transmitted
+       h.file, h.page, u.agent, u.uin, u.transmitted, h.party
 FROM infofin.shareholder h
 JOIN infofin.shareholder_table t USING (file, seq)
 JOIN infofin.unit u ON u.file = h.file
