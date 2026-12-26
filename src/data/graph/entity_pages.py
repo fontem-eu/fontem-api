@@ -347,18 +347,21 @@ ORDER BY petition_id DESC
 """
 
 
-def _procedure(row: dict, lang: str | None) -> dict[str, Any]:
-    def title(node):
-        texts = {"title_en": node.get("title_en")}
-        if lang and lang != "en" and node.get("title_lang"):
-            texts[f"title_{lang}"] = node["title_lang"]
-        return title_of(texts, lang)
+def read_title(node: dict[str, Any], lang: str | None) -> str | None:
+    """A procedure's or vote's title as the site shows it (parliament_texts.title_of),
+    from the ``title_en`` and ``title_lang`` (its title in ``$lang``) a query read."""
+    texts = {"title_en": node.get("title_en")}
+    if lang and lang != "en" and node.get("title_lang"):
+        texts[f"title_{lang}"] = node["title_lang"]
+    return title_of(texts, lang)
 
+
+def _procedure(row: dict, lang: str | None) -> dict[str, Any]:
     return {"process_id": row["process_id"], "label": row["label"], "stage": row["stage"],
-            "procedure_type": row["procedure_type"], "title": title(row),
+            "procedure_type": row["procedure_type"], "title": read_title(row, lang),
             "vote_total": row["vote_total"],
             "votes": [{**{k: v for k, v in vote.items() if k not in ("title_en", "title_lang")},
-                       "title": title(vote)} for vote in row["votes"]]}
+                       "title": read_title(vote, lang)} for vote in row["votes"]]}
 
 
 def legal_act(session, celex: str, lang: str | None = None) -> dict[str, Any] | None:
