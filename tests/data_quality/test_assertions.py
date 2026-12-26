@@ -192,10 +192,10 @@ def test_zero_violations_pass_and_fail():
     ev = zero_violations("things", total_key="total")
     ok, obs = ev({"violations": 0, "total": 10})
     assert ok
-    assert "0 things of 10" == obs
+    assert obs == "0 things of 10"
     ok, obs = ev({"violations": 3, "total": 10})
     assert not ok
-    assert "3 things of 10" == obs
+    assert obs == "3 things of 10"
 
 
 def test_zero_violations_handles_missing_keys():
