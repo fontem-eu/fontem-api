@@ -41,7 +41,8 @@ from src.etl import gmr_id
 from src.etl.load_ftm import edge_iri
 
 DATASET = "fr-info-financiere"
-IRI = "http://data.fontem.eu/id/"  # NOSONAR: an RDF identifier, never fetched
+#: The prefix of the graph's entity IRIs: identifiers, never fetched.
+IRI = "http://data.fontem.eu/id/"  # NOSONAR
 COMPANY = "company"
 
 SCHEMA_SQL = """
