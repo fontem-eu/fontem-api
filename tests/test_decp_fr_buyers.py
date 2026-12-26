@@ -99,5 +99,6 @@ def test_the_graphs_ted_buyers():
     row = {"id": "a", "name": None, "number": "57038",
            "bought": [["Voirie  été", "2024-05-01T00:00"]]}
     found = d.load_ted_buyers(_Driver([row]))
-    assert len(found) == 256 and found[0] == b.TedBuyer("a", "", None,
-                                                        [("voirie ete", dt.date(2024, 5, 1))])
+    assert len(found) == 256
+    assert (found[0] == b.TedBuyer("a", "", None,
+                                                        [("voirie ete", dt.date(2024, 5, 1))]))

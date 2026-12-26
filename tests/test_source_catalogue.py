@@ -45,9 +45,11 @@ def test_a_national_source_has_a_category_and_a_country_and_no_other_does(built)
     categories = {c["category_id"] for c in built.categories}
     for e in built.sources:
         if e["scope"] == "national":
-            assert e["category"] in categories and e["country"], e["source_id"]
+            assert e["category"] in categories, e["source_id"]
+            assert e["country"], e["source_id"]
         else:
-            assert "category" not in e and "country" not in e, e["source_id"]
+            assert "category" not in e, e["source_id"]
+            assert "country" not in e, e["source_id"]
 
 
 def test_every_category_has_an_instance(built):
@@ -67,10 +69,12 @@ def test_every_loader_the_platform_runs_is_in_the_catalogue(raw):
 def test_a_loaded_source_takes_its_description_from_its_loader(built):
     lv = built.by_id["lv-company-register"]
     described = {d.producer: d for d in discover()}["register_lv"]
-    assert lv["name"] == described.label and lv["summary"] == described.summary
+    assert lv["name"] == described.label
+    assert lv["summary"] == described.summary
     assert lv["publisher"] == described.references[0]["publisher"]
     assert lv["url"] == described.references[0]["url"]
-    assert lv["producer"] == "register_lv" and lv["dataset_keys"] == ["lv_business_register"]
+    assert lv["producer"] == "register_lv"
+    assert lv["dataset_keys"] == ["lv_business_register"]
 
 
 def test_a_loader_with_a_successful_run_is_loaded_and_dated(built):

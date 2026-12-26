@@ -444,7 +444,8 @@ class TestSingleBidderEngine:
         src._neo4j.session.return_value.__exit__ = MagicMock(  # pylint: disable=protected-access
             return_value=False)
         out = src.get_single_bidder_stats(country="HUN")
-        assert out["total"] == 100 and out["single_bidder_rate"] == 0.4
+        assert out["total"] == 100
+        assert out["single_bidder_rate"] == 0.4
 
 
 def test_get_single_bidder_by_country_source():
@@ -462,7 +463,8 @@ def test_get_single_bidder_by_country_source():
     src._neo4j.session.return_value.__exit__ = MagicMock(  # pylint: disable=protected-access
         return_value=False)
     rows = src.get_single_bidder_by_country(min_sample=50, limit=10)
-    assert rows[0]["country"] == "HUN" and rows[0]["single_bidder_rate"] == 0.45
+    assert rows[0]["country"] == "HUN"
+    assert rows[0]["single_bidder_rate"] == 0.45
 
 
 def test_get_contract_detail_includes_integrity():
@@ -643,7 +645,8 @@ def test_get_company_cohesion_grants_unknown_company():
     src._neo4j.session.return_value.__enter__ = MagicMock(return_value=session)  # pylint: disable=protected-access
     src._neo4j.session.return_value.__exit__ = MagicMock(return_value=False)  # pylint: disable=protected-access
     out = src.get_company_cohesion_grants("nope")
-    assert out["grant_count"] == 0 and out["grants"] == []
+    assert out["grant_count"] == 0
+    assert out["grants"] == []
 
 
 def test_cohesion_grants_endpoint():
@@ -789,7 +792,8 @@ class TestContractListSorting:
         resp = client.get("/companies/abc/contracts?sort=cheapest")
         auth = client.get("/authorities/abc/contracts?sort=cheapest")
         cleanup_dishka()
-        assert resp.status_code == 422 and auth.status_code == 422
+        assert resp.status_code == 422
+        assert auth.status_code == 422
 
     def test_the_ordering_is_in_the_query_and_precedes_the_limit(self):
         """Not sorted after the fact: LIMIT must take the top of the

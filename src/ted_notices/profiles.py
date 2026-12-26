@@ -270,12 +270,11 @@ def changed(conn: psycopg.Connection, records: list[str]) -> list[tuple[str, dic
 
 def record_emitted(conn: psycopg.Connection, emitted: list[tuple[str, dict]]) -> None:
     """Note profiles as emitted."""
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO ted.record_profile (gmr_id, profile) VALUES (%s, %s) "
-                "ON CONFLICT (gmr_id) DO UPDATE SET profile = excluded.profile, emitted_at = now()",
-                [(record, json.dumps(p)) for record, p in emitted])
+    with conn.transaction(), conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO ted.record_profile (gmr_id, profile) VALUES (%s, %s) "
+            "ON CONFLICT (gmr_id) DO UPDATE SET profile = excluded.profile, emitted_at = now()",
+            [(record, json.dumps(p)) for record, p in emitted])
 
 
 def all_records(conn: psycopg.Connection, page: int = 1000) -> Iterator[list[str]]:

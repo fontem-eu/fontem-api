@@ -52,7 +52,8 @@ def test_a_registrants_link_opens_its_register_entry_not_its_website(published):
 def test_goals_arrive_in_full(published):
     """They were cut at 500 characters: 65% of registrants lost the rest."""
     goals = published["9218245390-27"]["details"]["goals"]
-    assert len(goals) > 1000 and goals.endswith("Steuerpolitik.")
+    assert len(goals) > 1000
+    assert goals.endswith("Steuerpolitik.")
 
 
 def test_an_email_address_in_free_text_is_removed(published):
@@ -66,7 +67,8 @@ def test_a_count_of_zero_is_published_as_zero(published):
     details = published["763743132433-49"]["details"]
     assert details["ep_passes"] == 0
     assert details["members_fte"] == 0.3            # float noise rounded
-    assert details["persons_involved"] == 3 and details["persons_10pct"] == 3
+    assert details["persons_involved"] == 3
+    assert details["persons_10pct"] == 3
 
 
 def test_countries_come_as_alpha3_like_company_nodes(published):
@@ -84,7 +86,8 @@ def test_a_companys_spend_band_and_intermediaries_are_kept(published):
     assert d["intermediary_names_current"] == ["Example Advisers"]
     assert d["eu_legislative_proposals"].startswith("Financial services regulation")
     assert d["levels_of_interest"] == ["european", "global"]
-    assert d["eu_office_city"] == "London" and d["eu_office_country"] == "UNITED KINGDOM"
+    assert d["eu_office_city"] == "London"
+    assert d["eu_office_country"] == "UNITED KINGDOM"
     assert "ep_intergroups" not in d                 # "N/A" is no grouping
 
 
@@ -92,7 +95,8 @@ def test_an_ngos_budget_funding_and_grants_are_kept(published):
     """32% of registrants that declare money do it here, and none of it
     reached the platform."""
     d = published["9218245390-27"]["details"]
-    assert d["financial_type"] == "ngo" and d["total_budget_eur"] == 1260031
+    assert d["financial_type"] == "ngo"
+    assert d["total_budget_eur"] == 1260031
     assert d["funding_sources"] == ["Member's contributions", "EU funding"]
     assert d["contributor_names"] == ["Member breweries", "Foundation Example"]
     assert d["contributor_amounts_eur"] == [820000, 0]
@@ -117,7 +121,8 @@ def test_a_consultancys_revenue_and_clients_are_kept(published):
 
 def test_a_self_employed_individual_keeps_no_postal_details(published):
     d = published["111222333444-55"]["details"]
-    assert d["city"] == "Brussels" and "postcode" not in d
+    assert d["city"] == "Brussels"
+    assert "postcode" not in d
     assert d["goals"] == "Independent adviser on rural development."
 
 
@@ -127,16 +132,19 @@ def test_a_registrant_who_leaves_has_its_names_blanked_and_its_record_kept():
     log.batch.return_value.__exit__ = MagicMock(return_value=False)
     load_eu_lobbying.emit_deregistrations(log, {"9218245390-27"}, "2026-10-09")
     d = emit.upsert.call_args.kwargs["payload"]["details"]
-    assert d["active"] is False and d["name"] == "[deregistered]"
+    assert d["active"] is False
+    assert d["name"] == "[deregistered]"
     for named in ("contributor_names", "client_names", "intermediary_names"):
         assert d[named] == ["[deregistered]"]
-    assert "goals" not in d and "interests" not in d          # the record stays
+    assert "goals" not in d
+    assert "interests" not in d          # the record stays
 
 
 def test_a_snapshot_replays_to_the_same_events(tmp_path, monkeypatch):
     """Artifact first: the day's file is kept, and --file replays it."""
     path = load_eu_lobbying.write_artifact(REGISTER, str(tmp_path))
-    assert Path(path).name.startswith("tr-") and Path(path).with_suffix("").exists() is False
+    assert Path(path).name.startswith("tr-")
+    assert Path(path).with_suffix("").exists() is False
     assert (tmp_path / Path(path).name.replace(".xml.gz", ".manifest.json")).exists()
     seen = {}
     monkeypatch.setattr(load_eu_lobbying.EventLog, "from_env", classmethod(lambda cls: MagicMock()))

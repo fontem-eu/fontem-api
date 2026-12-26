@@ -101,7 +101,7 @@ def currency_svc():
                 source="ecb" if eur is not None else "unknown",
             )
 
-    yield _Stub()
+    return _Stub()
 
 
 def _parse_all_notices():
@@ -139,7 +139,8 @@ class TestTedParsing:
             if notice.issue_date:
                 assert len(notice.issue_date) == 10, \
                     f"Bad date format '{notice.issue_date}' for {notice.notice_id}"
-                assert notice.issue_date[4] == "-" and notice.issue_date[7] == "-"
+                assert notice.issue_date[4] == "-"
+                assert notice.issue_date[7] == "-"
 
     def test_no_bogus_sentinel_dates(self):
         """Award dates of 2000-01-01 should be filtered out."""
@@ -282,7 +283,8 @@ class TestCompanyMatching:
         for notice in _parse_all_notices():
             buyer = notice.buyer()
             if buyer:
-                assert buyer.name and len(buyer.name) > 1
+                assert buyer.name
+                assert len(buyer.name) > 1
 
     def test_contractors_have_names(self):
         """Every contractor should have a name."""
@@ -290,4 +292,5 @@ class TestCompanyMatching:
             for award in notice.awards:
                 contractor = notice.organizations.get(award.contractor_org_id)
                 if contractor:
-                    assert contractor.name and len(contractor.name) > 1
+                    assert contractor.name
+                    assert len(contractor.name) > 1

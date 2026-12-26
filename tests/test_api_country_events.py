@@ -60,7 +60,9 @@ def test_an_ongoing_interstate_war_is_prominent_and_open_ended():
     assert len(events) == 1
     event = events[0]
     assert (event["date"], event["end_date"]) == ("2022-02-24", None)
-    assert event["interstate"] and event["war"] and event["prominent"]
+    assert event["interstate"]
+    assert event["war"]
+    assert event["prominent"]
     assert (event["side"], event["primary"]) == ("A", True)
 
 
@@ -103,12 +105,14 @@ def test_a_territorial_change_names_the_other_side():
         "military_conflict": True, "version": "6"}}])
     assert len(events) == 1
     event = events[0]
-    assert event["date"] == "2014-03" and event["role"] == "loser"
+    assert event["date"] == "2014-03"
+    assert event["role"] == "loser"
     assert event["prominent"] is True                    # a conquest
     assert (event["other"], event["other_name"]) == ("RUS", "Russia")
     undated = ev.change_events([{"role": "GAINED_BY", "t": {
         "change_id": 1, "year": 1992, "gainer": "SVN", "version": "6"}}])
-    assert undated[0]["date"] == "1992" and undated[0]["other"] is None
+    assert undated[0]["date"] == "1992"
+    assert undated[0]["other"] is None
 
 
 def _act(celex, date, rtype, relation=None, **extra):
@@ -237,7 +241,8 @@ def test_the_endpoint_merges_the_three_kinds_oldest_first(api):
     resp = api(session).get("/countries/rus/events")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["code"] == "RUS" and set(session.codes) == {"RUS"}
+    assert body["code"] == "RUS"
+    assert set(session.codes) == {"RUS"}
     dates = [e["date"] for e in body["events"]]
     assert dates == sorted(dates)
     assert {e["kind"] for e in body["events"]} == {"armed_conflict", "sanctions"}

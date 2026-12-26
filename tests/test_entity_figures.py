@@ -17,14 +17,17 @@ def test_figures_count_what_each_page_totals_in_pages_by_key():
     assert "(n)-[:AWARDED]->(ct:Contract)" in sf.figures_query(authority)
     # The page's own rules: each contract once, canonical nodes, trusted values.
     assert "WITH DISTINCT ct" in q
-    assert canonical_count("ct") in q and trusted_value_sum("ct") in q
-    assert "n.gmr_id > $after" in q and "ORDER BY n.gmr_id LIMIT $page" in q
+    assert canonical_count("ct") in q
+    assert trusted_value_sum("ct") in q
+    assert "n.gmr_id > $after" in q
+    assert "ORDER BY n.gmr_id LIMIT $page" in q
 
 
 def test_a_shared_cluster_is_counted_over_all_its_records_at_once():
     q = sf.cluster_figures_query(sf.FIGURE_SPECS[0])
     # Every record of each cluster, then each contract once across them.
     assert q.startswith("UNWIND $clusters AS cl")
-    assert "UNWIND cl.ids AS id" in q and "MATCH (n:Company {gmr_id: id})" in q
+    assert "UNWIND cl.ids AS id" in q
+    assert "MATCH (n:Company {gmr_id: id})" in q
     assert q.index("UNWIND cl.ids") < q.index("WITH DISTINCT ct") < q.index(canonical_count("ct"))
     assert "RETURN cl.k AS k, contracts, value_eur" in q

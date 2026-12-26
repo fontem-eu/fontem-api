@@ -72,7 +72,8 @@ def test_the_read_binds_its_sizes_and_reads_the_language_it_is_given():
     q = context_query("pl")
     for param in ("$nids", "$pair_items", "$sector_items", "$top_buyers"):
         assert param in q
-    assert "title_pl" in q and "name_pl" in q
+    assert "title_pl" in q
+    assert "name_pl" in q
     assert "title_" not in context_query(None)
 
 

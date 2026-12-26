@@ -125,7 +125,8 @@ def test_the_largest_buyers_come_from_the_figures(monkeypatch):
 
 def test_contracts_are_counted_by_the_shared_rules():
     for query in (cc._YEARS, cc._WINNERS):
-        assert "ct.is_current = true" in query and "ct.covered" in query
+        assert "ct.is_current = true" in query
+        assert "ct.covered" in query
         assert "value_low_confidence" in query
         assert "b.authority_id < a.authority_id" in query  # two buyers, one contract
 
@@ -158,9 +159,12 @@ def client(monkeypatch):
 def test_the_endpoint_names_the_register_it_rests_on(client, monkeypatch):
     monkeypatch.setattr(route, "_stored", lambda _dsn, code: {**STORED, "code": code})
     body = client.get("/countries/fra/contracts").json()
-    assert body["code"] == "FRA" and body["iso2"] == "FR"
+    assert body["code"] == "FRA"
+    assert body["iso2"] == "FR"
     names = " ".join(s["name"] for s in body["sources"])
-    assert "commande publique" in names and "TED" in names and "BASE" not in names
+    assert "commande publique" in names
+    assert "TED" in names
+    assert "BASE" not in names
 
 
 def test_no_profile_is_a_404_that_is_not_remembered(client, monkeypatch):

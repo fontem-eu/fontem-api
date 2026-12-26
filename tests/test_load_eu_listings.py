@@ -344,5 +344,6 @@ def test_a_filing_carries_dividends_by_recipient_and_the_tagged_parent(tmp_path:
         6_492_000_000.0, 556_000_000.0)
     assert (payload["parent_name"], payload["ultimate_parent_name"]) == (
         "Christian Dior", "Agache SCA")
-    assert "legal_form" not in payload and "a_field_the_filing_lacks" not in payload
+    assert "legal_form" not in payload
+    assert "a_field_the_filing_lacks" not in payload
     validate("UpsertFiling", 1, payload)

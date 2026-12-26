@@ -102,4 +102,5 @@ def test_send_with_retry_passes_through_success(monkeypatch):
     client = _FakeClient([_FakeResp(200, {"ok": 1})])
     resp = ted_search._send_with_retry(  # pylint: disable=protected-access
         client, "POST", ted_search.SEARCH_URL, json={})
-    assert resp.status_code == 200 and client.calls == 1
+    assert resp.status_code == 200
+    assert client.calls == 1

@@ -44,8 +44,10 @@ def test_nif_check_digit(nif, ok):
 
 
 def test_dates_amounts_and_procedures():
-    assert b.iso_date("05/06/2025") == "2025-06-05" and b.iso_date("") is None
-    assert b.amount("236.343,29") == 236343.29 and b.amount(250000) == 250000.0
+    assert b.iso_date("05/06/2025") == "2025-06-05"
+    assert b.iso_date("") is None
+    assert b.amount("236.343,29") == 236343.29
+    assert b.amount(250000) == 250000.0
     assert b.procedure_type("Concurso público") == "open"
     assert b.procedure_type("Ajuste Direto Regime Geral") == "neg-wo-call"
     assert b.procedure_type("Consulta Prévia Simplificada") == "neg-wo-call"
@@ -60,7 +62,9 @@ def test_a_company_nif_names_the_company():
 
 def test_a_foreign_vat_names_a_foreign_company():
     s = b.supplier("ESB12345678", "Rolls-Royce Solutions Iberica SL", BUYER_NIF)
-    assert s.vat == "ESB12345678" and s.country == "ESP" and not s.natural_person
+    assert s.vat == "ESB12345678"
+    assert s.country == "ESP"
+    assert not s.natural_person
 
 
 def test_no_nif_and_a_legal_form_is_a_company_by_name():
@@ -73,8 +77,10 @@ def test_no_nif_and_no_legal_form_is_a_person_kept_apart_per_buyer():
     here = b.supplier("-", "Filomena Guimarães Ferreira", BUYER_NIF)
     again = b.supplier("-", "FILOMENA GUIMARÃES FERREIRA", BUYER_NIF)
     elsewhere = b.supplier("-", "Filomena Guimarães Ferreira", "600075974")
-    assert here.natural_person and here.gmr_id == again.gmr_id != elsewhere.gmr_id
-    assert here.vat is None and here.registered_as is None
+    assert here.natural_person
+    assert here.gmr_id == again.gmr_id != elsewhere.gmr_id
+    assert here.vat is None
+    assert here.registered_as is None
     _, _, _, payload = here.event()
     assert payload["entity_kind"] == "NATURAL_PERSON"
     assert payload["name"] == "Filomena Guimarães Ferreira"
@@ -97,11 +103,16 @@ def test_a_record_yields_buyer_suppliers_and_contract_all_valid():
         validate(event_type, 1, payload)
     contract = events[-1][3]
     assert events[-1][1] == "http://data.fontem.eu/id/Contract/base-pt:11486932"
-    assert contract["source"] == "base-pt" and contract["contract_key"] == "base-pt:11486932"
-    assert contract["value_eur"] == 236343.29 and contract["signed_date"] == "2025-06-05"
-    assert contract["procedure_type"] == "open" and contract["cpv"] == "98310000"
-    assert contract["nuts"] == "PT300" and contract["execution_days"] == 365
-    assert contract["tenders_received"] == 2 and contract["eu_funded"] is True
+    assert contract["source"] == "base-pt"
+    assert contract["contract_key"] == "base-pt:11486932"
+    assert contract["value_eur"] == 236343.29
+    assert contract["signed_date"] == "2025-06-05"
+    assert contract["procedure_type"] == "open"
+    assert contract["cpv"] == "98310000"
+    assert contract["nuts"] == "PT300"
+    assert contract["execution_days"] == 365
+    assert contract["tenders_received"] == 2
+    assert contract["eu_funded"] is True
     roles = {p["role"]: p["company_gmr_id"] for p in contract["parties"]}
     assert roles == {"winner": gmr_id.from_national_id("PRT", WINNER_NIF),
                      "named_tenderer": gmr_id.from_national_id("PRT", LOSER_NIF)}
@@ -142,7 +153,8 @@ def test_an_unchanged_record_is_not_emitted_again(tmp_path):
         z.writestr("Contratos2025.json", json.dumps([_rec(), _rec(idcontrato="2")]))
     state, log = b.State(None, tmp_path / "state"), _Log()
     first = b.load_year(path, 2025, log, state, {})
-    assert first["emitted"] == 2 and first["events"] == len(log.events)
+    assert first["emitted"] == 2
+    assert first["events"] == len(log.events)
     # one buyer, two suppliers, two contracts: each entity announced once
     assert sorted(log.events) == ["UpsertAuthority", "UpsertCompany", "UpsertCompany",
                                   "UpsertContract", "UpsertContract"]
@@ -178,7 +190,8 @@ def test_a_price_that_is_not_one_is_withheld_and_the_estimate_kept(price, reason
     """A negative price is a concession fee paid to the buyer (a bar, a sale
     of scrap) or a sign error; a 0 discloses nothing. TED withholds both."""
     contract = _contract(_rec(precoContratual=price))
-    assert "value_eur" not in contract and "current_value" not in contract
+    assert "value_eur" not in contract
+    assert "current_value" not in contract
     assert (contract["value_quality_flag"], contract["value_quarantined"],
             contract["value_quarantine_reason"]) == (reason, True, reason)
     assert contract["base_price_eur"] == 250000.0
@@ -186,14 +199,16 @@ def test_a_price_that_is_not_one_is_withheld_and_the_estimate_kept(price, reason
 
 def test_a_record_naming_no_winner_awarded_nothing():
     contract = _contract(_rec(adjudicatarios=[]))
-    assert "value_eur" not in contract and "value_quarantined" not in contract
+    assert "value_eur" not in contract
+    assert "value_quarantined" not in contract
     assert contract["value_quality_flag"] == "no_awarded_value"
     assert {p["role"] for p in contract["parties"]} == {"named_tenderer"}
 
 
 def test_a_healthy_price_carries_no_mark_and_a_negative_restatement_is_ignored():
     contract = _contract(_rec())
-    assert contract["value_eur"] == 236343.29 and contract["value_currency"] == "EUR"
+    assert contract["value_eur"] == 236343.29
+    assert contract["value_currency"] == "EUR"
     assert "value_quality_flag" not in contract
     assert b.value_marks(100.0, -5.0, True)["current_value"] is None
     assert b.value_marks(100.0, 130.0, True)["current_value"] == 130.0
@@ -212,7 +227,8 @@ def test_the_digest_does_not_depend_on_which_record_met_the_buyer_first():
     contracts were sent again every week."""
     first = b.events_for(_rec(), {}, set())
     later = b.events_for(_rec(), {BUYER_NIF: b.authority_id_for(BUYER_NIF, None, {})}, set())
-    assert [e[0] for e in first][0] == "UpsertAuthority" and len(later) == len(first) - 1
+    assert [e[0] for e in first][0] == "UpsertAuthority"
+    assert len(later) == len(first) - 1
     assert b.digest(first) == b.digest(later)
 
 
@@ -241,7 +257,8 @@ def test_an_empty_year_file_is_loaded_as_nothing_and_called_broken(tmp_path):
     with zipfile.ZipFile(empty, "w") as z:
         z.writestr("Contratos2024.json", "[]")
     counts = b.load_year(empty, 2024, _Log(), state, {})
-    assert counts["records"] == 0 and counts["known_before"] == 2
+    assert counts["records"] == 0
+    assert counts["known_before"] == 2
     assert b.shortfall(counts) == "no records"
     # Nothing was forgotten: the full file afterwards changes nothing.
     assert b.load_year(full, 2024, _Log(), state, {})["emitted"] == 0

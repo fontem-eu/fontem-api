@@ -182,7 +182,8 @@ def test_each_filing_of_a_kind_is_read_once_per_version(conn, monkeypatch):
     store = _Store({"A/1.pdf": SII, "A/2.pdf": ATLAND, "A/3.pdf": SII})
     monkeypatch.setattr(cache.Cache, "from_env", classmethod(lambda cls: store))
     counts = job.step_facts(conn, kinds=["share_count"], max_reads=100, readers=1)
-    assert counts["share_count read"] == 2 and store.asked == ["A/1.pdf", "A/2.pdf"]
+    assert counts["share_count read"] == 2
+    assert store.asked == ["A/1.pdf", "A/2.pdf"]
     assert _counts(conn) == [("A/1.pdf", "2009-01-30", 20_000_000),
                              ("A/2.pdf", "2024-11-30", 4_460_802)]
     store.asked.clear()

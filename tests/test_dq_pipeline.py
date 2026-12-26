@@ -59,7 +59,8 @@ def test_pipeline_joins_registry_with_metrics_and_derives_fields():
     assert gleif["deadletter"] == 35
     assert gleif["deadletter_pct"] == 3.5           # 35/1000
     assert gleif["stale"] is False                  # 2h < 48h SLA
-    assert gleif["age_hours"] is not None and gleif["age_hours"] < 48
+    assert gleif["age_hours"] is not None
+    assert gleif["age_hours"] < 48
 
 
 def test_pipeline_flags_stale_and_missing_sources():
@@ -158,7 +159,8 @@ def test_pipeline_metrics_are_read_once_in_ten_minutes(monkeypatch):
         assert cur.execute.call_count == read
         clock[0] += 2
         src.pipeline_metrics()
-    assert read == 3 and cur.execute.call_count == 6
+    assert read == 3
+    assert cur.execute.call_count == 6
 
 
 def test_a_timeline_is_kept_per_producer_and_window(monkeypatch):
@@ -362,7 +364,8 @@ def test_consumer_lag_empty_when_the_table_is_missing():
     src, fake_connect = _src_with(cur)
     with patch.object(EtlRunsSource, "_connect", fake_connect):
         rows = src.consumer_lag()
-    assert isinstance(rows, list) and not rows
+    assert isinstance(rows, list)
+    assert not rows
 
 
 def test_recent_runs_by_cronjob_passes_the_per_job_bound():
@@ -395,7 +398,8 @@ def test_recent_runs_by_cronjob_empty_when_the_table_is_missing():
     src, fake_connect = _src_with(cur)
     with patch.object(EtlRunsSource, "_connect", fake_connect):
         rows = src.recent_runs_by_cronjob()
-    assert isinstance(rows, list) and not rows
+    assert isinstance(rows, list)
+    assert not rows
 
 
 def test_events_guard_raises_503_when_unconfigured():

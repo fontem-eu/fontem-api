@@ -72,7 +72,8 @@ def test_an_officers_company_enters_once_and_only_if_the_graph_lacks_it():
 def test_a_company_that_may_not_be_republished_is_not_named_as_an_officer():
     events, result = _tell(company(GAMMA, "DISCRETE"), known=Known(hidden=frozenset({GAMMA})))
     assert not result["edges"]
-    assert "DISCRETE" not in str(events) and GAMMA not in str(events)
+    assert "DISCRETE" not in str(events)
+    assert GAMMA not in str(events)
 
 
 def test_a_stake_another_source_states_is_left_to_it():
@@ -96,7 +97,8 @@ def test_the_same_record_again_sends_nothing():
     _, result = _tell(person("MARTIN", "JEAN"), company(BETA, "B"))
     full = Known(facts={GID: parse(record(ALPHA)).facts})
     events, again = _tell(person("MARTIN", "JEAN"), company(BETA, "B"), known=full, before=result)
-    assert events == [] and again == result
+    assert events == []
+    assert again == result
 
 
 def test_only_a_company_known_by_its_number_is_named():
@@ -124,7 +126,8 @@ def test_what_we_said_is_corrected_and_what_others_said_is_not():
     have = {"city": "PARIS", "share_capital": 10.0, "share_capital_currency": "EUR"}
     before = {"edges": {}, "facts": {"share_capital": 10.0, "share_capital_currency": "EUR"}}
     facts = _facts(_tell(known=Known(facts={GID: have}), before=before)[0])
-    assert facts["share_capital"] == 50000.0 and "city" not in facts
+    assert facts["share_capital"] == 50000.0
+    assert "city" not in facts
 
 
 def test_the_first_loads_creation_dates_are_corrected():
@@ -148,8 +151,10 @@ def test_someone_who_left_is_marked_and_someone_gone_is_taken_back():
     events, result = _tell(person("MARTIN", "JEAN", active=False), before=before)
     assert _edges(events)[("directs", "Person")]["current"] is False
     (gone,) = [p for k, _, _, p in events if k == "RetractRelationship"]
-    assert gone["predicate"] == "owns" and "/Person/" in gone["src_iri"]
-    assert gone["source_dataset"] == DATASET and gone["dst_iri"].endswith(GID)
+    assert gone["predicate"] == "owns"
+    assert "/Person/" in gone["src_iri"]
+    assert gone["source_dataset"] == DATASET
+    assert gone["dst_iri"].endswith(GID)
     assert len(result["edges"]) == 1
     (person_gone,) = [iri for k, iri, _, _ in events if k == "RetractMintedEntity"]
     assert person_gone == gone["src_iri"]
@@ -165,10 +170,11 @@ def test_someone_still_named_in_another_role_is_not_taken_back():
 
 def test_an_id_cannot_be_worked_back_without_the_secret():
     martin = parse(record(ALPHA, person("MARTIN", "JEAN"))).officers[0].person
-    assert graph.person_id(martin, "a") == graph.person_id(martin, "a")
+    assert graph.person_id(martin, "a") == "1b8da5c2-f4a2-5277-a32c-999e2456ccd5"  # every time
     assert graph.person_id(martin, "a") != graph.person_id(martin, "b")
     events, result = _tell(person("MARTIN", "JEAN"))
-    assert "1960" not in str(events) and "1960" not in str(result)
+    assert "1960" not in str(events)
+    assert "1960" not in str(result)
 
 
 def test_every_event_is_one_the_log_accepts():
@@ -178,7 +184,7 @@ def test_every_event_is_one_the_log_accepts():
     events, _ = _tell(person("DURAND", "MARIE", usage="LE GOFF"), company(BETA, "B", role="75"),
                       before={**before, "facts": had}, known=Known(facts={GID: had}))
     assert any(p.get("struck_off_date", "") is None for _, _, _, p in events)
-    assert {"UpsertCompany", "UpsertPerson", "UpsertRelationship",
-            "RetractRelationship", "RetractMintedEntity"} == set(_kinds(events))
+    assert set(_kinds(events)) == {"UpsertCompany", "UpsertPerson", "UpsertRelationship",
+                                   "RetractRelationship", "RetractMintedEntity"}
     for kind, _, _, payload in events:
         validate(kind, 1, payload)

@@ -156,7 +156,8 @@ def test_a_profile_lists_the_groups_bottom_to_top_with_their_people(client):
 def test_the_timeline_carries_every_year_of_the_four_groups(client):
     history = client.get("/countries/FRA/wealth").json()["wid"]["history"]
     assert history[0] == {"year": 1913, "top1": 0.55, "top10": 0.85}
-    assert history[-1]["year"] == 2024 and history[-1]["top1"] == 0.2768
+    assert history[-1]["year"] == 2024
+    assert history[-1]["top1"] == 0.2768
     assert "p50p51" not in str(history)
 
 
@@ -192,7 +193,8 @@ def test_a_groups_balance_sheet_is_in_euros_with_debts_positive(client):
 
 def test_a_member_the_ecb_does_not_cover_has_no_household_view(client):
     body = client.get("/countries/POL/wealth").json()
-    assert body["ecb"] is None and body["wid"] is not None
+    assert body["ecb"] is None
+    assert body["wid"] is not None
 
 
 def test_greece_is_gr_outside_and_el_in_the_store(client):
@@ -231,7 +233,8 @@ def test_the_comparison_has_each_members_newest_figures(client):
     assert list(rows) == ["GRC", "FRA", "POL"]
     assert rows["FRA"]["wid"] == {"year": 2024, "bottom50": 0.0484, "top10": 0.5988,
                                   "top1": 0.2768, "average_eur": 276775.2}
-    assert rows["FRA"]["ecb"]["period"] == "2026-Q1" and rows["FRA"]["ecb"]["top10"] == 0.5464
+    assert rows["FRA"]["ecb"]["period"] == "2026-Q1"
+    assert rows["FRA"]["ecb"]["top10"] == 0.5464
     assert rows["POL"]["ecb"] is None
     assert rows["POL"]["wid"]["average_eur"] == round(426_120 / 4.6919, 2)
 

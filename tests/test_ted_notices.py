@@ -61,8 +61,10 @@ def parties(name: str) -> list[dict]:
 def test_a_notices_place_in_a_procurement(name, stage, kind):
     row = notice(name)
     assert (row["stage"], row["type"]) == (stage, kind)
-    assert row["form"] and row["country"] and row["published"].startswith(("2012", "2016", "2021",
-                                                                          "2024"))
+    assert row["form"]
+    assert row["country"]
+    assert (row["published"].startswith(("2012", "2016", "2021",
+                                                                          "2024")))
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -72,7 +74,8 @@ def test_every_notice_has_a_title_a_buyer_and_its_supplier_a_town(name):
     held = parties(name)
     assert sum("buyer" in p["roles"] for p in held) >= 1
     suppliers = [p for p in held if "winner" in p["roles"]]
-    assert suppliers and all(p["town"] for p in suppliers)
+    assert suppliers
+    assert all(p["town"] for p in suppliers)
 
 
 def test_a_supplier_is_keyed_as_the_graph_keys_it():
@@ -104,7 +107,8 @@ def test_a_reference_has_one_form(said, plain):
 
 def test_what_cannot_be_read_is_counted():
     read, unreadable = ted_rows.read_many([xml("eforms_2026"), b"<broken", b"<Other/>"])
-    assert len(read) == 1 and unreadable == 2
+    assert len(read) == 1
+    assert unreadable == 2
 
 
 def test_the_text_of_a_notice_holds_no_nul():
@@ -113,7 +117,9 @@ def test_the_text_of_a_notice_holds_no_nul():
 
 def test_months_run_to_the_last_whole_one():
     months = load_ted_notices.months(date(2012, 2, 14))
-    assert months[0] == "2011-01" and months[-1] == "2012-01" and len(months) == 13
+    assert months[0] == "2011-01"
+    assert months[-1] == "2012-01"
+    assert len(months) == 13
 
 
 def _tar(files: dict[str, bytes], mode: str = "w:gz") -> bytes:
@@ -163,10 +169,12 @@ def _count(conn, table):
 def test_the_notices_are_stored_whole_and_a_second_load_changes_nothing(conn):
     documents = [xml(name) for name in ALL]
     first = load_ted_notices.load(conn, documents)
-    assert first["notices"] == len(ALL) and first["parties"] == _count(conn, "party") > len(ALL)
+    assert first["notices"] == len(ALL)
+    assert first["parties"] == _count(conn, "party") > len(ALL)
     with ProcessPoolExecutor(2) as pool:
         assert load_ted_notices.load(conn, documents + documents, pool)["read"] == 2 * len(ALL)
-    assert _count(conn, "notice") == len(ALL) and _count(conn, "party") == first["parties"]
+    assert _count(conn, "notice") == len(ALL)
+    assert _count(conn, "party") == first["parties"]
     # a field nobody mapped is a query away
     size = conn.execute(
         "SELECT jsonb_path_query_first(doc, '$.**.CompanySizeCode.\"#\"') #>> '{}' "
@@ -219,7 +227,8 @@ def test_a_month_is_read_once_per_parser(monkeypatch):
     assert read == ["2012-01", "2012-02"]
     assert raw.iter_since.call_args.args[0] == stored   # goes on where it stopped
     assert load_ted_notices.main(["--months", "2012-02", "--workers", "2"]) == 0
-    assert read[-1] == "2012-02" and "1 months" in load_ted_notices.LAST_SUMMARY
+    assert read[-1] == "2012-02"
+    assert "1 months" in load_ted_notices.LAST_SUMMARY
     monkeypatch.setattr(load_ted_notices, "parser_version", lambda: "99")
     assert load_ted_notices.main(["--packages-only", "--newest-first"]) == 0
     assert read[-2:] == ["2012-02", "2012-01"]

@@ -77,8 +77,9 @@ def test_load_lookup_skips_malformed_rows(tmp_path):
 
 def test_load_lookup_raises_on_empty_csv(tmp_path):
     body = ""  # no header even
+    path = _build_zip(tmp_path, body)
     with pytest.raises(ValueError):
-        load_lookup(_build_zip(tmp_path, body))
+        load_lookup(path)
 
 
 # ── load_lookup() — real vendored zip ─────────────────────────────────

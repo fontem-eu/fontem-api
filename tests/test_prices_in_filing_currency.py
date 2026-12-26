@@ -95,12 +95,12 @@ def _prices(tmp_path):
     return tmp_path
 
 
-@pytest.fixture()
+@pytest.fixture
 def rates():
     return _Rates()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(tmp_path, rates):
     graph = _graph()
     yield make_test_client(data_source=GraphDataSource(

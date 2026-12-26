@@ -48,7 +48,8 @@ class TestOrgFacts:
     def test_an_organisation_without_a_legal_id_object(self):
         got = org_facts(SimpleNamespace(name="Alfa", country="ITA"),
                         "ORG-1", ROLE_WINNER)
-        assert got.legal_id is None and got.legal_scheme is None
+        assert got.legal_id is None
+        assert got.legal_scheme is None
 
 
 def _notice(*, awards, organizations, buyer=_org("Comune", "ITA", "IT9", None),

@@ -35,7 +35,8 @@ def test_the_fund_label_is_the_loaders():
 def test_totals_and_rows_name_the_member_states_that_fail():
     ok, obs = _BY_ID["values.rrf_totals_match_the_export"].evaluate(
         {"violations": 2, "detail": "FIN 87/88, MLT 1/?"})
-    assert not ok and "FIN 87/88" in obs
+    assert not ok
+    assert "FIN 87/88" in obs
     assert _BY_ID["coverage.rrf_rows_per_member_state"].evaluate(
         {"violations": 0, "detail": ""})[0]
 

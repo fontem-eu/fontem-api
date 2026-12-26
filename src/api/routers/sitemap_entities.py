@@ -165,9 +165,9 @@ RETURN s.entity_id AS id ORDER BY id
 
 
 def _read(neo4j: Neo4jClient, query: str, **params) -> list[str]:
-    with neo4j.session(default_access_mode=READ_ACCESS) as session:
-        with session.begin_transaction(timeout=_QUERY_TIMEOUT_S) as tx:
-            return [r["id"] for r in tx.run(query, parameters=params) if r["id"]]
+    with (neo4j.session(default_access_mode=READ_ACCESS) as session,
+          session.begin_transaction(timeout=_QUERY_TIMEOUT_S) as tx):
+        return [r["id"] for r in tx.run(query, parameters=params) if r["id"]]
 
 
 def _picked(entity_type: str, country: str = "") -> list[str] | None:

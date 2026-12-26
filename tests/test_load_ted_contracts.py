@@ -1672,8 +1672,12 @@ def test_notice_key_and_identity_property():
 
 def test_version_num_normalises_xml_and_search_forms():
     v = load_ted_contracts._version_num  # pylint: disable=protected-access
-    assert v("01") == 1 and v(1) == 1 and v("12") == 12
-    assert v(None) is None and v("") is None and v("x") is None
+    assert v("01") == 1
+    assert v(1) == 1
+    assert v("12") == 12
+    assert v(None) is None
+    assert v("") is None
+    assert v("x") is None
 
 
 @patch("src.etl.load_ted_contracts.stream_notices")
@@ -1748,7 +1752,8 @@ def test_search_path_is_discovery_only(mock_matcher_cls, mock_search,
         driver, log, date(2026, 1, 1), date(2026, 1, 1),
     )
 
-    assert totals["emitted"] == 1 and totals["skipped"] == 1
+    assert totals["emitted"] == 1
+    assert totals["skipped"] == 1
     assert mock_search.fetch_xml.call_count == 1  # skipped before download
     # the record's version AND its publication day reach the gate, so a
     # republished v02 or a notice dated otherwise in the graph is fetched
@@ -1795,8 +1800,9 @@ def test_transient_neo4j_error_gives_up_after_retries(monkeypatch):
     monkeypatch.setattr("src.etl.load_ted_contracts._should_ingest", _always)
     log, _emit = _mock_log()
     ctx = load_ted_contracts.IngestContext(matcher=_mock_matcher("auth-1", "company-1"))
+    notice, session = _vendor_notice(), MagicMock()
     with pytest.raises(TransientError):
-        load_ted_contracts.ingest_notice(_vendor_notice(), MagicMock(), log, ctx)
+        load_ted_contracts.ingest_notice(notice, session, log, ctx)
 
 
 @patch("src.etl.load_ted_contracts.stream_notices")
@@ -1822,7 +1828,8 @@ def test_archive_run_counts_a_failed_notice_and_continues(
     driver, _session = _mock_driver_and_session()
     log, emit = _mock_log()
     res = load_contracts(driver, log, "/fake/path.tar.gz")
-    assert res["errors"] == 1 and res["total"] == 1
+    assert res["errors"] == 1
+    assert res["total"] == 1
     assert sum(1 for c in emit.upsert.call_args_list if c.args[0] == "UpsertContract") == 1
 
 
@@ -1864,7 +1871,8 @@ def test_the_ingest_state_query_returns_only_what_its_with_projects():
     used = set(re.findall(r"\b([a-z_]\w*)\.", return_clause))
     bare = (i.split(" AS ")[0].strip() for i in items)
     used |= {name for name in bare if re.fullmatch(r"[a-z_]\w*", name)}
-    assert used and used <= projected, f"RETURN reads {used - projected} outside the WITH"
+    assert used, f"RETURN reads {used - projected} outside the WITH"
+    assert used <= projected, f"RETURN reads {used - projected} outside the WITH"
 
 
 @pytest.mark.parametrize("outcomes, fails", [

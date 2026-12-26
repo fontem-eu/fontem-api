@@ -42,11 +42,13 @@ def test_a_regime_without_legal_acts_has_no_basic_acts():
 
 def test_regime_props():
     russia = sr.regime_props(REGIMES[26], "2026-10-29")
-    assert russia["country"] == "RUS" and russia["thematic"] is False
+    assert russia["country"] == "RUS"
+    assert russia["thematic"] is False
     assert russia["url"] == "https://www.sanctionsmap.eu/#/main/details/26"
     assert russia["adopted_by"] == "EU"
     chemical = sr.regime_props(REGIMES[46], "2026-10-29")
-    assert chemical["country"] is None and chemical["thematic"] is True
+    assert chemical["country"] is None
+    assert chemical["thematic"] is True
 
 
 class _Session:
@@ -108,6 +110,7 @@ def test_materialize_writes_the_regime_its_country_and_its_acts(monkeypatch):
     amends = next(p for q, p in driver.log if "[e:AMENDS]" in q)
     [row] = amends["rows"]
     assert row["target"] == "32014R0833"
-    assert row["act"]["resource_type"] == "REG" and row["act"]["author"] == "CONSIL"
+    assert row["act"]["resource_type"] == "REG"
+    assert row["act"]["author"] == "CONSIL"
     assert row["act"]["date_entry_into_force"] == "2022-06-04"
     assert not any("[e:BASED_ON]" in q for q, _ in driver.log)   # the notice is not an act

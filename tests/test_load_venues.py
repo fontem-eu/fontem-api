@@ -53,7 +53,8 @@ def test_an_expired_venue_stays_with_its_expiry():
 
 def test_a_venue_without_a_country_has_no_alpha3():
     bilt = _by_mic()["BILT"]
-    assert bilt["country_iso2"] == "ZZ" and "country" not in bilt
+    assert bilt["country_iso2"] == "ZZ"
+    assert "country" not in bilt
 
 
 def test_a_changed_header_stops_the_run():
@@ -63,13 +64,15 @@ def test_a_changed_header_stops_the_run():
 
 
 def test_a_row_of_the_wrong_width_stops_the_run():
+    text = _sample() + '"XXXX","XXXX"\n'
     with pytest.raises(RuntimeError):
-        load_venues.parse(_sample() + '"XXXX","XXXX"\n')
+        load_venues.parse(text)
 
 
 def test_a_date_that_is_not_yyyymmdd_stops_the_run():
+    text = _sample().replace('"20050627"', '"27/06/2005"', 1)
     with pytest.raises(ValueError):
-        load_venues.parse(_sample().replace('"20050627"', '"27/06/2005"', 1))
+        load_venues.parse(text)
 
 
 def test_emit_sends_one_upsert_per_venue_in_one_batch():

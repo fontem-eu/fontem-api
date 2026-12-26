@@ -80,7 +80,8 @@ def test_lists_the_bulk_files_of_the_years_asked_and_never_the_excel_copies():
         _res("contratos2023.zip"), _res("contratos2024.zip"), _res("contratos2024.xlsx"),
         _res("contratos2025.zip")))
     assert [x.title for x in files] == ["contratos2024.zip", "contratos2025.zip"]
-    assert files[0].url.endswith("/r/contratos2024.zip") and files[0].sha1 == SHA1
+    assert files[0].url.endswith("/r/contratos2024.zip")
+    assert files[0].sha1 == SHA1
 
 
 def test_a_file_without_a_year_is_always_listed():
@@ -92,7 +93,8 @@ def test_a_file_without_a_year_is_always_listed():
 def test_download_then_store_then_local(tmp_path):
     store, fetch = f.RawStore(_FakeMinio(), "base-pt-raw"), _Fetch()
     path, source = f.ensure(_file(), tmp_path, store, fetch)
-    assert source == "download" and path.read_bytes() == PAYLOAD
+    assert source == "download"
+    assert path.read_bytes() == PAYLOAD
     assert store.sha1("contratos/contratos2025.zip") == SHA1
     assert f.ensure(_file(), tmp_path, store, fetch)[1] == "local"
     path.unlink()  # a fresh pod: only MinIO has it
@@ -107,13 +109,15 @@ def test_a_changed_file_is_downloaded_again(tmp_path):
     changed = f.BulkFile("contratos", "contratos2025.zip", "https://x/r/contratos2025.zip",
                          hashlib.sha1(newer).hexdigest(), len(newer))  # noqa: S324
     path, source = f.ensure(changed, tmp_path, store, _Fetch(newer))
-    assert source == "download" and path.read_bytes() == newer
+    assert source == "download"
+    assert path.read_bytes() == newer
 
 
 def test_bytes_that_do_not_match_the_catalogue_are_not_kept(tmp_path):
     store = f.RawStore(_FakeMinio(), "base-pt-raw")
+    bulk, fetch = _file(), _Fetch(b"truncated")
     with pytest.raises(ValueError, match="SHA-1"):
-        f.ensure(_file(), tmp_path, store, _Fetch(b"truncated"))
+        f.ensure(bulk, tmp_path, store, fetch)
     assert store.sha1("contratos/contratos2025.zip") is None
     assert not list((tmp_path / "contratos").iterdir())
 

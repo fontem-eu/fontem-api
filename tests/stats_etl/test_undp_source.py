@@ -83,4 +83,5 @@ def test_the_probe_reads_last_modified_and_the_sync_reads_a_latin1_file():
     (batch,) = list(src.iter_observations("undp_hdi"))
     assert [(o.geo_code, o.dimensions["indicator"]) for o in batch] == [
         ("TR", "hdi"), ("TR", "hdi"), ("TR", "hdi_rank")]
-    assert ("HEAD", csv_path) in calls and ("GET", csv_path) in calls
+    assert ("HEAD", csv_path) in calls
+    assert ("GET", csv_path) in calls

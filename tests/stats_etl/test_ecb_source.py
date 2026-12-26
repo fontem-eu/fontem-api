@@ -43,7 +43,8 @@ def test_values_are_kept_as_published_with_their_unit_multiplier():
                             ECB_DATASETS["ecb_dwa"]))
     assert obs.value == pytest.approx(1234.5)
     assert obs.dimensions["unit_mult"] == "6"
-    assert obs.dimensions["dwa_grp"] == "T10" and obs.dimensions["unit_measure"] == "EUR"
+    assert obs.dimensions["dwa_grp"] == "T10"
+    assert obs.dimensions["unit_measure"] == "EUR"
     assert obs.flags == ["E"]
 
 
@@ -78,7 +79,8 @@ def test_the_probe_reads_the_flows_last_modified():
                            {"last-modified": "Mon, 24 Aug 2026 09:00:33 GMT"})})
     meta = EcbSource(http).fetch_metadata("ecb_dwa")
     assert meta.upstream_modified == datetime(2026, 8, 24, 9, 0, 33, tzinfo=timezone.utc)
-    assert meta.dim_ids[-1] == "unit_mult" and "dwa_grp" in meta.dim_ids
+    assert meta.dim_ids[-1] == "unit_mult"
+    assert "dwa_grp" in meta.dim_ids
 
 
 def test_every_area_is_fetched_and_one_without_data_is_skipped(monkeypatch):
@@ -113,7 +115,8 @@ def test_a_stalled_area_is_asked_again(monkeypatch):
                       dims=ECB_DATASETS["ecb_dwa"].dims, probe_key="x")
     monkeypatch.setitem(ECB_DATASETS, "t_dwa", spec)
     (batch,) = list(source.iter_observations("t_dwa"))
-    assert len(batch) == 1 and len(calls) == 2
+    assert len(batch) == 1
+    assert len(calls) == 2
 
 
 def test_a_server_error_is_asked_again_and_a_404_is_not(monkeypatch):
@@ -153,5 +156,6 @@ def test_an_area_that_keeps_stalling_fails_the_sync(monkeypatch):
 
 
 def test_an_unknown_dataset_is_refused():
+    source = EcbSource(_client({}))
     with pytest.raises(KeyError, match="not an ECB dataset"):
-        EcbSource(_client({})).fetch_metadata("nama_10_gdp")
+        source.fetch_metadata("nama_10_gdp")

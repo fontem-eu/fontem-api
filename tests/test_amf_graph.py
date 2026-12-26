@@ -118,7 +118,8 @@ def test_an_ended_stake_is_told_so_and_the_others_digest_is_as_before():
         _row("Diversita", "2006-03-27", 1, pc=57.88, about="société"),
         _row("Seagate", "2013-12-02", 3, pc=95.04, about="société")])
     _, payload = graph.edge_event(old, "h", "c")
-    assert payload["valid_to"] == "2013-12-02" and payload["properties"]["current"] is False
+    assert payload["valid_to"] == "2013-12-02"
+    assert payload["properties"]["current"] is False
     assert payload["properties"]["pct_capital"] == 57.88
     assert old.digest() != replace(old, ended=None).digest()
     said = {k: v for k, v in asdict(new).items() if k != "ended"}
@@ -180,8 +181,10 @@ def test_a_run_emits_holders_issuers_and_edges():
     edges = {e[2]["src_iri"].rsplit("/", 1)[1]: e[2] for e in fake.events
              if e[0] == "UpsertRelationship"}
     dior = edges["dior-id"]
-    assert dior["dst_iri"].endswith("/Company/lvmh-id") and dior["predicate"] == "owns"
-    assert dior["properties"]["pct_capital"] == 42.48 and dior["properties"]["notice"] == "N3"
+    assert dior["dst_iri"].endswith("/Company/lvmh-id")
+    assert dior["predicate"] == "owns"
+    assert dior["properties"]["pct_capital"] == 42.48
+    assert dior["properties"]["notice"] == "N3"
     assert dior["properties"]["current"] is True
     assert dior["properties"]["source_dataset"] == "amf-bdif"
     assert any(e[0] == "UpsertPerson" and e[2]["name"] == "Bernard Arnault" for e in fake.events)
@@ -195,7 +198,8 @@ def test_a_stake_sold_down_to_nothing_ends_the_edge():
     prigest = graph.minted_holder_id(next(s for s in stakes if s.holder == "Prigest"))
     [edge] = [e[2] for e in fake.events if e[0] == "UpsertRelationship"
               and e[2]["src_iri"].endswith(prigest)]
-    assert edge["properties"]["current"] is False and edge["valid_to"] == "2010-12-17"
+    assert edge["properties"]["current"] is False
+    assert edge["valid_to"] == "2010-12-17"
 
 
 def test_an_unchanged_stake_is_not_emitted_again():
@@ -242,7 +246,8 @@ def test_an_unnamed_issuer_the_graph_does_not_list_waits():
                                   "2026-11-19", "226C2107", 9, "crossing")])
     fake, state = FakeSinks(), MemoryState()
     out = graph.run(stake, state, fake.sinks())
-    assert (out["emitted"], out["issuers_unknown"]) == (0, 1) and not fake.events
+    assert (out["emitted"], out["issuers_unknown"]) == (0, 1)
+    assert not fake.events
     assert graph.run(stake, state, FakeSinks().sinks())["unchanged"] == 0
 
 

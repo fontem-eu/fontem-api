@@ -21,9 +21,11 @@ def test_each_field_is_the_fullest_records_that_has_it():
     contract = _one(version(), bare)
     assert contract.title == "Réfection de la chaussée - Lot 1 : voirie"
     assert contract.lot_title == "LOT 1 VOIRIE"
-    assert contract.row["offresRecues"] == 4 and contract.row["procedure"] == "Procédure adaptée"
+    assert contract.row["offresRecues"] == 4
+    assert contract.row["procedure"] == "Procédure adaptée"
     assert contract.feeds == ["megalis_bretagne", "pes_marche_2024"]
-    assert len(contract.uids) == 2 and contract.key == min(contract.uids)
+    assert len(contract.uids) == 2
+    assert contract.key == min(contract.uids)
 
 
 def test_a_garbled_title_gives_way_to_a_clean_one():
@@ -88,11 +90,13 @@ def test_the_lots_of_a_procedure_share_its_name():
                 version("B1", "2024-03-05", objet="Entretien des espaces verts de la ville"),
                 version("C1", "2025-03-01", objet="Rénovation du collège Volney - Lot 3 : VRD"))
     assert lots[0].procedure == lots[1].procedure == lots[0].key
-    assert lots[2].procedure == lots[2].key and lots[3].procedure == lots[3].key
+    assert lots[2].procedure == lots[2].key
+    assert lots[3].procedure == lots[3].key
 
 
 def test_a_lot_named_by_its_number_alone_ties_nothing():
-    assert not k.title_roots("LOT 7 TOITURE TERRASSE ET ETANCHEITE") and not k.title_roots(None)
+    assert not k.title_roots("LOT 7 TOITURE TERRASSE ET ETANCHEITE")
+    assert not k.title_roots(None)
 
 
 def test_a_frameworks_one_ceiling_is_counted_once():
@@ -102,4 +106,5 @@ def test_a_frameworks_one_ceiling_is_counted_once():
                  version("F3", holders=[holder(EIFFAGE)], **{**common, "montant": 3e6}))
     marks = [k.value_marks(c) for c in found]
     assert [m.get("value_quality_flag") for m in marks] == [None, "repeated_ceiling", None]
-    assert marks[1]["value_low_confidence"] is True and marks[1]["value_eur"] == 2e6
+    assert marks[1]["value_low_confidence"] is True
+    assert marks[1]["value_eur"] == 2e6

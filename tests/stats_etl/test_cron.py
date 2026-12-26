@@ -156,7 +156,8 @@ def test_a_failed_sync_is_the_exit_code_and_kuma_hears_down(harness):
     harness["prints"]["sync"] = "summary: 1 synced, 0 skipped, 2 failed, 10 rows"
     assert cron.main(["daily"]) == 2
     q = _query(harness["pushed"][0])
-    assert q["status"] == "down" and q["msg"] == "1+synced+0+skipped+2+failed"
+    assert q["status"] == "down"
+    assert q["msg"] == "1+synced+0+skipped+2+failed"
 
 
 def test_a_failed_seed_stops_the_run_before_any_sync(harness):
@@ -164,7 +165,8 @@ def test_a_failed_seed_stops_the_run_before_any_sync(harness):
     assert cron.main(["weekly"]) == 1
     assert [c[0] for c in harness["calls"]] == ["register-seed"]
     q = _query(harness["pushed"][0])
-    assert q["status"] == "down" and q["msg"] == "unknown"
+    assert q["status"] == "down"
+    assert q["msg"] == "unknown"
 
 
 def test_a_crash_inside_a_step_counts_as_its_failure(harness, capsys):
@@ -209,7 +211,9 @@ def test_the_weekly_mirrors_its_output_to_the_log_dir(harness, tmp_path):
     assert cron.main(["weekly", "--log-dir", str(tmp_path)]) == 0
     (log,) = list(tmp_path.glob("weekly-*.log"))
     text = log.read_text()
-    assert "run start" in text and "42 synced" in text and "rc=0" in text
+    assert "run start" in text
+    assert "42 synced" in text
+    assert "rc=0" in text
 
 
 def test_an_unwritable_log_dir_is_a_warning_not_a_failure(harness, tmp_path, capsys):
@@ -319,7 +323,8 @@ def test_a_run_is_recorded_in_the_etl_run_log(harness, run_log):
 def test_a_failed_or_killed_run_is_recorded_as_failed(harness, run_log, monkeypatch):
     harness["rcs"]["sync"] = 2
     assert cron.main(["daily"]) == 2
-    assert run_log[-1]["status"] == "failed" and "exit code 2" in run_log[-1]["error"]
+    assert run_log[-1]["status"] == "failed"
+    assert "exit code 2" in run_log[-1]["error"]
 
     def killed(argv):
         if argv[0] == "sync":
@@ -331,8 +336,8 @@ def test_a_failed_or_killed_run_is_recorded_as_failed(harness, run_log, monkeypa
     assert run_log[-1]["status"] == "failed"
 
 
-def test_an_unreachable_run_log_never_stops_the_sync(harness, run_log, capsys):
-    FakeRunLog.fail_enter = True
+def test_an_unreachable_run_log_never_stops_the_sync(harness, run_log, capsys, monkeypatch):
+    monkeypatch.setattr(FakeRunLog, "fail_enter", True)
     assert cron.main(["daily"]) == 0
     assert ["sync", "--stale-after", "1d"] in harness["calls"]
     assert "no run log" in capsys.readouterr().err

@@ -179,7 +179,8 @@ def test_objectives_and_annex_arrive_in_full_as_plain_text():
     initiatives were truncated, 41 of them inside unbalanced markup."""
     row = _petition()
     en = next(v for v in ANSWERED["linguisticVersions"] if v["languageCode"] == "EN")
-    assert len(row["objectives"]) > 500 and "<" not in row["objectives"]
+    assert len(row["objectives"]) > 500
+    assert "<" not in row["objectives"]
     assert row["objectives"] == plain_text(en["objectives"])
     assert row["annex_text"].startswith("The World-Leading EU Cosmetics")
 
@@ -188,7 +189,8 @@ def test_html_becomes_lines_and_bullets():
     assert plain_text("<p>We ask the Commission to:</p><ul><li>ban &amp; phase out</li>"
                       "<li>protect</li></ul><p>Thanks<br/>all</p>") == (
         "We ask the Commission to:\n• ban & phase out\n• protect\nThanks\nall")
-    assert plain_text("  ") is None and plain_text(None) is None
+    assert plain_text("  ") is None
+    assert plain_text(None) is None
 
 
 def test_signatures_per_country_milestones_and_answer_documents_are_kept():
@@ -197,10 +199,12 @@ def test_signatures_per_country_milestones_and_answer_documents_are_kept():
     entries = ANSWERED["submission"]["entry"]
     assert row["verified_countries"] == [e["countryCodeType"] for e in entries]
     assert row["verified_counts"] == [e["total"] for e in entries]
-    assert row["submitted_date"] == "2023-01-25" and row["answered_date"] == "2023-07-25"
+    assert row["submitted_date"] == "2023-01-25"
+    assert row["answered_date"] == "2023-07-25"
     assert row["categories"] == [c["categoryType"] for c in ANSWERED["categories"]]
     assert row["answer_communication_url"].startswith("https://ec.europa.eu/transparency/")
-    assert row["answer_press_release_url"] and row["answer_follow_up_url"]
+    assert row["answer_press_release_url"]
+    assert row["answer_follow_up_url"]
     assert row["register_id"] == 1295
     assert row["register_url"] == ("https://citizens-initiative.europa.eu/initiatives/details/"
                                    "2021/000006_en")
@@ -226,7 +230,8 @@ def test_organisers_without_contacts_and_without_their_data_protection_officer()
     row = _petition()
     assert row["organizer_names"] == ["Alex EXAMPLE", "Sam EXAMPLE", "Kim EXAMPLE"]
     assert row["representative_country"] == "de"
-    assert "Data PROTECTION" not in str(row) and "Hidden PERSON" not in str(row)
+    assert "Data PROTECTION" not in str(row)
+    assert "Hidden PERSON" not in str(row)
     assert "@" not in json.dumps(row)
 
 
@@ -235,5 +240,6 @@ def test_the_snapshot_kept_on_the_share_has_no_email_addresses(tmp_path):
     snapshot = {"entries": [ANSWERED_ENTRY], "details": {str(ANSWERED["id"]): ANSWERED}}
     path = write_artifact(without_emails(snapshot), str(tmp_path))
     kept = gzip.decompress(Path(path).read_bytes()).decode("utf-8")
-    assert "@example.org" not in kept and "Alex EXAMPLE" in kept
+    assert "@example.org" not in kept
+    assert "Alex EXAMPLE" in kept
     assert "alex@example.org" in json.dumps(ANSWERED)            # the input is untouched

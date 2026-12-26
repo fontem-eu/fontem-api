@@ -277,7 +277,8 @@ def test_413_on_incremental_fetch_falls_back_to_full_bulk_file(monkeypatch):
     batches = list(src.iter_observations("migr_asyappctzm", start_period=2025))
 
     assert len(calls) == 2, "should retry once without the filter"
-    assert "startPeriod" in calls[0] and "startPeriod" not in calls[1]
+    assert "startPeriod" in calls[0]
+    assert "startPeriod" not in calls[1]
     assert sum(len(b) for b in batches) > 0, "full-file rows must still parse"
 
 

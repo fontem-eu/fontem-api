@@ -5,7 +5,7 @@ drive every code path with in-memory fakes.
 """
 # Tests deliberately exercise module internals (DSN parsing, runner
 # wiring) by name, and use stub callables with fixed signatures.
-# pylint: disable=protected-access,unused-argument
+# pylint: disable=protected-access,unused-argument,too-many-lines
 from __future__ import annotations
 
 import json
@@ -105,7 +105,8 @@ def test_deadletter_empty_is_zero_tolerance_pipeline_warn():
     assert "events.dead_letter" in a.query
     # surfaces violations + detail so zero_with_detail can name the
     # offending consumer(s).
-    assert "AS violations" in a.query and "AS detail" in a.query
+    assert "AS violations" in a.query
+    assert "AS detail" in a.query
     # empty queue passes; a non-empty one fails and echoes the detail.
     ok, obs = a.evaluate({"violations": 0, "detail": ""})
     assert ok, obs
@@ -179,7 +180,8 @@ def test_engine_matches_family():
 
 def test_freshness_query_includes_known_cronjobs():
     q = catalog._cadence_freshness_query()
-    assert "etl-gleif" in q and "etl-ted-contracts" in q
+    assert "etl-gleif" in q
+    assert "etl-ted-contracts" in q
     assert "events.etl_run" in q
 
 
@@ -189,14 +191,17 @@ def test_freshness_query_includes_known_cronjobs():
 def test_zero_violations_pass_and_fail():
     ev = zero_violations("things", total_key="total")
     ok, obs = ev({"violations": 0, "total": 10})
-    assert ok and "0 things of 10" == obs
+    assert ok
+    assert "0 things of 10" == obs
     ok, obs = ev({"violations": 3, "total": 10})
-    assert not ok and "3 things of 10" == obs
+    assert not ok
+    assert "3 things of 10" == obs
 
 
 def test_zero_violations_handles_missing_keys():
     ok, obs = zero_violations()({})
-    assert ok and obs == "0 violations"
+    assert ok
+    assert obs == "0 violations"
 
 
 def test_le_threshold():
@@ -204,15 +209,17 @@ def test_le_threshold():
     assert ev({"lag": 0})[0] is True
     assert ev({"lag": 1000})[0] is True
     assert ev({"lag": 1001})[0] is False
-    assert "lag=1001 (limit 1000)" == ev({"lag": 1001})[1]
+    assert ev({"lag": 1001})[1] == "lag=1001 (limit 1000)"
 
 
 def test_zero_with_detail():
     ev = zero_with_detail("stale sources")
     ok, obs = ev({"violations": 0, "detail": "ignored"})
-    assert ok and obs == "0 stale sources"
+    assert ok
+    assert obs == "0 stale sources"
     ok, obs = ev({"violations": 2, "detail": "etl-gleif (500h/240h)"})
-    assert not ok and "2 stale sources: etl-gleif" in obs
+    assert not ok
+    assert "2 stale sources: etl-gleif" in obs
 
 
 # --------------------------------------------------------------------------
@@ -227,7 +234,8 @@ def _assertion(severity=BLOCK, engine="cypher", evaluate=None):
 
 def test_evaluate_pass():
     r = evaluate_assertion(_assertion(), lambda q: {"violations": 0}, lambda q: {})
-    assert r.status == PASS and r.ok
+    assert r.status == PASS
+    assert r.ok
 
 
 def test_evaluate_block_failure_is_fail():
@@ -244,7 +252,8 @@ def test_evaluate_block_query_error_is_error():
     def boom(_q):
         raise ValueError("bad cypher")
     r = evaluate_assertion(_assertion(BLOCK), boom, lambda q: {})
-    assert r.status == ERROR and "ValueError" in r.observed
+    assert r.status == ERROR
+    assert "ValueError" in r.observed
 
 
 def test_evaluate_warn_query_error_is_warn():
@@ -339,7 +348,9 @@ def test_summarise_counts():
         AssertionResult("c", PIPELINE, "c", WARN, WARN, ""),
     ]
     c = summarise(results)
-    assert c[PASS] == 1 and c[FAIL] == 1 and c[WARN] == 1
+    assert c[PASS] == 1
+    assert c[FAIL] == 1
+    assert c[WARN] == 1
 
 
 def test_format_report_contains_verdict_and_families():
@@ -349,7 +360,8 @@ def test_format_report_contains_verdict_and_families():
                           stats=lambda q: {"violations": 0, "detail": ""})
     text = format_report(results, "staging")
     assert "staging" in text
-    assert "[keys]" in text and "[freshness]" in text
+    assert "[keys]" in text
+    assert "[freshness]" in text
     assert "Gate: OK" in text
 
 
@@ -371,7 +383,8 @@ def test_normalise_dsn():
 def test_select_families():
     assert cli._select(None) == ASSERTIONS
     keys_only = cli._select("keys")
-    assert keys_only and all(a.family == KEYS for a in keys_only)
+    assert keys_only
+    assert all(a.family == KEYS for a in keys_only)
     two = cli._select("keys, refs")
     assert {a.family for a in two} == {KEYS, REFS}
 
@@ -397,7 +410,8 @@ def test_cypher_runner_shapes_row():
     run = cli._build_cypher_runner(_Client())
     assert run("RETURN 1") == {"violations": 2}
     # Each check carries its own budget, past the server's 90 s default.
-    assert seen[0].text == "RETURN 1" and seen[0].timeout == cli.CYPHER_TIMEOUT_S > 90
+    assert seen[0].text == "RETURN 1"
+    assert seen[0].timeout == cli.CYPHER_TIMEOUT_S > 90
 
 
 def test_cypher_runner_empty_on_no_record():
@@ -415,7 +429,8 @@ def test_cypher_runner_empty_on_no_record():
         def session(self):
             return _Session()
     out = cli._build_cypher_runner(_Client())("RETURN 1")
-    assert isinstance(out, dict) and not out
+    assert isinstance(out, dict)
+    assert not out
 
 
 def test_sql_runner_raises_without_dsn():
@@ -436,7 +451,8 @@ def test_gdpr_and_coverage_assertions_present_and_blocking():
     # The redaction guard must key off the deregistered marker + the
     # redaction sentinel so it actually catches a leaked name.
     q = cat["values.deregistered_lobbyist_name_redacted"].query
-    assert "detail_active = false" in q and "[deregistered]" in q
+    assert "detail_active = false" in q
+    assert "[deregistered]" in q
 
 
 def test_min_coverage_evaluator():
@@ -449,20 +465,23 @@ def test_min_coverage_evaluator():
 def test_oracle_band_in_range_passes():
     ev = oracle_band(0.20, 0.60, 100, "HU single-bidder")
     ok, obs = ev({"sample": 500, "rate": 0.42})
-    assert ok and "0.420" in obs
+    assert ok
+    assert "0.420" in obs
 
 
 def test_oracle_band_out_of_range_fails():
     ev = oracle_band(0.20, 0.60, 100, "HU single-bidder")
     ok, obs = ev({"sample": 500, "rate": 0.05})
-    assert not ok and "0.050" in obs
+    assert not ok
+    assert "0.050" in obs
 
 
 def test_oracle_band_thin_sample_passes_with_note():
     # Too few rows to judge — we validate computation, not manufacture a verdict.
     ev = oracle_band(0.20, 0.60, 100, "HU single-bidder")
     ok, obs = ev({"sample": 12, "rate": 0.99})
-    assert ok and "too thin" in obs
+    assert ok
+    assert "too thin" in obs
 
 
 def test_critical_indexes_count_matches_pairs():
@@ -573,7 +592,8 @@ def test_stub_visibility_assertion_present():
 
 def test_cellar_mirror_parity_assertion_present():
     a = by_id()["consistency.cellar_mirror_parity"]
-    assert a.engine == "consistency" and a.query == "CellarMirror"
+    assert a.engine == "consistency"
+    assert a.query == "CellarMirror"
     assert a.severity == WARN
 
 
@@ -742,7 +762,8 @@ def test_resolves_confidently_accepts_match_or_candidates():
     # today's ambiguous-duplicate state: candidates only
     ok, obs = ev({"hint": "ambiguous", "match_found": 0, "n_candidates": 2,
                   "top_confidence": 0.95, "top_tier": "name_country"})
-    assert ok and "candidates=2" in obs
+    assert ok
+    assert "candidates=2" in obs
     # future post-merge state: direct match
     assert ev({"hint": "matched", "match_found": 1, "n_candidates": 0,
                "top_confidence": 0.95, "top_tier": "name_country"})[0] is True
@@ -773,7 +794,8 @@ def test_resolves_via_tier_evaluator():
     ev = resolves_via_tier("vat", 0.99, "vat probe")
     ok, obs = ev({"hint": "matched", "match_found": 1, "n_candidates": 0,
                   "top_confidence": 0.99, "top_tier": "vat"})
-    assert ok and "tier=vat" in obs
+    assert ok
+    assert "tier=vat" in obs
     # hard IDs must not come back through a name tier...
     assert ev({"hint": "matched", "match_found": 1, "n_candidates": 0,
                "top_confidence": 0.99, "top_tier": "name_country"})[0] is False
@@ -861,12 +883,14 @@ def test_bidder_anomaly_evaluators():
     ok, obs = bound.evaluate({"violations": 0, "detail": ""})
     assert ok, obs
     bad, obs = bound.evaluate({"violations": 5, "detail": "2416436"})
-    assert not bad and "2416436" in obs
+    assert not bad
+    assert "2416436" in obs
     infl = d["coverage.bidder_mean_not_outlier_inflated"]
     ok, _ = infl.evaluate({"violations": 0, "detail": ""})
     assert ok
     bad, obs = infl.evaluate({"violations": 3, "detail": "2026-03 2026-04 2025-11 "})
-    assert not bad and "2026-03" in obs
+    assert not bad
+    assert "2026-03" in obs
 
 
 # --------------------------------------------------------------------------
@@ -885,14 +909,17 @@ def _cypher_regex(query: str) -> str:
 
 def test_company_name_is_not_notice_text_is_the_c1_gate():
     a = by_id()["values.company_name_is_not_notice_text"]
-    assert a.family == VALUES and a.severity == BLOCK and a.engine == "cypher"
+    assert a.family == VALUES
+    assert a.severity == BLOCK
+    assert a.engine == "cypher"
     # Index-backed on purpose: the bare `MATCH (c:Company) WHERE name =~`
     # form scanned 3.6M nodes and the runner reported ERR instead of a
     # count, so the gate did not exist.
     assert "db.index.fulltext.queryNodes('company_name_ft'" in a.query
     assert "MATCH (c:Company) WHERE" not in a.query
     ok, obs = a.evaluate({"violations": 1307})
-    assert not ok and "1307" in obs
+    assert not ok
+    assert "1307" in obs
     assert a.evaluate({"violations": 0})[0]
 
 
@@ -927,12 +954,15 @@ def test_notice_text_regex_leaves_real_names_alone(name):
 
 def test_contract_cleaning_rules_present_is_a_warn_coverage_bar():
     a = by_id()["coverage.contract_cleaning_rules_present"]
-    assert a.family == COVERAGE and a.severity == WARN and a.engine == "cypher"
+    assert a.family == COVERAGE
+    assert a.severity == WARN
+    assert a.engine == "cypher"
     assert "c.publication_date >= toString(date() - duration({days: 7}))" in a.query
     assert "count(c.cleaning_rules) AS covered" in a.query
     assert a.evaluate({"total": 100, "covered": 95})[0]
     ok, obs = a.evaluate({"total": 100, "covered": 50})
-    assert not ok and "50/100" in obs
+    assert not ok
+    assert "50/100" in obs
     assert a.evaluate({"total": 0, "covered": 0})[0]
 
 
@@ -952,10 +982,13 @@ def test_present_counts_read_the_count_store_not_the_label():
     for aid in ("keys.contract_id_present", "grain.contract_has_key",
                 "keys.company_gmr_id_present", "grain.no_contract_is_a_modification"):
         q = by_id()[aid].query
-        assert q.startswith("CALL () { MATCH (c:") and "RETURN count(c) AS total }" in q, aid
+        assert q.startswith("CALL () { MATCH (c:"), aid
+        assert "RETURN count(c) AS total }" in q, aid
         assert "count(*) - count(" not in q, aid
     q = by_id()["refs.sameas_confidence_range"].query
-    assert "[r:SAME_AS]" in q and "[r:SAME_AS_CANDIDATE]" in q and "|" not in q
+    assert "[r:SAME_AS]" in q
+    assert "[r:SAME_AS_CANDIDATE]" in q
+    assert "|" not in q
 
 
 def test_hard_flag_and_confidence_checks_seek_their_indexes():
@@ -973,7 +1006,8 @@ def test_a_registers_contracts_are_keyed_without_a_notice():
     one per register the contract page knows."""
     assert catalog.REGISTER_KEY_PREFIXES == repr([f"{s}:" for s in sorted(SOURCE_URLS)])
     q = by_id()["keys.contract_id_present"].query
-    assert "c.contract_key STARTS WITH p" in q and "total - have - registered" in q
+    assert "c.contract_key STARTS WITH p" in q
+    assert "total - have - registered" in q
 
 
 def test_late_commits_read_fails_on_an_unread_late_commit():
@@ -982,11 +1016,13 @@ def test_late_commits_read_fails_on_an_unread_late_commit():
     committed, after half an hour is a write the graph does not have."""
     a = by_id()["pipeline.late_commits_read"]
     assert (a.family, a.severity, a.engine) == (PIPELINE, WARN, "sql")
-    assert "gap: %" in a.query and "events.entity_events" in a.query
+    assert "gap: %" in a.query
+    assert "events.entity_events" in a.query
     assert "30 minutes" in a.query
     assert a.evaluate({"violations": 0, "detail": ""})[0]
     ok, obs = a.evaluate({"violations": 11424, "detail": "neo4j_sink"})
-    assert not ok and "neo4j_sink" in obs
+    assert not ok
+    assert "neo4j_sink" in obs
 
 
 def test_dead_letter_checks_leave_passed_seqs_to_the_late_commit_check():

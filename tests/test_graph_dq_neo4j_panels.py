@@ -110,9 +110,11 @@ def test_esef_company_counts_use_alpha3_eu_members():
     assert out["by_country"] == [{"country": "SWE", "count": 2}]
     assert out["financial_years"] == 4
     eu = next(params["eu"] for query, params in neo.calls if "eu" in params)
-    assert len(eu) == 27 and "SWE" in eu
+    assert len(eu) == 27
+    assert "SWE" in eu
     # Company countries are alpha-3; neither alpha-2 codes nor the UK belong.
-    assert "SE" not in eu and "GBR" not in eu
+    assert "SE" not in eu
+    assert "GBR" not in eu
 
 
 def test_graph_stats_count_sanctions_and_financial_years_in_neo4j():

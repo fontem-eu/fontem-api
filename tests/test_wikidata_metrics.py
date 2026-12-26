@@ -39,7 +39,6 @@ def _reset_prom_counters():
     metrics.CONSUMER_ENTITIES_TOTAL.clear()
     metrics.CURSOR_LAG_SECONDS.set(0)
     metrics.CONSUMER_LAST_FINISHED.set(0)
-    yield
 
 
 class _FakeCursor:

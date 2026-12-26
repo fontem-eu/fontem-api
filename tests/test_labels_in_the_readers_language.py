@@ -181,7 +181,8 @@ def test_the_top_authorities_are_named_in_the_readers_language():
 def test_the_top_authorities_without_a_translation_keep_their_name():
     for lang in (None, "fr"):
         (top,) = _spending(lang)
-        assert top["name"] == "Ředitelství silnic a dálnic" and top["name_original"] is None
+        assert top["name"] == "Ředitelství silnic a dálnic"
+        assert top["name_original"] is None
 
 
 def test_a_translation_that_reads_as_the_name_brings_no_original():
@@ -200,6 +201,7 @@ def test_a_translation_that_reads_as_the_name_brings_no_original():
     try:
         (top,) = client.get("/euro-tracker/recommendations",
                             params={"country": "CZE", "lang": "de"}).json()["authorities"]
-        assert top["name"] == "ČEPRO, a.s." and top["name_original"] is None
+        assert top["name"] == "ČEPRO, a.s."
+        assert top["name_original"] is None
     finally:
         cleanup_dishka()

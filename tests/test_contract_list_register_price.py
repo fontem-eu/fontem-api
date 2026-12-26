@@ -16,7 +16,8 @@ def test_both_lists_read_the_registers_price_first():
     src, session = _authority_source([])
     src.get_authority_contracts("auth-1", sort="value_desc")
     rows_query = _queries(session)[1]
-    assert PRICE in rows_query and "ct.register_value_eur AS register_value_eur" in rows_query
+    assert PRICE in rows_query
+    assert "ct.register_value_eur AS register_value_eur" in rows_query
     # The sort is over the alias, so it orders by the figure the row shows.
     assert "ORDER BY value_eur IS NULL, value_eur DESC" in rows_query
 
@@ -33,7 +34,8 @@ def test_a_row_the_register_prices_drops_teds_value_marks():
     rows = src.get_authority_contracts("auth-1")["contracts"]
     assert (rows[0]["value_eur"], rows[0]["value_low_confidence"],
             rows[0]["value_quality_flag"], rows[0]["value_currency"]) == (1000.0, None, None, None)
-    assert rows[1]["value_low_confidence"] is True and rows[1]["value_currency"] == "EUR"
+    assert rows[1]["value_low_confidence"] is True
+    assert rows[1]["value_currency"] == "EUR"
 
 
 def test_framework_siblings_and_the_sitemap_rank_read_it_too():

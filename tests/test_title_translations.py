@@ -164,7 +164,8 @@ def test_a_briefing_buyer_is_looked_up_by_contract_key():
     cypher = call.args[0]
     assert "MATCH (a:Authority)-[:AWARDED]->(c:Contract {contract_key: key})" in cypher
     assert "c.is_current = true" in cypher
-    assert "ORDER BY a.name" in cypher and "collect(DISTINCT a)[0]" in cypher
+    assert "ORDER BY a.name" in cypher
+    assert "collect(DISTINCT a)[0]" in cypher
 
 
 def test_translations_endpoint_passes_the_buyer_keys():

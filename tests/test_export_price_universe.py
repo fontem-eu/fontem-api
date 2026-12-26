@@ -121,7 +121,9 @@ def test_an_entity_with_no_quoted_listing_is_skipped_and_its_codes_counted(tmp_p
     assert summary["skipped_no_mappable_venue"] == 1
     assert summary["unmapped_venues"] == {"T1": 2, "ZZ": 1}
     counts = json.loads((tmp_path / "universe_graph.stats.json").read_text())
-    assert counts["entities"] == 2 and counts["symbols"] == 1 and counts["listings"] == 2
+    assert counts["entities"] == 2
+    assert counts["symbols"] == 1
+    assert counts["listings"] == 2
 
 
 def test_a_code_on_venues_with_different_suffixes_names_none():
@@ -134,8 +136,9 @@ def test_a_code_on_venues_with_different_suffixes_names_none():
 def test_no_mapped_venue_keeps_the_previous_universe(tmp_path):
     path = tmp_path / "universe_graph.json"
     path.write_text('{"g": {"ticker": "OLD"}}')
+    driver, out = _driver([MOTA], venues=[]), str(path)
     with pytest.raises(RuntimeError):
-        ex.export_universe(_driver([MOTA], venues=[]), str(path))
+        ex.export_universe(driver, out)
     assert json.loads(path.read_text()) == {"g": {"ticker": "OLD"}}
 
 
@@ -143,8 +146,9 @@ def test_a_universe_that_would_halve_is_not_written(tmp_path):
     path = tmp_path / "universe_graph.json"
     previous = {f"g{i}": {"ticker": f"T{i}"} for i in range(2000)}
     path.write_text(json.dumps(previous))
+    driver, out = _driver([MOTA]), str(path)
     with pytest.raises(RuntimeError):
-        ex.export_universe(_driver([MOTA]), str(path))
+        ex.export_universe(driver, out)
     assert len(json.loads(path.read_text())) == 2000
 
 
@@ -152,7 +156,8 @@ def test_the_output_is_fetcher_compatible(tmp_path):
     """The fetcher reads {key: {"ticker": ...}} and the listings' symbols."""
     data, _ = _export(tmp_path, MOTA)
     for entry in data.values():
-        assert entry["ticker"] and all(li["symbol"] for li in entry["listings"])
+        assert entry["ticker"]
+        assert all(li["symbol"] for li in entry["listings"])
 
 
 def test_a_run_records_its_outcome_for_the_run_log(tmp_path, monkeypatch):

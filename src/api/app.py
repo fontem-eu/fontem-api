@@ -99,9 +99,11 @@ async def _lifespan(application: FastAPI):  # pylint: disable=unused-argument
                              daemon=True).start()
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("graph index check skipped: {}", exc)
-    yield
-    stop.set()
-    logger.info("GMR Stock Analysis API shutting down…")
+    try:
+        yield
+    finally:
+        stop.set()
+        logger.info("GMR Stock Analysis API shutting down…")
 
 
 app = FastAPI(

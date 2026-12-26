@@ -96,9 +96,11 @@ def test_a_successful_block_commits_and_closes():
 def test_a_failing_block_rolls_back_and_still_closes():
     conn = MagicMock()
     with patch.object(psycopg, "connect", return_value=conn):
+        db = StatsDatabase(DSN)
+        boom = ValueError("boom")
         with pytest.raises(ValueError):
-            with StatsDatabase(DSN).connect():
-                raise ValueError("boom")
+            with db.connect():
+                raise boom
     conn.rollback.assert_called_once()
     conn.commit.assert_not_called()
     conn.close.assert_called_once()
@@ -164,7 +166,9 @@ def test_finishing_a_run_records_the_outcome():
         database.finish_run(7, status="success", rows_inserted=3, rows_updated=1,
                             rows_total=4, upstream_modified=when)
     args = cur.execute.call_args[0][1]
-    assert args[0] == "success" and args[1] == 3 and args[-1] == 7
+    assert args[0] == "success"
+    assert args[1] == 3
+    assert args[-1] == 7
 
 
 def test_a_dataset_never_synced_reports_no_last_run():
@@ -261,7 +265,8 @@ def test_upserting_a_dataset_passes_every_field():
     with patched:
         database.upsert_dataset(ds)
     params = cur.execute.call_args[0][1]
-    assert params["code"] == "c" and params["update_freq"] == "1 day"
+    assert params["code"] == "c"
+    assert params["update_freq"] == "1 day"
     assert params["notes"] == "n"
 
 
@@ -274,8 +279,10 @@ def test_closing_abandoned_runs_touches_only_running_rows_past_the_threshold():
     with patched:
         assert database.fail_abandoned_runs(46800) == 18
     sql, params = cur.execute.call_args[0]
-    assert "status = 'running'" in sql and "status = 'failed'" in sql
-    assert params[1] == 46800 and "abandoned" in params[0]
+    assert "status = 'running'" in sql
+    assert "status = 'failed'" in sql
+    assert params[1] == 46800
+    assert "abandoned" in params[0]
 
 
 def test_compression_jobs_are_looked_up_by_scheduled_state():
@@ -285,7 +292,8 @@ def test_compression_jobs_are_looked_up_by_scheduled_state():
     with patched:
         assert database.compression_jobs(scheduled=True) == [1000, 1001]
     sql, params = cur.execute.call_args[0]
-    assert "policy_compression" in sql and "'observation'" in sql
+    assert "policy_compression" in sql
+    assert "'observation'" in sql
     assert params == (True,)
 
 

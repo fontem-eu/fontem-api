@@ -56,8 +56,9 @@ def _currency(handler, **kw):
     (_answers(200, "<html>"), ServiceError),
 ])
 def test_strict_currency_client_raises(call, handler, error):
+    method = getattr(_currency(handler, strict=True), call)
     with pytest.raises(ServiceError) as caught:
-        getattr(_currency(handler, strict=True), call)(*CURRENCY_CALLS[call])
+        method(*CURRENCY_CALLS[call])
     assert isinstance(caught.value, ServiceUnavailable) is (error is ServiceUnavailable)
 
 
@@ -88,7 +89,7 @@ def test_the_matcher_mints_nothing_while_the_resolver_is_down():
     session.run.return_value = []
     matcher = TedMatcher(session)
     with patch.object(_hooks.httpx, "Client",
-                      lambda **_kw: _RealClient(transport=httpx.MockTransport(_down))):
+                      return_value=_RealClient(transport=httpx.MockTransport(_down))):
         with pytest.raises(ServiceUnavailable):
             matcher.match_company("AGRICOLA CANAVESANA S.r.l.", "ITA")
         with pytest.raises(ServiceUnavailable):
@@ -164,9 +165,11 @@ def test_a_notice_waits_out_an_outage_and_keeps_its_value(log):
 def test_an_outage_past_the_patience_ends_the_run(log, monkeypatch):
     monkeypatch.setattr(load_ted_contracts, "_SERVICE_PATIENCE_S", 300)
     svc = _failing(ServiceUnavailable("currency.parse_value: gone"), 50)
+    notice, session, ctx = _vendor_notice(), MagicMock(), _ctx(svc)
     with pytest.raises(ServiceUnavailable):
-        load_ted_contracts.ingest_notice(_vendor_notice(), MagicMock(), log, _ctx(svc))
-    assert 300 <= sum(log.waits) <= 360 and max(log.waits) == 60
+        load_ted_contracts.ingest_notice(notice, session, log, ctx)
+    assert 300 <= sum(log.waits) <= 360
+    assert max(log.waits) == 60
     assert not log.events
 
 
@@ -174,7 +177,8 @@ def test_a_notice_the_service_cannot_handle_fails_alone(log):
     ctx = _ctx(_failing(ServiceError("currency.parse_value: 500"), 4))
     with pytest.raises(ServiceError):
         load_ted_contracts.ingest_notice(_vendor_notice(), MagicMock(), log, ctx)
-    assert log.waits == [2, 4, 8] and not log.events
+    assert log.waits == [2, 4, 8]
+    assert not log.events
     # The next notice names the same buyer and winner, and writes both.
     load_ted_contracts.ingest_notice(_vendor_notice(), MagicMock(), log, ctx)
     assert log.kinds() == ["UpsertAuthority", "UpsertCompany", "UpsertContract"]
@@ -200,16 +204,16 @@ def _outage(monkeypatch):
 def test_an_outage_ends_an_archive_run(outage, monkeypatch):
     monkeypatch.setattr(load_ted_contracts, "stream_notices",
                         lambda _path: iter([_vendor_notice(), _vendor_notice()]))
+    driver, log = _mock_driver_and_session()[0], _mock_log()[0]
     with pytest.raises(ServiceUnavailable):
-        load_ted_contracts.load_contracts(
-            _mock_driver_and_session()[0], _mock_log()[0], "/fake.tar.gz")
+        load_ted_contracts.load_contracts(driver, log, "/fake.tar.gz")
     assert outage.call_count == 1
 
 
 def test_an_outage_ends_a_targeted_run(outage):
+    driver, log = _mock_driver_and_session()[0], _mock_log()[0]
     with pytest.raises(ServiceUnavailable):
-        load_ted_contracts.load_notices(
-            _mock_driver_and_session()[0], _mock_log()[0], ["1-2026", "2-2026"])
+        load_ted_contracts.load_notices(driver, log, ["1-2026", "2-2026"])
     assert outage.call_count == 1
 
 
@@ -223,9 +227,9 @@ def test_an_outage_leaves_the_day_to_the_next_run(outage, monkeypatch):
                         lambda *_a, **_kw: iter([record, record]))
     advance = MagicMock()
     monkeypatch.setattr(load_ted_contracts, "_advance_watermark", advance)
+    driver, log = _mock_driver_and_session()[0], _mock_log()[0]
     with pytest.raises(ServiceUnavailable):
-        load_ted_contracts.load_contracts_incremental(
-            _mock_driver_and_session()[0], _mock_log()[0], DAY, DAY)
+        load_ted_contracts.load_contracts_incremental(driver, log, DAY, DAY)
     advance.assert_not_called()
 
 

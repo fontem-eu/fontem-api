@@ -55,21 +55,24 @@ def _get(client, path, **params):
 def test_a_companys_contracts_name_their_buyer_in_translation_and_as_published():
     client = _client({"name": "STRABAG", "country": "CZE", "total": 1.0e6, "cnt": 1}, [_row()])
     (contract,) = _get(client, "/companies/g1/contracts", lang="de")["contracts"]
-    assert contract["authority"] == GERMAN and contract["authority_original"] == PUBLISHED
+    assert contract["authority"] == GERMAN
+    assert contract["authority_original"] == PUBLISHED
 
 
 def test_a_buyer_whose_name_is_not_translated_has_no_original_beside_it():
     client = _client({"name": "STRABAG", "country": "CZE", "total": 1.0e6, "cnt": 1},
                      [_row(authority=PUBLISHED)])
     (contract,) = _get(client, "/companies/g1/contracts", lang="fr")["contracts"]
-    assert contract["authority"] == PUBLISHED and contract["authority_original"] is None
+    assert contract["authority"] == PUBLISHED
+    assert contract["authority_original"] is None
 
 
 def test_the_authority_page_heading_keeps_the_published_name():
     client = _client({"name": GERMAN, "published": PUBLISHED, "country": "CZE",
                       "total": 0, "cnt": 0}, [])
     page = _get(client, "/authorities/auth-rsd", lang="de")
-    assert page["authority_name"] == GERMAN and page["authority_name_original"] == PUBLISHED
+    assert page["authority_name"] == GERMAN
+    assert page["authority_name_original"] == PUBLISHED
 
 
 def test_the_contract_page_names_its_buyer_as_published_too():
@@ -84,7 +87,8 @@ def test_the_contract_page_names_its_buyer_as_published_too():
     src._neo4j.session.return_value.__exit__ = MagicMock(  # pylint: disable=protected-access
         return_value=False)
     buyer = src.get_contract_detail("n1", lang="de")["authority"]
-    assert buyer["name"] == GERMAN and buyer["name_original"] == PUBLISHED
+    assert buyer["name"] == GERMAN
+    assert buyer["name_original"] == PUBLISHED
     assert src.get_contract_detail("n1", lang="fr")["authority"]["name_original"] is None
 
 
@@ -108,7 +112,8 @@ def test_authorities_found_from_the_header_search_keep_their_published_name():
     client = make_test_client(neo4j_client=MagicMock(), search=Search(),
                               listed_companies=_loaded_directory())
     (found,) = _get(client, "/search", q="silnic", lang="de")["authorities"]
-    assert found["name"] == GERMAN and found["name_original"] == PUBLISHED
+    assert found["name"] == GERMAN
+    assert found["name_original"] == PUBLISHED
 
 
 def test_the_other_awards_of_a_framework_keep_their_published_titles():

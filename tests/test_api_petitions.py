@@ -197,8 +197,10 @@ def test_a_reader_gets_the_official_version_in_their_language_and_its_summary():
         assert p["objectives"] == "Obliger les éditeurs à laisser les jeux vidéo jouables."
         assert p["title_original"] == "Stop Destroying Videogames"
         assert p["summary"] == "Demande à l'UE de garder jouables les jeux vendus."
-        assert p["language_shown"] == "fr" and p["languages"] == ["de", "en", "fr"]
-        assert "objectives_fr" not in p and "objectives_summary_en" not in p
+        assert p["language_shown"] == "fr"
+        assert p["languages"] == ["de", "en", "fr"]
+        assert "objectives_fr" not in p
+        assert "objectives_summary_en" not in p
     finally:
         cleanup_dishka()
 
@@ -207,10 +209,12 @@ def test_a_language_without_an_official_version_falls_back_to_english():
     client = _client(VIDEOGAMES)
     try:
         p = client.get("/petitions/detail?petition_id=ECI(2024)000007&lang=pl").json()["petition"]
-        assert p["title"] == "Stop Destroying Videogames" and p["language_shown"] == "en"
+        assert p["title"] == "Stop Destroying Videogames"
+        assert p["language_shown"] == "en"
         assert p["summary"] == "Asks the EU to keep sold games playable."
         de = client.get("/petitions/detail?petition_id=ECI(2024)000007&lang=de").json()["petition"]
-        assert de["title"].startswith("Stoppt") and de["objectives"] == OBJECTIVES
+        assert de["title"].startswith("Stoppt")
+        assert de["objectives"] == OBJECTIVES
     finally:
         cleanup_dishka()
 
@@ -231,6 +235,7 @@ def test_the_list_shows_titles_and_summaries_in_the_readers_language():
         (row,) = client.get("/petitions?lang=fr").json()["results"]
         assert row["title"] == "Stop à la destruction des jeux vidéo"
         assert row["summary"] == "Demande à l'UE de garder jouables les jeux vendus."
-        assert row["total_supporters"] == 1294188 and "objectives" not in row
+        assert row["total_supporters"] == 1294188
+        assert "objectives" not in row
     finally:
         cleanup_dishka()

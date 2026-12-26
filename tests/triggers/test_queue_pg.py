@@ -82,7 +82,8 @@ def test_a_failing_task_backs_off_and_is_given_up(db, queue):
 
 def test_two_runs_at_once_are_one(queue):
     other = TaskQueue(DSN)
-    assert queue.only_me() and not other.only_me()
+    assert queue.only_me()
+    assert not other.only_me()
     other.close()
 
 

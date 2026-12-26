@@ -98,7 +98,9 @@ def test_the_backlog_reference_stays_internal():
 def test_every_member_state_is_offered_with_its_name():
     out = sc.assemble(SOURCES, CATEGORIES)
     codes = [m["code"] for m in out["member_states"]]
-    assert len(codes) == 27 and "FRA" in codes and "USA" not in codes
+    assert len(codes) == 27
+    assert "FRA" in codes
+    assert "USA" not in codes
     assert next(m for m in out["member_states"] if m["code"] == "LVA")["name"] == "Latvia"
 
 
@@ -119,4 +121,6 @@ def test_the_endpoint_answers_and_caches(api):
 
 def test_an_empty_graph_answers_with_an_empty_catalogue_not_an_error(api):
     out = api(_Session()).get("/catalogue/sources").json()
-    assert out["sources"] == [] and out["categories"] == [] and out["counts"] == {}
+    assert out["sources"] == []
+    assert out["categories"] == []
+    assert out["counts"] == {}

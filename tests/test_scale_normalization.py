@@ -11,7 +11,8 @@ def test_school_case_whole_notice_inflated_prt():
         payable_eur=9281922790.0, total_original=9281922790.0,
         country="PRT",
     )
-    assert r.corrected and r.tier == "country_prior"
+    assert r.corrected
+    assert r.tier == "country_prior"
     assert r.total_eur == 9281922.79
     assert r.estimate_eur == 9289549.17
     assert r.payable_eur == 9281922.79
@@ -24,7 +25,8 @@ def test_aircraft_case_sane_estimate_proves_scale():
         estimate_eur=7317073.17, total_eur=7274615930.0,
         payable_eur=7274615930.0, country="PRT",
     )
-    assert r.corrected and r.tier == "ratio"
+    assert r.corrected
+    assert r.tier == "ratio"
     assert r.total_eur == 7274615.93
     assert r.estimate_eur == 7317073.17  # untouched
 
@@ -34,7 +36,8 @@ def test_inflated_estimate_sane_award():
         estimate_eur=3219000000.0, total_eur=3219000.0,
         payable_eur=None, country="PRT",
     )
-    assert r.corrected and r.tier == "ratio"
+    assert r.corrected
+    assert r.tier == "ratio"
     assert r.estimate_eur == 3219000.0
     assert r.total_eur == 3219000.0
 
@@ -78,7 +81,8 @@ def test_payable_only_leak():
         payable_eur=199000000.0, payable_original=199000000.0,
         country="PRT",
     )
-    assert r.corrected and r.tier == "ratio"
+    assert r.corrected
+    assert r.tier == "ratio"
     assert r.payable_eur == 199000.0
     assert r.payable_original == 199000.0
 
@@ -101,7 +105,8 @@ def test_cents_signature_corrects_regardless_of_country():
         estimate_eur=7317073.17, total_eur=7274615930.0,
         payable_eur=None, country="NLD",
     )
-    assert r.corrected and r.tier == "ratio"
+    assert r.corrected
+    assert r.tier == "ratio"
     assert r.total_eur == 7274615.93
 
 
@@ -112,7 +117,8 @@ def test_round_thousand_on_pt_still_corrected():
         estimate_eur=3219000.0, total_eur=3219000000.0,
         payable_eur=None, country="PRT",
     )
-    assert r.corrected and r.tier == "ratio"
+    assert r.corrected
+    assert r.tier == "ratio"
 
 
 def test_estimate_only_notice_rescaled_on_prt():
@@ -122,7 +128,8 @@ def test_estimate_only_notice_rescaled_on_prt():
         estimate_eur=4334378400.0, total_eur=None, payable_eur=None,
         country="PRT",
     )
-    assert r.corrected and r.tier == "country_prior"
+    assert r.corrected
+    assert r.tier == "country_prior"
     assert r.estimate_eur == 4334378.4
 
 

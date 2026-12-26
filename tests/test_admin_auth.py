@@ -65,26 +65,30 @@ class TestRequireDataAdmin:
         assert claims["sub"] == "u1"
 
     def test_a_signed_in_non_admin_is_refused(self):
+        creds = _Creds(_token({"roles": ["editor"]}))
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds(_token({"roles": ["editor"]})))
+            require_data_admin(creds)
         assert e.value.status_code == 403
 
     def test_a_token_signed_with_another_secret_is_refused(self):
+        creds = _Creds(_token({"roles": ["admin"]}, secret=OTHER_SECRET))
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds(_token({"roles": ["admin"]}, secret=OTHER_SECRET)))
+            require_data_admin(creds)
         assert e.value.status_code == 401
 
     def test_an_expired_token_is_refused(self):
         stale = jwt.encode(
             {"sub": "u1", "roles": ["admin"], "exp": int(time.time()) - 10},
             SECRET, algorithm=JWT_ALGORITHM)
+        creds = _Creds(stale)
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds(stale))
+            require_data_admin(creds)
         assert e.value.status_code == 401
 
     def test_garbage_is_refused(self):
+        creds = _Creds("not-a-token")
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds("not-a-token"))
+            require_data_admin(creds)
         assert e.value.status_code == 401
 
     def test_no_secret_configured_refuses_rather_than_allows(self, monkeypatch):
@@ -96,14 +100,16 @@ class TestRequireDataAdmin:
         quiet reopening of the hole this module closes.
         """
         monkeypatch.delenv("JWT_SECRET", raising=False)
+        creds = _Creds(_token({"roles": ["admin"]}))
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds(_token({"roles": ["admin"]})))
+            require_data_admin(creds)
         assert e.value.status_code == 503
 
     def test_empty_secret_is_treated_as_unconfigured(self, monkeypatch):
         monkeypatch.setenv("JWT_SECRET", "")
+        creds = _Creds(_token({"roles": ["admin"]}))
         with pytest.raises(HTTPException) as e:
-            require_data_admin(_Creds(_token({"roles": ["admin"]})))
+            require_data_admin(creds)
         assert e.value.status_code == 503
 
 

@@ -80,7 +80,7 @@ def _directory(rows=(APPLE,)):
     return directory
 
 
-@pytest.fixture()
+@pytest.fixture
 def header():
     """GET /search with a fake search service, graph and directory."""
     def ask(q, search=None, graph=None, directory=None, **params):
@@ -102,7 +102,9 @@ def test_the_suggestions_are_asked_of_the_search_page_with_the_last_word_being_t
     assert len(search.asked) == 1
     asked = search.asked[0]
     assert asked.typing is True
-    assert asked.query == "siemens mob" and asked.lang == "de" and asked.limit == 7
+    assert asked.query == "siemens mob"
+    assert asked.lang == "de"
+    assert asked.limit == 7
     assert set(asked.types) == {"company", "authority", "person", "politician", "eu_lobbying"}
 
 
@@ -121,7 +123,8 @@ def test_until_the_directory_has_loaded_the_graph_answers(header):
 
     graph = _Graph(answer)
     (found,) = header("Apple", graph=graph, directory=ListedCompanies())["companies"]
-    assert found["ticker"] == "AAPL" and "rank" not in found
+    assert found["ticker"] == "AAPL"
+    assert "rank" not in found
     assert [s for s, _ in graph.calls if LISTED_SCAN in s]
 
 
@@ -131,7 +134,8 @@ def test_listed_companies_come_first_and_are_not_offered_twice(header):
                       _card("company", "g-hosp", "Apple Hospitality REIT", country="USA")])
     companies = header("Apple", search=search)["companies"]
     assert [c["gmr_id"] for c in companies] == ["g-aapl", "g-hosp"]
-    assert companies[0]["ticker"] == "AAPL" and companies[1]["ticker"] is None
+    assert companies[0]["ticker"] == "AAPL"
+    assert companies[1]["ticker"] is None
 
 
 def test_companies_stop_at_the_limit_listed_ones_included(header):
@@ -153,7 +157,8 @@ def test_members_of_parliament_and_lobbyists_are_offered_too(header):
         _card("eu_lobbying", "854718349128-48", "Arnika, z.s.", country="CZ")])
     found = header("gal", search=search)
     (politician,) = found["politicians"]
-    assert politician["person_id"] == "124813" and politician["in_office"] is True
+    assert politician["person_id"] == "124813"
+    assert politician["in_office"] is True
     (lobbyist,) = found["lobbyists"]
     assert lobbyist == {"disclosure_id": "854718349128-48", "name": "Arnika, z.s.",
                         "country": "CZ"}
@@ -176,7 +181,8 @@ def test_a_kind_that_did_not_answer_is_said(header):
 @pytest.mark.parametrize("term", ["***", "&&&", "()", ") OR (1=1"])
 def test_punctuation_and_query_syntax_are_answered_not_refused(header, term):
     found = header(term)
-    assert found["authorities"] == [] and found["persons"] == []
+    assert found["authorities"] == []
+    assert found["persons"] == []
 
 
 # ── how often it asks ──────────────────────────────────────────
@@ -186,7 +192,8 @@ def test_an_answer_is_reused_for_the_same_query_in_any_case_or_spacing(header, m
     first = header("Nvidia", search=search)
     again = header(" nvidia ", search=search)
     assert len(search.asked) == 1
-    assert first["cached"] is False and again["cached"] is True
+    assert first["cached"] is False
+    assert again["cached"] is True
 
 
 def test_the_browser_may_reuse_an_answer_for_a_minute():

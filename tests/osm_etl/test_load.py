@@ -34,7 +34,9 @@ def test_adding_an_extract_changes_what_counts_as_already_loaded():
 def test_countries_use_store_codes_and_the_stores_eu_list():
     by_code = {c.code: c for c in reference_countries()}
     assert (by_code["EL"].iso2, by_code["EL"].name, by_code["EL"].in_eu) == ("GR", "Greece", True)
-    assert by_code["FR"].in_eu and by_code["ES"].in_eu and by_code["NL"].in_eu
+    assert by_code["FR"].in_eu
+    assert by_code["ES"].in_eu
+    assert by_code["NL"].in_eu
     assert not by_code["NO"].in_eu
     assert sum(c.in_eu for c in by_code.values()) == 27
     assert by_code["XK"].name is None      # falls back to the NUTS name

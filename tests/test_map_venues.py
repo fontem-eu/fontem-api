@@ -108,12 +108,14 @@ def test_one_share_on_every_german_exchange_is_told_apart_by_the_venue_name():
 
 def test_a_venue_yahoo_does_not_answer_for_has_no_suffix():
     tqex = _mapped()["TQEX"]
-    assert tqex["yahoo_exchange"] is None and tqex["yahoo_suffix"] is None
+    assert tqex["yahoo_exchange"] is None
+    assert tqex["yahoo_suffix"] is None
 
 
 def test_a_venue_mapped_before_and_unanswered_now_is_cleared():
     old = _mapped()["XOLD"]
-    assert old["openfigi_codes"] == [] and old["yahoo_suffix"] is None
+    assert old["openfigi_codes"] == []
+    assert old["yahoo_suffix"] is None
 
 
 def test_every_mapping_is_a_valid_event():

@@ -39,7 +39,8 @@ def test_a_company_is_created_when_it_begins_not_when_its_seat_moves():
 def test_a_registration_kept_open_is_not_a_strike_off():
     ended = {"dateRadiation": "2026-02-25", "indicateurMaintienImmatriculationRegistre": True}
     kept = parse(record(ALPHA, person("ROUX", "ANNE"), detailCessationEntreprise=ended))
-    assert "struck_off_date" not in kept.facts and kept.officers[0].current
+    assert "struck_off_date" not in kept.facts
+    assert kept.officers[0].current
 
 
 def test_nobody_is_in_office_at_a_company_struck_off():
@@ -51,7 +52,9 @@ def test_nobody_is_in_office_at_a_company_struck_off():
 def test_a_hidden_record_is_not_read():
     """INPI: a re-user may not republish it (diffusionINSEE = "N")."""
     found = parse(record(ALPHA, person("MARTIN", "JEAN"), hidden=True))
-    assert found.hidden and not found.facts and not found.officers
+    assert found.hidden
+    assert not found.facts
+    assert not found.officers
 
 
 def test_the_month_of_birth_is_only_in_the_key_and_the_key_is_not_shown():

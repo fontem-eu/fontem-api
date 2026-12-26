@@ -175,7 +175,8 @@ def test_scan_pages_past_the_result_set_cap():
     subjects += [RAW, ENC]
     found = psub.all_subjects(_Virtuoso(subjects), G)
     assert len(found) == len(subjects)
-    assert RAW in found and ENC in found
+    assert RAW in found
+    assert ENC in found
 
 
 def test_paged_scan_finds_the_twin_that_a_truncated_one_misses():
@@ -191,8 +192,9 @@ def test_paged_scan_finds_the_twin_that_a_truncated_one_misses():
 def test_a_page_size_at_or_above_the_cap_is_rejected_up_front():
     """A full page is indistinguishable from a truncated one, so a page
     size that could reach the cap is refused before any query runs."""
+    store = _Virtuoso([])
     with pytest.raises(ValueError, match="cap"):
-        psub.all_subjects(_Virtuoso([]), G, page=20, cap=5)
+        psub.all_subjects(store, G, page=20, cap=5)
 
 
 def test_scan_never_uses_offset():

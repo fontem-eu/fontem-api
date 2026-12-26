@@ -43,7 +43,8 @@ def test_bidder_breakdown_is_plot_ready_and_ordered():
         resp = client.get("/viz/company-bidder-breakdown?entity_id=abc")
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["chart"] == "bar_h" and body["format"] == "number"
+        assert body["chart"] == "bar_h"
+        assert body["format"] == "number"
         # numeric counts ascending, "Not disclosed" last
         assert [b["label"] for b in body["bars"]] == ["1 (single bidder)", "2", "Not disclosed"]
         assert [b["value"] for b in body["bars"]] == [22, 13, 32]

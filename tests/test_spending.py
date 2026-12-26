@@ -135,7 +135,8 @@ def test_the_graph_read_is_bounded_to_the_window_and_counts_the_sites_way():
     (query,), params = session.run.call_args
     assert params == {"since": "2025-12-08", "until": "2026-12-08"}
     assert "ct.publication_date >= $since AND ct.publication_date < $until" in query
-    assert "ct.is_current = true" in query and "value_low_confidence" in query
+    assert "ct.is_current = true" in query
+    assert "value_low_confidence" in query
     assert "ct.tenders_received = 1" in query
 
 
@@ -202,6 +203,7 @@ def test_a_failed_read_behind_keeps_the_held_groups_and_is_tried_again(client, m
     client.source.get_spending_cube.side_effect = read
     assert client.get("/spending/overview").status_code == 200
     r = client.get("/spending/overview")   # starts the read that fails
-    assert r.status_code == 200 and r.json()["totals"]["contracts"] == 226
+    assert r.status_code == 200
+    assert r.json()["totals"]["contracts"] == 226
     assert _wait_for(lambda: client.source.get_spending_cube.call_count == 2)
     assert _wait_for(lambda: client.get("/spending/overview").json()["totals"]["contracts"] == 10)

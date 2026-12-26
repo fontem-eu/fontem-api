@@ -43,7 +43,8 @@ def test_a_reconcile_re_emits_every_stake_and_retracts_the_misread_one():
 
     out = reconcile.reconcile(_stakes(), state, fake.sinks(), _graph(owns))
 
-    assert out["emitted"] == 4 and out["unchanged"] == 0      # everything again
+    assert out["emitted"] == 4
+    assert out["unchanged"] == 0      # everything again
     assert _emitted(fake, "RetractRelationship") == [{
         "src_iri": junk, "dst_iri": LVMH, "predicate": "owns",
         "source_dataset": "amf-bdif", "reason": "no_longer_asserted"}]
@@ -157,5 +158,6 @@ def test_the_log_is_read_by_iri_never_by_producer():
     out = reconcile.minters_in_log(_Conn(), ["x", "y"])
     assert out == {"x": {"load_amf_notices"}}
     sql, params = calls[0]
-    assert "iri = ANY(%s)" in sql and "producer =" not in sql
+    assert "iri = ANY(%s)" in sql
+    assert "producer =" not in sql
     assert params == (["x", "y"], ["UpsertCompany", "UpsertPerson", "UpsertInvestmentFund"])

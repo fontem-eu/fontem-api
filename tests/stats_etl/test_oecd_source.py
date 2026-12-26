@@ -49,7 +49,8 @@ def test_amounts_keep_their_unit_multiplier_and_currency():
     (obs,) = list(parse_csv(_csv(_row(unit="XDC", value="2717.5", mult="9", cur="EUR")),
                             SPEC))
     assert obs.value == pytest.approx(2717.5)
-    assert obs.dimensions["unit_mult"] == "9" and obs.dimensions["currency"] == "EUR"
+    assert obs.dimensions["unit_mult"] == "9"
+    assert obs.dimensions["currency"] == "EUR"
 
 
 def test_greece_is_stored_as_el():
@@ -107,5 +108,7 @@ def test_every_dimension_has_labels_for_atlas():
 def test_store_codes_round_trip_and_kosovo_has_two_spellings():
     for code, alpha3 in NUTS0_ALPHA3.items():
         assert store_code(alpha3) == code
-    assert store_code("kos") == "XK" and store_code("XKX") == "XK"
-    assert store_code("GBR") is None and store_code("USA") is None
+    assert store_code("kos") == "XK"
+    assert store_code("XKX") == "XK"
+    assert store_code("GBR") is None
+    assert store_code("USA") is None

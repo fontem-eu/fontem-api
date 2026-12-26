@@ -98,8 +98,9 @@ def test_the_probe_reports_the_newest_area_file():
 
 def test_a_missing_area_file_fails_the_probe_rather_than_skip_a_release():
     http = _client({"FR": ""}, {"FR": "Thu, 15 Oct 2026 15:56:11 GMT"})
+    source = WidSource(http, areas=("FR", "DE"))
     with pytest.raises(httpx.HTTPStatusError):
-        WidSource(http, areas=("FR", "DE")).fetch_metadata("wid_macro")
+        source.fetch_metadata("wid_macro")
 
 
 def test_every_area_is_fetched_whole_whatever_the_start_period():
@@ -116,8 +117,9 @@ def test_every_area_is_fetched_whole_whatever_the_start_period():
 
 
 def test_an_unknown_dataset_is_refused():
+    source = WidSource(_client({}, {}))
     with pytest.raises(KeyError, match="not a WID dataset"):
-        WidSource(_client({}, {})).fetch_metadata("nama_10_gdp")
+        source.fetch_metadata("nama_10_gdp")
 
 
 def test_wid_has_no_catalogue():

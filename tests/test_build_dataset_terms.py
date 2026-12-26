@@ -44,7 +44,7 @@ def _answer(item: dict) -> dict:
     return {"id": item["id"], "translations": {"pt": f"pt {said}", "de": f"de {said}"}}
 
 
-@pytest.fixture()
+@pytest.fixture
 def run(tmp_path, monkeypatch):
     terms = tmp_path / "dataset_terms_i18n.json"
     monkeypatch.setattr(builder, "TERMS", terms)

@@ -90,7 +90,8 @@ class TestFormTemplateWinner:
             "name_raw": "Preencher", "reason": "generic.org_is_form_placeholder",
             "role": "winner", "org_id": "O1", "declared_name": ALSTOM,
         }]
-        assert contract.get("parties") in (None, []) and contract.get("company_gmr_id") is None
+        assert contract.get("parties") in (None, [])
+        assert contract.get("company_gmr_id") is None
         assert "UpsertCompany" not in [c.args[0] for c in emit.upsert.call_args_list]
 
     def test_a_bid_without_a_name_of_its_own_adds_nothing(self):

@@ -33,9 +33,11 @@ def test_two_records_of_one_owner_are_one_group_and_count_a_company_once():
     assert len(groups) == 2
     first = groups[0]
     assert first["name"] == "Latvenergo AS"          # the LEI record speaks for it
-    assert first["gmr_id"] == "g-lei" and first["lei"] == "2138000NFY2GOR4ZVK03"
+    assert first["gmr_id"] == "g-lei"
+    assert first["lei"] == "2138000NFY2GOR4ZVK03"
     assert (first["owned"], first["register"], first["gleif"]) == (3, 2, 2)
-    assert first["records"] == 2 and first["iso2"] == "LV"
+    assert first["records"] == 2
+    assert first["iso2"] == "LV"
 
 
 def test_a_public_owner_carries_its_authority():
@@ -46,7 +48,8 @@ def test_a_public_owner_carries_its_authority():
 
 def test_an_owner_without_a_class_answer_stands_alone():
     groups = own.merge_groups([_owner("g-x", "X", [("c1", ["gleif"])], country=None)], {})
-    assert groups[0]["records"] == 1 and groups[0]["country"] is None
+    assert groups[0]["records"] == 1
+    assert groups[0]["country"] is None
     assert groups[0]["iso2"] is None
 
 
@@ -144,8 +147,10 @@ def test_the_endpoint_returns_the_profile(api):
     resp = api(session).get("/countries/lva/ownership")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["code"] == "LVA" and body["companies"] == 24328
-    assert body["owned"]["register"] == 12590 and body["owned"]["unknown"] == 4428
+    assert body["code"] == "LVA"
+    assert body["companies"] == 24328
+    assert body["owned"]["register"] == 12590
+    assert body["owned"]["unknown"] == 4428
     assert body["directed"] == {"companies": 617, "directors": 826}
     assert body["people"] == {"companies_owned": 11800, "shareholders": 20500,
                               "companies_directed": 12000, "board_members": 15900}

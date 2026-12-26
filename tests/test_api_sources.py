@@ -28,7 +28,8 @@ def test_every_source_says_what_it_is_used_for_and_whom_to_credit(described):
     assert described.references, described.producer
     for ref in described.references:
         assert set(ref) <= REFERENCE_KEYS, (described.producer, set(ref) - REFERENCE_KEYS)
-        assert ref.get("name") and ref.get("publisher"), (described.producer, ref)
+        assert ref.get("name"), (described.producer, ref)
+        assert ref.get("publisher"), (described.producer, ref)
         assert ref.get("url", "").startswith(("https://", "http://")), (described.producer, ref)
         if ref.get("licence_url"):
             assert ref.get("licence"), (described.producer, ref)

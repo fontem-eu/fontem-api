@@ -120,7 +120,8 @@ def test_a_pact_keeps_its_text():
     """215C2135: a shareholders' agreement; nothing to read as a figure."""
     n = notice("215C2135")
     assert (n.kind, n.issuer) == ("pact", "WENDEL")
-    assert not n.crossings and "engagement collectif de conservation" in n.body
+    assert not n.crossings
+    assert "engagement collectif de conservation" in n.body
 
 
 def test_several_declarants_with_one_date():
@@ -137,7 +138,8 @@ def test_two_headings_and_two_thirds():
     n = notice("209C1554")
     assert n.issuer == "TESSI"
     assert "Information consécutive à une dérogation" in n.title
-    assert n.crossings[1].thresholds == [66.67] and n.crossings[1].applies_to == "votes"
+    assert n.crossings[1].thresholds == [66.67]
+    assert n.crossings[1].applies_to == "votes"
 
 
 def test_footnotes_at_a_page_foot_without_a_rule():
@@ -217,7 +219,8 @@ def test_a_heading_in_other_words_is_not_the_issuer():
             "Examen des conséquences d’une mise en concert et constat de non-lieu à l’obligation\n"
             "FDJ UNITED\n(Euronext Paris)\nPar courrier reçu le 1er novembre 2026, X a déclaré.\n")
     n = parse(text)
-    assert n.issuer == "FDJ UNITED" and "Examen des conséquences" in n.title
+    assert n.issuer == "FDJ UNITED"
+    assert "Examen des conséquences" in n.title
 
 
 @pytest.mark.parametrize("numero", [p.stem for p in sorted(FIXTURES.glob("*.txt"))])
@@ -313,7 +316,8 @@ def test_notices_are_read_page_by_page():
     assert [c[1]["From"] for c in calls] == [0, 2]
     assert calls[0][1]["TypesInformation"] == "SPDE"
     assert calls[0][1]["DateDebut"] == "2026-01-01T00:00:00.000Z"
-    assert slept and all(s <= 2.0 for s in slept)
+    assert slept
+    assert all(s <= 2.0 for s in slept)
 
 
 def test_a_window_at_the_cap_is_refused():
@@ -329,7 +333,8 @@ def test_a_refusal_waits_and_retries():
     client = _client([FakeResponse(503), requests.Timeout("slow"),
                       FakeResponse(content=b"%PDF")], slept)
     assert client.document("2026/226C2162/x.pdf") == b"%PDF"
-    assert bdif.BACKOFF[0] in slept and bdif.BACKOFF[1] in slept
+    assert bdif.BACKOFF[0] in slept
+    assert bdif.BACKOFF[1] in slept
 
 
 def test_bdif_that_never_answers_fails_the_request():
@@ -353,7 +358,8 @@ def test_the_cache_keeps_records_and_documents_once(tmp_path):
     [doc] = bdif.documents(record)
     assert not cache.has_document(record, doc)
     cache.save_document(record, doc, b"%PDF")
-    assert cache.has_document(record, doc) and cache.read_document(record, doc) == b"%PDF"
+    assert cache.has_document(record, doc)
+    assert cache.read_document(record, doc) == b"%PDF"
     assert cache.record_path(record) == tmp_path / "notices" / "2026" / "226C2162.json"
     assert [r["numero"] for r in cache.records([2026])] == ["226C2162"]
 

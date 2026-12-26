@@ -79,11 +79,8 @@ def test_endpoint_pipeline_block_with_configured_source(monkeypatch):
     monkeypatch.setattr(
         "src.api.routers.legislative_dq.VirtuosoClient.from_env",
         classmethod(lambda cls: fake))
-    app.state.etl_runs_source = _Src()
-    try:
-        r = TestClient(app).get("/data-quality/legislative")
-    finally:
-        app.state.etl_runs_source = None
+    monkeypatch.setattr(app.state, "etl_runs_source", _Src())
+    r = TestClient(app).get("/data-quality/legislative")
     assert r.status_code == 200
     body = r.json()
     assert body["pipeline"]["last_run"]["status"] == "success"

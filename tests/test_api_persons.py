@@ -63,7 +63,8 @@ def test_an_unknown_person_is_404(client):
 def test_a_person_search_asks_the_source(client):
     http, people = client
     body = http.get("/persons/search", params={"q": "Balodis", "limit": 5}).json()
-    assert body["results"][0]["person_id"] == "p-1" and people.searched == [("Balodis", 5)]
+    assert body["results"][0]["person_id"] == "p-1"
+    assert people.searched == [("Balodis", 5)]
 
 
 # ── the graph source ─────────────────────────────────────────────────
@@ -102,7 +103,8 @@ def test_directors_are_people_by_gmr_id_with_the_registers_dates():
     neo4j = _Recorder()
     GraphPersonSource(neo4j).get_company_directors("c-1")
     query, params = neo4j.queries[0]
-    assert "p.gmr_id AS person_id" in query and "r.valid_from AS start_date" in query
+    assert "p.gmr_id AS person_id" in query
+    assert "r.valid_from AS start_date" in query
     assert params["gid"] == "c-1"
 
 
@@ -111,7 +113,9 @@ def test_a_person_is_read_by_gmr_id_without_their_identifiers():
                                     "birth_date": "1989-03", "name_clean": "martinsbalodis"}})
     person = GraphPersonSource(neo4j).get_person("p-1")
     assert person["name"] == "Mārtiņš Balodis"
-    assert "id_number" not in person and "birth_date" not in person and "name_clean" not in person
+    assert "id_number" not in person
+    assert "birth_date" not in person
+    assert "name_clean" not in person
 
 
 def test_an_absent_person_is_none():
@@ -122,7 +126,9 @@ def test_roles_cover_board_seats_and_shareholdings():
     neo4j = _Recorder()
     GraphPersonSource(neo4j).get_person_roles("p-1")
     query, params = neo4j.queries[0]
-    assert "DIRECTS" in query and "OWNS" in query and params["pid"] == "p-1"
+    assert "DIRECTS" in query
+    assert "OWNS" in query
+    assert params["pid"] == "p-1"
     # AMF's declared stakes in the canonical vocabulary, a register's in its own
     for field in ("coalesce(r.pct_capital, r.percentage) AS pct_capital", "AS pct_votes",
                   "coalesce(r.shares, r.shares_count) AS shares", "AS as_of"):
@@ -135,5 +141,7 @@ def test_a_name_search_seeks_the_index():
     neo4j = _Recorder()
     GraphPersonSource(neo4j).search_persons("Mārtiņš Bal", limit=5)
     query, params = neo4j.queries[0]
-    assert "name_clean STARTS WITH" in query and "CONTAINS" not in query
-    assert params["q"] == "Mārtiņš Bal" and params["limit"] == 5
+    assert "name_clean STARTS WITH" in query
+    assert "CONTAINS" not in query
+    assert params["q"] == "Mārtiņš Bal"
+    assert params["limit"] == 5

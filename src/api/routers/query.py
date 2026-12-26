@@ -424,9 +424,9 @@ def cypher_query(body: Annotated[dict, Body(...)], neo4j: FromDishka[Neo4jClient
         # applied. READ_ACCESS is kept on the session — the server rejects
         # writes inside a read transaction — and the transaction is never
         # committed, so it rolls back on exit either way.
-        with neo4j.session(default_access_mode=READ_ACCESS) as session:
-            with session.begin_transaction(timeout=_TIMEOUT_MS / 1000) as tx:
-                cols, rows, truncated, notes = _run(tx)
+        with (neo4j.session(default_access_mode=READ_ACCESS) as session,
+              session.begin_transaction(timeout=_TIMEOUT_MS / 1000) as tx):
+            cols, rows, truncated, notes = _run(tx)
     except HTTPException:
         raise
     except (ServiceUnavailable, SessionExpired) as exc:

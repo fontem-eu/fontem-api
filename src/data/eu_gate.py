@@ -46,7 +46,6 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
 
 from src.data import geo_ip
 
@@ -212,7 +211,7 @@ def is_rdns_verified_crawler(ip: str, user_agent: str | None) -> bool:
         return hit[0]
     try:
         ok = _rdns_pool.submit(_forward_confirmed, ip, suffixes).result(_RDNS_TIMEOUT_S)
-    except (OSError, FutureTimeout):
+    except OSError:  # a future's TimeoutError is an OSError (Python 3.11+)
         ok = False
     if len(_rdns_cache) >= _RDNS_CACHE_MAX:
         _rdns_cache.clear()

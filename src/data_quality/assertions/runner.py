@@ -130,12 +130,12 @@ def format_report(results: "list[AssertionResult]", env_label: str = "") -> str:
         for r in fam_results:
             lines.append(f"  {_GLYPH[r.status]}  {r.id:<42} {r.observed}")
     c = summarise(results)
-    lines.append("")
-    lines.append("-" * 60)
-    lines.append(
+    lines.extend([
+        "",
+        "-" * 60,
         f"{len(results)} assertions: "
-        f"{c[PASS]} pass, {c[FAIL]} fail, {c[WARN]} warn, {c[ERROR]} error"
-    )
+        f"{c[PASS]} pass, {c[FAIL]} fail, {c[WARN]} warn, {c[ERROR]} error",
+    ])
     verdict = "FAILED" if exit_code(results) else "OK"
     lines.append(f"Gate: {verdict} (block-tier failures fail the run; warn-tier do not)")
     return "\n".join(lines)

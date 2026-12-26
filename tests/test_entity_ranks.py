@@ -63,14 +63,17 @@ def test_page_query_counts_every_rank_type_and_pages_by_key():
     query = sr.page_query(sr.SPECS[0])
     for link in sr.RANK_TYPES:
         assert f"(n)-[:{link}]-()" in query
-    assert "n.gmr_id > $after" in query and "ORDER BY n.gmr_id LIMIT $page" in query
-    assert "(n)-[:SAME_AS]-(m)" in query and "'authority:' + m.authority_id" in query
+    assert "n.gmr_id > $after" in query
+    assert "ORDER BY n.gmr_id LIMIT $page" in query
+    assert "(n)-[:SAME_AS]-(m)" in query
+    assert "'authority:' + m.authority_id" in query
 
 
 def test_grants_and_lobbyists_are_disclosures_with_a_country_of_their_own():
     specs = {spec.entity_type: spec for spec in sr.SPECS}
     grants = sr.page_query(specs["eu_cohesion"])
-    assert "n.system = 'eu-cohesion'" in grants and "n.detail_country AS country" in grants
+    assert "n.system = 'eu-cohesion'" in grants
+    assert "n.detail_country AS country" in grants
     assert "[] AS same_as" in grants
     # The lobbyists' sitemap names them all, linked to anything or not.
     assert specs["eu_lobbying"].every
@@ -132,9 +135,11 @@ def test_grants_are_the_described_ones_largest_first():
         seen.update(params, query=query)
         return [{"id": "Q1"}, {"id": "Q2"}]
     assert sitemap_lists.described_grants(_Driver(answer), "CZE", 2) == ["Q1", "Q2"]
-    assert seen["code"] == "CZE" and seen["limit"] == 2
+    assert seen["code"] == "CZE"
+    assert seen["limit"] == 2
     assert seen["min_chars"] == sitemap_lists.MIN_GRANT_DESCRIPTION
-    assert "detail_eu_contribution" in seen["query"] and "DESC" in seen["query"]
+    assert "detail_eu_contribution" in seen["query"]
+    assert "DESC" in seen["query"]
 
 
 def test_only_substantial_companies_and_bodies_are_listed():

@@ -83,7 +83,8 @@ def test_a_flagged_contract_with_no_key_still_gets_a_block():
     fw = src.get_contract_detail("n1")["framework"]
     assert fw["framework_id"] is None
     assert fw["ted_url"] is None
-    assert fw["siblings"] == [] and fw["sibling_count"] == 0
+    assert fw["siblings"] == []
+    assert fw["sibling_count"] == 0
     # No key, no sibling read: the one round-trip is the contract.
     assert session.run.call_count == 1
 

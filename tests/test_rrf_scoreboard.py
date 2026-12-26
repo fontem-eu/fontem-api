@@ -82,10 +82,13 @@ def test_the_export_is_the_buttons_three_steps(tmp_path):
     assert out.read_bytes() == XLSX
     assert [m["method"] for m in socket.sent] == ["OpenDoc", "CreateSessionObject", "ExportData"]
     assert socket.sent[0]["params"] == [sb.APP_ID]
-    assert socket.sent[1]["handle"] == 1 and socket.sent[1]["params"] == [sb.TABLE_DEF]
-    assert socket.sent[2]["handle"] == 2 and socket.sent[2]["params"] == sb.EXPORT_PARAMS
+    assert socket.sent[1]["handle"] == 1
+    assert socket.sent[1]["params"] == [sb.TABLE_DEF]
+    assert socket.sent[2]["handle"] == 2
+    assert socket.sent[2]["params"] == sb.EXPORT_PARAMS
     url, kwargs = urls[0]
-    assert url.startswith("wss://dashboard.tech.ec.europa.eu/") and "qlik-csrf-token=tok" in url
+    assert url.startswith("wss://dashboard.tech.ec.europa.eu/")
+    assert "qlik-csrf-token=tok" in url
     assert "X-Qlik-Public-Session=s1" in kwargs["additional_headers"]["Cookie"]
     assert seen[1].headers["X-Qlik-Xrfkey"]
 
@@ -108,23 +111,24 @@ def test_no_csrf_token_fails_before_the_socket(tmp_path):
 
 def test_an_engine_error_is_raised(tmp_path):
     client, _ = _http()
+    connect = _connect(_Socket(error_on="CreateSessionObject"), [])
     with pytest.raises(sb.ExportError, match="CreateSessionObject"):
-        sb.fetch_export(tmp_path / "x.xlsx", client=client,
-                        connect=_connect(_Socket(error_on="CreateSessionObject"), []))
+        sb.fetch_export(tmp_path / "x.xlsx", client=client, connect=connect)
 
 
 def test_a_download_that_is_not_an_xlsx_is_refused(tmp_path):
     client, _ = _http(download=b"<html>maintenance</html>")
+    connect = _connect(_Socket(), [])
     with pytest.raises(sb.ExportError, match="not an xlsx"):
-        sb.fetch_export(tmp_path / "x.xlsx", client=client, connect=_connect(_Socket(), []))
+        sb.fetch_export(tmp_path / "x.xlsx", client=client, connect=connect)
     assert not (tmp_path / "x.xlsx").exists()
 
 
 def test_no_qurl_is_an_error(tmp_path):
     client, _ = _http()
+    connect = _connect(_Socket(export_result={"qWarnings": []}), [])
     with pytest.raises(sb.ExportError, match="qUrl"):
-        sb.fetch_export(tmp_path / "x.xlsx", client=client,
-                        connect=_connect(_Socket(export_result={"qWarnings": []}), []))
+        sb.fetch_export(tmp_path / "x.xlsx", client=client, connect=connect)
 
 
 def test_fingerprint_ignores_blank_rows_and_sees_any_cell():

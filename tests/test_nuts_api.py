@@ -42,7 +42,9 @@ def test_service_info_names_every_source_with_its_licence(client):
     sources = {s["id"]: s for s in client.get("/nuts").json()["sources"]}
     assert set(sources) == {"eurostat", "euvoc", "wikidata"}
     for source in sources.values():
-        assert source["licence"] and source["attribution"] and source["url"]
+        assert source["licence"]
+        assert source["attribution"]
+        assert source["url"]
     assert "CC0" in sources["wikidata"]["licence"]
     # Names are served, geometry is not — the distinction the terms turn on.
     assert "no boundary geometry" in client.get("/nuts").json()["licence"]
@@ -58,7 +60,8 @@ def test_regions_carry_both_eurostat_forms_and_every_known_language(client):
     assert (el3["name_native"], el3["name_latn"]) == ("Αττική", "Attiki")
     assert el3["names"]["en"] == "Attica Region"
     assert el3["names"]["el"] == "Περιφέρεια Αττικής"
-    assert el3["parent"] == "EL" and el3["country"] == "EL"
+    assert el3["parent"] == "EL"
+    assert el3["country"] == "EL"
     assert "wikidata" in el3["sources"]
 
 
@@ -93,8 +96,10 @@ def test_regions_can_drop_the_per_language_map(client):
     full = client.get("/nuts/regions?limit=5000")
     lean = client.get("/nuts/regions?limit=5000&lang=en&names=none")
     lean_row = lean.json()["regions"][0]
-    assert lean_row["names"] is None and lean_row["aliases"] is None
-    assert lean_row["name"] and lean_row["name_latn"]      # still usable
+    assert lean_row["names"] is None
+    assert lean_row["aliases"] is None
+    assert lean_row["name"]
+    assert lean_row["name_latn"]      # still usable
     assert full.json()["regions"][0]["names"]
     assert len(lean.content) < len(full.content) / 3
 
@@ -119,7 +124,8 @@ def test_regions_cap_the_depth(client):
 
 def test_search_caps_the_depth_too(client):
     matches = client.get("/nuts/search?q=att&max_level=1").json()["matches"]
-    assert matches and all(m["level"] <= 1 for m in matches)
+    assert matches
+    assert all(m["level"] <= 1 for m in matches)
 
 
 def test_regions_reject_a_nonsense_filter(client):
@@ -194,13 +200,15 @@ def test_search_reports_one_hit_per_region(client):
 
 def test_search_filters_by_level_and_country(client):
     body = client.get("/nuts/search?q=lisboa&level=3&country=PT").json()
-    assert body["matches"] and all(m["level"] == 3 and m["country"] == "PT"
-                                  for m in body["matches"])
+    assert body["matches"]
+    assert (all(m["level"] == 3 and m["country"] == "PT"
+                                  for m in body["matches"]))
 
 
 def test_search_is_honest_about_a_miss(client):
     body = client.get("/nuts/search?q=atlantis").json()
-    assert body["total"] == 0 and body["matches"] == []
+    assert body["total"] == 0
+    assert body["matches"] == []
 
 
 def test_search_resolves_the_display_language(client):
@@ -226,7 +234,8 @@ def test_csv_is_long_format_and_loads(client):
     greek = next(r for r in el3 if r["language"] == "el")
     assert greek["name"] == "Περιφέρεια Αττικής"
     native = next(r for r in el3 if r["kind"] == "native")
-    assert native["language"] == "" and native["name"] == "Αττική"
+    assert native["language"] == ""
+    assert native["name"] == "Αττική"
 
 
 def test_bulk_json_is_the_artifact_itself(client):

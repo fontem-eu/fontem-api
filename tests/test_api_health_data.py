@@ -85,7 +85,8 @@ class TestCollectDataHealth:
         result = collect_data_health(edgar_dir, price_dir)
         ts = result["edgar"]["reference_last_modified"]
         assert ts is not None
-        assert "T" in ts and ts.endswith("Z")
+        assert "T" in ts
+        assert ts.endswith("Z")
 
     def test_price_csv_count(self, data_dirs):
         edgar_dir, price_dir = data_dirs
@@ -97,7 +98,8 @@ class TestCollectDataHealth:
         result = collect_data_health(edgar_dir, price_dir)
         ts = result["prices"]["newest_file_modified"]
         assert ts is not None
-        assert "T" in ts and ts.endswith("Z")
+        assert "T" in ts
+        assert ts.endswith("Z")
 
     def test_price_newest_date_extracted_from_csv(self, data_dirs):
         edgar_dir, price_dir = data_dirs

@@ -137,7 +137,8 @@ def test_a_reader_searching_in_french_finds_the_french_initiative_and_its_summar
     assert card["title"] == "Stop à la destruction des jeux vidéo"
     assert card["title_original"] == "Stop Destroying Videogames"
     assert card["subtitle"] == "Demande à l'UE de garder jouables les jeux vendus."
-    assert card["subtitle_is_summary"] is True and card["context"] == ""
+    assert card["subtitle_is_summary"] is True
+    assert card["context"] == ""
 
 
 def test_a_lobby_found_by_search_says_what_it_works_for_in_the_readers_language(search):
@@ -165,7 +166,8 @@ def test_a_language_with_no_version_or_summary_falls_back_to_the_published_one(s
 def test_a_summary_of_goals_since_rewritten_is_not_shown_and_nor_is_the_registers_tag(search):
     rewritten = {**BREWERS, "detail_goals": "Ganz andere Ziele, seit gestern."}
     card = search("fr:brasseurs", _Graph(lobbyists=[rewritten]))["eu_lobbying"]
-    assert card["subtitle"] == "" and "subtitle_is_summary" not in card
+    assert card["subtitle"] == ""
+    assert "subtitle_is_summary" not in card
 
 
 def test_search_keeps_its_cards_when_the_graph_cannot_answer(search):
@@ -199,7 +201,8 @@ def _petition_page(lang):
 def test_linked_legislation_is_titled_in_the_readers_language_and_opens_there():
     (act,) = _petition_page("fr")
     assert act["title"] == "Décision d'exécution (UE) 2024/1824 de la Commission"
-    assert act["title_lang"] == "fr" and act["rel"] == "REGISTERED_BY"
+    assert act["title_lang"] == "fr"
+    assert act["rel"] == "REGISTERED_BY"
     assert act["eurlex_url"] == ("https://eur-lex.europa.eu/legal-content/FR/TXT/"
                                  "?uri=CELEX:32024D1824")
 
@@ -214,7 +217,8 @@ def test_legislation_without_a_title_in_the_language_shows_english_but_opens_in_
 
 def test_legislation_without_a_language_is_in_english():
     (act,) = _petition_page(None)
-    assert act["title_lang"] == "en" and "/EN/TXT/" in act["eurlex_url"]
+    assert act["title_lang"] == "en"
+    assert "/EN/TXT/" in act["eurlex_url"]
 
 
 # ── the lobbyist page ─────────────────────────────────────────────────
@@ -242,7 +246,8 @@ def test_the_page_says_which_language_the_summary_is_in():
 
 def test_the_country_comes_with_a_code_any_language_can_name():
     page = _lobbyist_page(BREWERS, "fr")
-    assert page["country"] == "GERMANY" and page["country_code"] == "DE"
+    assert page["country"] == "GERMANY"
+    assert page["country_code"] == "DE"
     assert _lobbyist_page({**BREWERS, "detail_country_iso": None}, "fr")["country_code"] is None
 
 

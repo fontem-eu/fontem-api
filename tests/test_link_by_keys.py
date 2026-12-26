@@ -15,14 +15,16 @@ def test_a_cpv_code_is_eight_digits_without_its_check_digit():
     """A CPV code is eight digits without its check digit."""
     assert lbk.cpv_code("79950000") == "79950000"
     assert lbk.cpv_code(" 45233140-2 ") == "45233140"
-    assert lbk.cpv_code("4523314") is None and lbk.cpv_code(None) is None
+    assert lbk.cpv_code("4523314") is None
+    assert lbk.cpv_code(None) is None
 
 
 def test_a_nuts_code_is_a_region_not_a_country():
     """A NUTS code is a region, not a bare country."""
     assert lbk.nuts_code("DE254") == "DE254"
     assert lbk.nuts_code(" fr10 ") == "FR10"
-    assert lbk.nuts_code("DE") is None and lbk.nuts_code("DE2545") is None
+    assert lbk.nuts_code("DE") is None
+    assert lbk.nuts_code("DE2545") is None
     assert lbk.nuts_code(None) is None
 
 
@@ -34,7 +36,8 @@ def test_a_sanctions_legal_basis_is_an_act():
     assert lbk.basis_celexes("1210/2003 (OJ L169)") == ["32003R1210"]
     assert lbk.basis_celexes("2024//1172 (OJ L19042024)")[0] == "32024R1172"
     assert not lbk.basis_celexes("2025/90279 (OJ L202590279) [corr. 28.03.2025]")
-    assert not lbk.basis_celexes(None) and not lbk.basis_celexes("see annex")
+    assert not lbk.basis_celexes(None)
+    assert not lbk.basis_celexes("see annex")
 
 
 def test_the_acts_a_lobbyist_cites_are_read_in_every_style():
@@ -48,7 +51,8 @@ def test_the_acts_a_lobbyist_cites_are_read_in_every_style():
                   "32019R1020"):
         assert celex in acts
     assert "31169R2011" not in acts
-    assert not lbk.cited_acts(None) and not lbk.cited_acts("the AI Act")
+    assert not lbk.cited_acts(None)
+    assert not lbk.cited_acts("the AI Act")
 
 
 def test_the_procedures_a_lobbyist_cites_take_the_parliaments_key():
@@ -112,7 +116,8 @@ def test_a_contract_links_to_its_cpv_code_when_the_taxonomy_has_it():
     assert counts == Counter(linked=1, not_a_target=2)
     cypher, rows = graph.writes[0]
     assert rows == [{"eid": "c1", "key": "79950000"}]
-    assert "MERGE (n)-[r:CLASSIFIED_AS]->(t)" in cypher and "old.source = $source" in cypher
+    assert "MERGE (n)-[r:CLASSIFIED_AS]->(t)" in cypher
+    assert "old.source = $source" in cypher
 
 
 def test_a_single_link_reads_only_nodes_missing_the_edge_to_their_key():

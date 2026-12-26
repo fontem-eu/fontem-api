@@ -125,5 +125,6 @@ def test_the_graph_article_only_shows_queries_that_can_finish():
         assert "LIMIT" in query, f"unbounded example: {query[:60]}"
         if "count(" in query:
             # Aggregating is fine once the match is anchored on an index.
-            assert "{" in query and "}" in query, f"unanchored aggregate: {query[:60]}"
+            assert "{" in query, f"unanchored aggregate: {query[:60]}"
+            assert "}" in query, f"unanchored aggregate: {query[:60]}"
     assert "8-second" in graph

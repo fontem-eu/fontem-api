@@ -177,7 +177,8 @@ class TestResolve:
     def test_fuzzy_candidates_are_never_taken(self):
         res = rrf.resolve_recipient(_rec(), resolver=lambda **_: _result(
             "ambiguous", candidates=[_match("a", "fuzzy", 0.94), _match("b", "fuzzy", 0.6)]))
-        assert res.created and res.gmr_id == gmr_id.from_vat("PRT", "PT503933813")
+        assert res.created
+        assert res.gmr_id == gmr_id.from_vat("PRT", "PT503933813")
 
     def test_minting_order_is_vat_then_national_id_then_name(self):
         def nothing(**_):
@@ -266,7 +267,8 @@ class TestPlanTotals:
         assert {d["plan_source_rows"] for d in fin} == {3}
         assert {d["plan_total_eur"] for d in fin} == {27140166 + 20120951 + 68788639}
         mlt = [d for d in details if d["country"] == "MLT"]
-        assert mlt[0]["plan_total_eur"] == 28397870.47 and mlt[0]["plan_recipients"] == 1
+        assert mlt[0]["plan_total_eur"] == 28397870.47
+        assert mlt[0]["plan_recipients"] == 1
         for call in emit.upsert.call_args_list:
             validate(call.args[0], 1, call.kwargs["payload"])
 
@@ -275,7 +277,8 @@ class TestPlanTotals:
         assert len(totals) == 27
         assert sum(t.source_rows for t in totals.values()) == 2706
         assert sum(t.recipients for t in totals.values()) == 2678
-        assert totals["FIN"].recipients == 88 and totals["FIN"].source_rows == 100
+        assert totals["FIN"].recipients == 88
+        assert totals["FIN"].source_rows == 100
 
 
 def _write_export(path, rows):
@@ -293,7 +296,8 @@ class TestFetch:
     def test_first_fetch_is_kept_with_its_date(self, tmp_path):
         got, content = rrf.fetch_to_archive(
             tmp_path, today=rrf.date(2026, 12, 3), fetch=lambda p: _write_export(p, _ROWS))
-        assert got == tmp_path / "rrf_top100_2026-12-03.xlsx" and got.exists()
+        assert got == tmp_path / "rrf_top100_2026-12-03.xlsx"
+        assert got.exists()
         assert content == rrf.fingerprint(rrf.read_xlsx(got))
         assert not list(tmp_path.glob(".incoming-*"))
 
@@ -324,9 +328,11 @@ class TestFetch:
         _write_export(path, _ROWS)
         rrf.record_loaded(tmp_path, path, "abc", rrf.parse_rows(_ROWS))
         marker = rrf.last_loaded(tmp_path)
-        assert marker["file"] == path.name and marker["fingerprint"] == "abc"
+        assert marker["file"] == path.name
+        assert marker["fingerprint"] == "abc"
         assert marker["snapshot_date"] == "2026-12-03"
-        assert marker["recipients"] == 1 and marker["total_eur"] == 28397870.47
+        assert marker["recipients"] == 1
+        assert marker["total_eur"] == 28397870.47
 
     def test_a_corrupt_marker_means_load_again(self, tmp_path):
         (tmp_path / "loaded.json").write_text("{not json")
@@ -381,7 +387,8 @@ def test_main_fetch_loads_and_records(monkeypatch, tmp_path):
     rrf.main(["--fetch", "--archive-dir", str(tmp_path)])
     assert "UpsertDisclosure" in emitted
     marker = rrf.last_loaded(tmp_path)
-    assert marker["file"] == export.name and marker["fingerprint"] == "fp"
+    assert marker["file"] == export.name
+    assert marker["fingerprint"] == "fp"
 
 
 def test_an_unwritable_archive_fails_before_the_export(tmp_path):

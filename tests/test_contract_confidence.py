@@ -217,18 +217,21 @@ def test_quarantine_tiers():
         estimate_eur=None, total_eur=1.8e14, payable_eur=None,
     )
     assert implausible.flag is ValueFlag.IMPLAUSIBLE_MAGNITUDE
-    assert implausible.quarantined and implausible.needs_review
+    assert implausible.quarantined
+    assert implausible.needs_review
 
     zero = score_contract_value(
         estimate_eur=None, total_eur=0.0, payable_eur=None,
     )
     assert zero.flag is ValueFlag.ZERO_VALUE
-    assert zero.quarantined and not zero.needs_review
+    assert zero.quarantined
+    assert not zero.needs_review
 
     ok = score_contract_value(
         estimate_eur=100_000, total_eur=98_000, payable_eur=98_000,
     )
-    assert not ok.quarantined and not ok.needs_review
+    assert not ok.quarantined
+    assert not ok.needs_review
 
 
 def test_as_payload_carries_quarantine_marker_only_when_quarantined():

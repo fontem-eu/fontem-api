@@ -95,7 +95,8 @@ def test_a_national_register_is_discoverable():
     """registers/<country>.py describe themselves like the loaders do
     (Zucman Z2): Latvia's register, with its people, is in the catalogue."""
     lv = next(d for d in discover() if d.producer == "register_lv")
-    assert "Person" in lv.entities and "Company" in lv.entities
+    assert "Person" in lv.entities
+    assert "Company" in lv.entities
 
 
 def test_demographic_data_is_discoverable():

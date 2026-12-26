@@ -87,7 +87,8 @@ def test_an_authority_without_a_company_twin_costs_one_query():
 
 def test_the_twins_are_found_across_the_identity_class_most_wins_first():
     query = authority_ensemble._MEMBERS  # pylint: disable=protected-access
-    assert "apoc.path.subgraphNodes" in query and "me:Company" in query
+    assert "apoc.path.subgraphNodes" in query
+    assert "me:Company" in query
     assert "ORDER BY COUNT { (me)<-[:AWARDED_TO]-() } DESC" in query
 
 
@@ -97,7 +98,8 @@ def test_wins_count_each_contract_once_across_the_twins():
     query = authority_ensemble._WON  # pylint: disable=protected-access
     distinct, aggregate = query.index("WITH DISTINCT ct"), query.index("sum(CASE")
     assert distinct < aggregate
-    assert "ct.is_current = true" in query and "value_low_confidence" in query
+    assert "ct.is_current = true" in query
+    assert "value_low_confidence" in query
 
 
 def test_the_company_side_reads_every_twin():
@@ -129,7 +131,8 @@ def test_listings_and_ownership_come_through():
 def test_ownership_leaves_out_the_class_itself_and_is_capped():
     query = authority_ensemble._OWNERSHIP  # pylint: disable=protected-access
     assert "WHERE NOT o.gmr_id IN $gids" in query
-    assert ":OWNS" in query and ":SUBSIDIARY_OF" in query
+    assert ":OWNS" in query
+    assert ":SUBSIDIARY_OF" in query
     assert "[..$limit]" in query
 
 
@@ -137,8 +140,10 @@ def test_a_twin_with_nothing_else_has_empty_sections():
     graph = _twin_graph(**{"MATCH (ct:Contract)-[:AWARDED_TO]->(c)": [],
                            "system: 'eu-rrf'": [], "LISTED_AS": [], "CALL (c)": []})
     out = company_side(graph, "a-1")
-    assert out["contract_count"] == 0 and out["total_contract_value_eur"] == 0
-    assert out["recovery_fund"] is None and out["listings"] == []
+    assert out["contract_count"] == 0
+    assert out["total_contract_value_eur"] == 0
+    assert out["recovery_fund"] is None
+    assert out["listings"] == []
     assert out["owners"] == {"count": 0, "items": []}
 
 
@@ -201,7 +206,8 @@ def test_cohesion_grants_are_read_across_the_identity_class():
     graph = _Graph({"RETURN c.name AS name": [{"name": "Région Bretagne", "country": "FRA"}],
                     "count(d) AS grant_count": [{"grant_count": 2, "total_eu": 3.0}]})
     out = GraphContractSource(graph).get_company_cohesion_grants("c-1")
-    assert out["grant_count"] == 2 and out["total_eu_contribution"] == 3.0
+    assert out["grant_count"] == 2
+    assert out["total_eu_contribution"] == 3.0
     reads = [(q, kw) for q, kw in graph.asked if "eu-cohesion" in q]
     assert len(reads) == 2
     for query, kwargs in reads:
@@ -210,4 +216,5 @@ def test_cohesion_grants_are_read_across_the_identity_class():
         # records of one body is one grant.
         assert query.index("WITH DISTINCT d") < query.index("RETURN")
         # An unnamed collapse node is never pulled in through the class.
-        assert "nan" in kwargs["unnamed"] and kwargs["gid"] == "c-1"
+        assert "nan" in kwargs["unnamed"]
+        assert kwargs["gid"] == "c-1"

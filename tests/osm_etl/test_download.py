@@ -31,13 +31,15 @@ def test_remote_md5_reads_geofabriks_md5_file():
 
 def test_fetch_writes_the_extract_when_it_matches(tmp_path):
     path = download.fetch(URL, tmp_path, MD5, _client())
-    assert path.name == "x-latest.osm.pbf" and path.read_bytes() == BODY
+    assert path.name == "x-latest.osm.pbf"
+    assert path.read_bytes() == BODY
     assert not list(tmp_path.glob("*.part"))
 
 
 def test_fetch_refuses_a_corrupt_download_and_leaves_nothing(tmp_path):
+    client = _client(body=BODY[:-1])
     with pytest.raises(download.ChecksumMismatch):
-        download.fetch(URL, tmp_path, MD5, _client(body=BODY[:-1]))
+        download.fetch(URL, tmp_path, MD5, client)
     assert not list(tmp_path.iterdir())
 
 
