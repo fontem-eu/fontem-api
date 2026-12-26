@@ -41,7 +41,7 @@ from src.etl import gmr_id
 from src.etl.load_ftm import edge_iri
 
 DATASET = "fr-info-financiere"
-IRI = "http://data.fontem.eu/id/"
+IRI = "http://data.fontem.eu/id/"  # NOSONAR: an RDF identifier, never fetched
 COMPANY = "company"
 
 SCHEMA_SQL = """

@@ -175,4 +175,5 @@ def test_an_older_stake_is_not_current():
     _, owns = holders.edge_event(record, "2021-12-31")
     assert owns["properties"]["current"] is False
     assert owns["properties"]["year_only"] is True
-    assert "shares" not in owns["properties"] and "groups" not in owns["properties"]
+    assert "shares" not in owns["properties"]
+    assert "groups" not in owns["properties"]
