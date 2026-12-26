@@ -27,8 +27,8 @@ loguru
 # starlette pin guards against a resolver picking 1.3 transitively.
 # Revisit when prometheus-fastapi-instrumentator ships _IncludedRouter
 # support, then the upper bounds can lift.
-fastapi<0.166
-starlette<1.11
+fastapi<0.169
+starlette<1.12
 uvicorn[standard]
 httpx
 dishka>=1.3
